@@ -78,16 +78,29 @@ impl Screen {
 
     /// The database answers on its own threads, so this waits in real time.
     pub fn wait_for(&mut self, text: &str) -> Point<Pixels> {
+        self.wait_for_at(text, |_| true)
+    }
+
+    /// The same text can be in several panes. `place` says which one is meant.
+    pub fn wait_for_at(&mut self, text: &str, place: impl Fn(Point<Pixels>) -> bool) -> Point<Pixels> {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let facts = self.frame();
-            if let Some(fact) = facts.iter().find(|fact| fact.text.as_ref() == text) {
+            if let Some(fact) = facts.iter().find(|fact| fact.text.as_ref() == text && place(fact.bounds.center())) {
                 return fact.bounds.center();
             }
             if Instant::now() > end {
                 let seen: Vec<_> = facts.iter().map(|fact| fact.text.to_string()).collect();
                 panic!("{text:?} never appeared. Seen: {seen:?}");
             }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn wait_until_gone(&mut self, text: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.frame().iter().any(|fact| fact.text.as_ref() == text) {
+            assert!(Instant::now() < end, "{text:?} is still shown");
             std::thread::sleep(Duration::from_millis(20));
         }
     }

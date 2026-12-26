@@ -63,7 +63,9 @@ pub fn operate(folder: &Path) {
     server.ask(
         "CREATE TABLE tents (id int PRIMARY KEY, name text NOT NULL, price numeric(10,2) NOT NULL, note text,
              CONSTRAINT price_ok CHECK (price > 0));
-         INSERT INTO tents VALUES (1, 'Two-person tent', 249, 'last year'), (2, 'Tarp', 60, NULL)",
+         INSERT INTO tents VALUES (1, 'Two-person tent', 249, 'last year'), (2, 'Tarp', 60, NULL);
+         CREATE TABLE rentals (nr int PRIMARY KEY, tent_id int NOT NULL REFERENCES tents, days int NOT NULL);
+         INSERT INTO rentals VALUES (501, 2, 77), (502, 2, 14)",
     );
     let runtime = thoptera_desktop::tasks::DbRuntime::new().expect("runtime");
     let services = AppServices::open_real(&runtime).expect("the test profile");
@@ -85,6 +87,11 @@ pub fn operate(folder: &Path) {
     app.double_click("tents");
     app.wait_for("Tarp");
     rows(&mut app, &server);
+    // Now there are the tents 2 and 3, and two rentals of the second.
+    app.double_click("rentals");
+    app.wait_for("77");
+    filter_and_follow(&mut app);
+    build_query(&mut app);
 }
 
 /// The window is 1440 wide, and a check's buttons and fields have no text to look for.
@@ -222,4 +229,52 @@ fn rows(app: &mut Screen, server: &Server) {
     app.save("row-deleted");
     app.click("Commit");
     wait_for_rows(app, "(2,\"Big tarp's\",60.00,) (3,Hammock,45.50,)");
+}
+
+/// Narrows the rentals by a value, then goes along the foreign key to the tent.
+fn filter_and_follow(app: &mut Screen) {
+    let days = app.wait_for("77");
+    app.press_mouse(days, MouseButton::Right, 1);
+    app.click_at(days + point(px(40.), px(67.))); // "Show Only This Value"
+    app.wait_until_gone("14");
+    app.save("filtered");
+
+    let tent = point(app.wait_for("tent_id").x, app.wait_for("77").y);
+    app.press_mouse(tent, MouseButton::Right, 1);
+    app.save("reference-menu");
+    app.click_at(tent + point(px(40.), px(14.))); // "Open Referenced Row in tents"
+    app.wait_for("Big tarp's");
+    app.wait_until_gone("Hammock");
+    app.save("referenced-row");
+}
+
+/// Where the tree ends, and the builder's list of tables.
+const TREE: f32 = 248.;
+const TABLES: f32 = 449.;
+
+/// Joins two tables in the query builder, and runs what it wrote.
+fn build_query(app: &mut Screen) {
+    app.click("New Query");
+    app.press("cmd-a");
+    app.press("backspace");
+    app.click("Builder");
+    // The names are in the tree on the left as well.
+    for table in ["rentals", "tents"] {
+        let entry = app.wait_for_at(table, |at| at.x > px(TREE));
+        app.click_at(entry);
+        app.press_mouse(entry, MouseButton::Left, 2);
+    }
+    // The box before a column, on the first card and on the second.
+    for (column, card) in [("days", 0.), ("name", 240.)] {
+        let row = app.wait_for_at(column, |at| at.x > px(TABLES + card));
+        app.click_at(point(px(TABLES + card + 34.), row.y));
+    }
+    app.save("builder");
+    app.click("Insert into Editor");
+    app.click("Run");
+    app.wait_for("Result (2)");
+    app.wait_for("77");
+    app.wait_for("14");
+    app.wait_for("Big tarp's");
+    app.save("builder-result");
 }
