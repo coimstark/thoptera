@@ -79,6 +79,8 @@ The durable state of the takeover. Update it when something is finished, decided
 | In a narrow window the page size and view buttons under the grid were cut off | Controls out of reach. Found by the visual audit |
 | Changing the database or schema of a transfer kept the column mapping and table list of the place before; a slow answer could arrive after another connection was chosen | Mapping of another table |
 | The macOS and Linux packaging scripts were not executable | The documented command failed |
+| MySQL 8 returns check constraints with escaped quotes (DBX) | An unedited table proposed DDL. Found by the MySQL 8.4 container on the first complete CI run |
+| In a narrow window the end of the query toolbar was cut off | Commit and Rollback of a manual transaction could be out of reach |
 
 ## Evidence
 
@@ -125,6 +127,16 @@ Live in the window: connection chooser and direct engine forms, SSL and Proxy ta
 
 Linux package `dist/thoptera-linux-x86_64.tar.gz`: 35 MB, program 99 MB. The unpacked program was started three times on the test profile, 195 to 197 MB resident with software rendering.
 
+### After the publication, 2026-12-26
+
+| Check | Result |
+|---|---|
+| CI on `fa12a9fe6`: format, clippy, tests on Linux x64, macOS arm64 and Windows x64 | **Passed on all three systems.** Linux also ran 4,876 tests of `dbx-core`, MySQL 8.4 and MongoDB with TLS in containers |
+| Packages of `fe06e9026`, built without a release | Built for macOS arm64 and x86_64 and Linux x86_64 and arm64. Windows failed on OpenSSL, corrected afterwards. None of them was downloaded or started |
+| `cargo test -p thoptera-desktop --lib`, macOS | 77 passed. The query builder and dragging out of the tree are driven with mouse and keyboard events in a headless window |
+| `--test visual`, macOS | 88 captures, no findings that count as defects |
+| `--test integration`, macOS, before the last changes of the interface | 10 passed, 2 need Docker |
+
 ### Tibero, live verified on 2026-12-26
 
 `native_tibero_read_only` against the owner's development database from a local `linux/amd64` container on the Mac (OrbStack), with `tibero-rs` 0.4.0. Synthetic `DUAL` queries and dictionary reads only.
@@ -152,9 +164,9 @@ With SDK 0.4.0 and the external driver, on macOS:
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
 - **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks and role membership, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
-- **Linux and Windows:** nothing was built or run there since the changes made on macOS.
-- **Windows:** never built. No workflow has ever run, so their durations and cache sizes are unknown.
-- TLS on SQL Server and MongoDB (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, MongoDB, vector, KV and messaging services.
+- **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
+- **Query builder and dragging:** menus, dragging and inserting were not operated in the running app.
+- TLS and roles on SQL Server (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, documents in MongoDB, vector, KV and messaging services.
 - Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
 - The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
 
@@ -163,12 +175,13 @@ With SDK 0.4.0 and the external driver, on macOS:
 | Blocker | Needed from the owner |
 |---|---|
 | `tibero-sys` and `tibero` on crates.io | `cargo login`, run by the owner. The repository [`coimstark/tibero-rs`](https://github.com/coimstark/tibero-rs) is public and its CI passes on Linux x86_64 and ARM64, Windows and macOS. Both names were free on 2026-12-26 |
-| First push of `coimstark/thoptera` | Authorized |
+| SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
 ## Next work
 
 1. Operate in the window what is listed above as tested without it.
-2. Role membership outside PostgreSQL; selecting and dragging several objects in the tree; a visual query builder.
-3. TLS against SQL Server and MongoDB servers.
-4. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
-5. Push the public repository and run CI for the first time. Record cold and warm durations in [`packaging.md`](packaging.md).
+2. TLS, roles, accounts and locks against a SQL Server.
+3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
+4. After the SDK is on crates.io: replace the Git dependency with the version, in both lock files.
+5. Start the packages on each system. Building them is not a proof that they run.
+6. Dragging out of the Objects list; Oracle roles.
