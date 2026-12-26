@@ -33,7 +33,8 @@ case "$(uname -s)" in
   *)
     THOPTERA_DATA_DIR="$(cygpath -w "${THOPTERA_DATA_DIR}")"
     DBX_SECRET_KEY_FILE="$(cygpath -w "${DBX_SECRET_KEY_FILE}")"
-    unzip -q "${DIST}"/*.zip -d "${WORK}"
+    # The runners have no `unzip`, and Git's own `tar` reads no zip files.
+    "$(cygpath "${SYSTEMROOT}")/System32/tar.exe" -xf "$(cygpath -w "${DIST}"/*.zip)" -C "$(cygpath -w "${WORK}")"
     # Both packages hold the same program. The installed one is started.
     "${DIST}"/*-setup.exe //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER
     INSTALLED="$(cygpath "${LOCALAPPDATA}")/Programs/Thoptera"
