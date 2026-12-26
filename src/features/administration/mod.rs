@@ -125,7 +125,7 @@ pub fn render_administration_view(
         .filter(|tab| *tab != AdminTab::Locks || list_sql(st.db_type, *tab).is_some())
         .collect();
 
-    let mut actions = div().flex().items_center().gap(px(6.0));
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(6.0));
     if matches!(cur_tab, AdminTab::Sessions | AdminTab::Locks) {
         let end = if cur_tab == AdminTab::Locks { "End Blocking Session…" } else { "End Session…" };
         let row = st.selected_row.clone().unwrap_or_default();
@@ -191,12 +191,15 @@ pub fn render_administration_view(
     }
 
     let header = div()
-        .h(px(34.0))
+        .min_h(px(34.0))
         .flex()
+        .flex_wrap()
         .flex_shrink_0()
         .items_center()
         .justify_between()
+        .gap(px(4.0))
         .px(px(10.0))
+        .py(px(4.0))
         .bg(pal.toolbar_bg.hsla())
         .border_b_1()
         .border_color(pal.separator.hsla())

@@ -199,7 +199,8 @@ impl NavicatPalette {
     pub fn palette(dark: bool) -> Self {
         if dark {
             Self {
-                toolbar_bg: Rgba::hex(0x2C2C2E),
+                // Dark enough for the accent text of a selected tab to stay readable.
+                toolbar_bg: Rgba::hex(0x29292B),
                 nav_pane_bg: Rgba::hex(0x252526),
                 info_pane_bg: Rgba::hex(0x313131),
                 content_bg: Rgba::hex(0x1E1E1E),

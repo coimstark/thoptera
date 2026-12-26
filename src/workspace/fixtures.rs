@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use dbx_ai_provider::ai::AiProvider;
 use dbx_core::db::{ColumnInfo, DatabaseInfo, ForeignKeyInfo, IndexInfo, QueryMessage, QueryResult, TableInfo};
+use dbx_drivers::db::document_result::DocumentQueryResult;
 use dbx_drivers::db::redis_driver::{
     RedisBlob, RedisBlobEncoding, RedisDatabaseInfo, RedisKeyInfo, RedisValue, RedisValueData,
 };
@@ -9,13 +10,14 @@ use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{Context, Window, prelude::*};
 
-use crate::app::{default_ai_config, default_connection_config, ensure_fixture_services};
+use crate::app::{AdminTab, DocumentQuery, default_ai_config, default_connection_config, ensure_fixture_services};
+use crate::features::administration::AdministrationState;
 use crate::features::assistant::{AssistantChatMessage, AssistantState};
 use crate::features::connections::{ConnectionCenterState, ConnectionEditorState, ConnectionTestOutcome};
 use crate::features::data_grid::DataGridViewState;
 use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::{ExplorerQueryEntry, ExplorerState, dialect_badge_name};
-use crate::features::nosql::RedisWorkbenchState;
+use crate::features::nosql::{DocumentPage, DocumentWorkbenchState, RedisWorkbenchState};
 use crate::features::plugins::PluginsWorkbenchState;
 use crate::features::query::builder::ColumnRef;
 use crate::features::query::builder_view::BuilderCatalog;
@@ -37,6 +39,8 @@ pub enum FixtureKind {
     DataGridInspector,
     ErDiagram,
     RedisWorkbench,
+    Accounts,
+    Documents,
     Assistant,
     Plugins,
     Settings,
@@ -94,7 +98,7 @@ pub fn build_fixture_workspace(
         ConnectionGroupEntry {
             id: "grp-dev".into(),
             name: "Local & Staging".into(),
-            connection_ids: vec![my.id, sq.id, rd.id.clone(), mg.id],
+            connection_ids: vec![my.id, sq.id, rd.id.clone(), mg.id.clone()],
         },
     ];
 
@@ -574,6 +578,58 @@ pub fn build_fixture_workspace(
                 st
             });
             tabs.push(DocumentTab::Redis(rd_tab));
+            active_tab = 0;
+        }
+        FixtureKind::Accounts => {
+            let accounts = cx.new(|cx| {
+                let mut st = AdministrationState::new(pg.id.clone(), DatabaseType::Postgres, "billing".into(), false);
+                st.active_tab = AdminTab::Users;
+                let rows = ["app_reader", "app_writer", "billing_owner"].map(|name| vec![name.into(), true.into()]);
+                let result = QueryResult {
+                    columns: vec!["name".into(), "can_login".into()],
+                    column_types: vec!["NAME".into(), "BOOL".into()],
+                    column_sortables: vec![true; 2],
+                    rows: rows.to_vec(),
+                    ..fixture_query_result()
+                };
+                st.set_result(result, false, window, cx);
+                st.selected_row = Some(rows[0].clone());
+                st
+            });
+            tabs.push(DocumentTab::Administration(accounts));
+            active_tab = 0;
+        }
+        FixtureKind::Documents => {
+            connected_ids.insert(mg.id.clone());
+            active_connection_id = Some(mg.id.clone());
+            active_database = Some("billing".into());
+            let documents = cx.new(|cx| {
+                let (id, db_type) = (mg.id.clone(), DatabaseType::MongoDb);
+                let mut st = DocumentWorkbenchState::new(id, db_type, "billing".into(), false, window, cx);
+                let names = serde_json::json!([{ "name": "invoices", "id": "1" }, { "name": "customers", "id": "2" }]);
+                st.collections = serde_json::from_value(names).expect("collections");
+                st.begin_load(DocumentPage::First(DocumentQuery {
+                    collection: "invoices".into(),
+                    ..DocumentQuery::default()
+                }));
+                let numbers = 10_000..10_100;
+                let result = DocumentQueryResult {
+                    documents: numbers.clone().map(|n| serde_json::json!({ "_id": n, "status": "paid" })).collect(),
+                    raw_documents: None,
+                    extended_documents: Some(
+                        numbers
+                            .map(|n| serde_json::json!({ "_id": { "$numberInt": n.to_string() }, "status": "paid" }))
+                            .collect(),
+                    ),
+                    total: 1284,
+                    total_is_exact: true,
+                    next_cursor: None,
+                };
+                st.set_documents_result(result, window, cx);
+                st.set_editing(true, window, cx);
+                st
+            });
+            tabs.push(DocumentTab::Document(documents));
             active_tab = 0;
         }
         FixtureKind::Assistant => {
