@@ -8,8 +8,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
+use tokio_util::sync::CancellationToken;
 
-use crate::app::{DOCUMENT_PAGE, DocumentQuery};
+use crate::app::{DOCUMENT_PAGE, DocumentQuery, MongoIndexDraft};
 use crate::components::{ProviderIcon, disabled_dim};
 use crate::theme::NavicatPalette;
 
@@ -28,7 +29,11 @@ pub struct DocumentWorkbenchState {
     pub result: Option<DocumentQueryResult>,
     pub stats: Option<serde_json::Value>,
     pub indexes: Vec<serde_json::Value>,
-    pub active_tab: usize, // 0=Documents, 1=Insert JSON, 2=Indexes & Stats
+    /// The collection that `stats` and `indexes` are of.
+    pub meta_of: Option<String>,
+    pub index_form: IndexForm,
+    pub aggregation: Aggregation,
+    pub active_tab: usize, // 0=Documents, 1=Insert JSON, 2=Indexes & Stats, 3=Aggregate
     pub loading: bool,
     pub error: Option<String>,
     /// What the shown documents were asked with. The fields above may have changed since.
@@ -41,6 +46,42 @@ pub struct DocumentWorkbenchState {
     pub editing: bool,
 }
 
+/// What a new index should be.
+pub struct IndexForm {
+    pub keys: Entity<InputState>,
+    pub name: Entity<InputState>,
+    pub expire: Entity<InputState>,
+    pub partial: Entity<InputState>,
+    pub options: Entity<InputState>,
+    pub unique: bool,
+    pub sparse: bool,
+}
+
+impl IndexForm {
+    pub fn draft(&self, cx: &App) -> MongoIndexDraft {
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        MongoIndexDraft {
+            keys: text(&self.keys),
+            name: text(&self.name),
+            unique: self.unique,
+            sparse: self.sparse,
+            expire_after_seconds: text(&self.expire),
+            partial_filter: text(&self.partial),
+            options: text(&self.options),
+        }
+    }
+}
+
+/// A pipeline and what came of it.
+pub struct Aggregation {
+    pub pipeline: Entity<EditorState>,
+    pub options: Entity<InputState>,
+    pub output: Entity<EditorState>,
+    /// What the output is, such as "orders: 12 documents".
+    pub summary: Option<String>,
+    pub running: Option<CancellationToken>,
+}
+
 /// Which page to load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentPage {
@@ -49,6 +90,24 @@ pub enum DocumentPage {
     Previous,
     Next,
     Reload,
+}
+
+/// What an aggregation was run for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggregationKind {
+    Read,
+    Write,
+    Plan,
+}
+
+/// What to do on the pages for one collection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectionCommand {
+    Aggregate,
+    Explain,
+    StopAggregation,
+    CreateIndex,
+    DropIndex(String),
 }
 
 /// What to do to the selected document.
@@ -75,6 +134,24 @@ impl DocumentWorkbenchState {
         let sort_input = cx.new(|cx| InputState::new(window, cx).placeholder("Sort JSON (e.g. {\"_id\":-1})"));
         let doc_editor = crate::theme::code_editor_no_fold("json", "{}", window, cx);
         let insert_editor = crate::theme::code_editor_no_fold("json", "{\n  \"example\": true\n}", window, cx);
+        let mut input = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let index_form = IndexForm {
+            keys: input("Keys JSON (e.g. {\"customer\":1,\"at\":-1})"),
+            name: input("Name (optional)"),
+            expire: input("Expires after seconds"),
+            partial: input("Partial filter JSON"),
+            options: input("Other options JSON (e.g. {\"hidden\":true})"),
+            unique: false,
+            sparse: false,
+        };
+        let options = input("Options JSON (e.g. {\"allowDiskUse\":true})");
+        let aggregation = Aggregation {
+            pipeline: crate::theme::code_editor_no_fold("json", "[\n  { \"$match\": {} }\n]", window, cx),
+            options,
+            output: crate::theme::code_editor_no_fold("json", "", window, cx),
+            summary: None,
+            running: None,
+        };
         Self {
             connection_id,
             db_type,
@@ -90,6 +167,9 @@ impl DocumentWorkbenchState {
             result: None,
             stats: None,
             indexes: Vec::new(),
+            meta_of: None,
+            index_form,
+            aggregation,
             active_tab: 0,
             loading: false,
             error: None,
@@ -195,6 +275,59 @@ impl DocumentWorkbenchState {
         self.show_selected(window, cx);
     }
 
+    /// The statistics and indexes that are read for `collection` replace all others.
+    pub fn begin_meta(&mut self, collection: String, cx: &mut Context<Self>) {
+        self.meta_of = Some(collection);
+        self.stats = None;
+        self.indexes.clear();
+        self.error = None;
+        cx.notify();
+    }
+
+    /// `None` while another aggregation runs.
+    pub fn begin_aggregation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<CancellationToken> {
+        if self.aggregation.running.is_some() {
+            return None;
+        }
+        let cancel = CancellationToken::new();
+        self.aggregation.running = Some(cancel.clone());
+        // An old answer must not stand under a new pipeline.
+        self.aggregation.summary = None;
+        self.aggregation.output.update(cx, |ed, cx| ed.set_value("", window, cx));
+        self.error = None;
+        cx.notify();
+        Some(cancel)
+    }
+
+    pub fn end_aggregation(
+        &mut self,
+        collection: &str,
+        done: AggregationKind,
+        res: Result<DocumentQueryResult, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.aggregation.running = None;
+        match res {
+            Ok(res) => {
+                let count = res.documents.len();
+                let what = match done {
+                    AggregationKind::Plan => "the server's plan".into(),
+                    AggregationKind::Write => "written to the target collection".into(),
+                    AggregationKind::Read if res.total > count as u64 => {
+                        format!("the first {count} documents. There are more: add a $limit or $skip stage")
+                    }
+                    AggregationKind::Read => format!("{count} documents"),
+                };
+                self.aggregation.summary = Some(format!("{collection}: {what}"));
+                let text = serde_json::to_string_pretty(&res.documents).unwrap_or_else(|e| e.to_string());
+                self.aggregation.output.update(cx, |ed, cx| ed.set_value(text, window, cx));
+            }
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
+    }
+
     pub fn select_document(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing {
             self.selected_doc_ix = ix;
@@ -209,6 +342,7 @@ pub struct DocumentWorkbenchCallbacks {
     pub on_document: crate::features::UiFn1<DocumentCommand>,
     pub on_insert: crate::features::UiFn2<String, String>,
     pub on_load_meta: crate::features::UiFn1<String>,
+    pub on_collection: crate::features::UiFn1<CollectionCommand>,
 }
 
 pub fn render_document_workbench(
@@ -250,32 +384,32 @@ pub fn render_document_workbench(
                 .gap(px(6.0))
                 .child(ProviderIcon::new(st.db_type).size(15.0))
                 .when(st.read_only, |d| d.child(Badge::new("Read-only").status(Status::Warning)))
-                .child(
-                    Tabs::new("doc-wb-tabs")
+                .child({
+                    let tabs = Tabs::new("doc-wb-tabs")
                         .tab_with(
                             "Documents",
                             Some(IconName::Braces),
                             st.result.as_ref().map(|r| r.documents.len().to_string().into()),
                         )
                         .tab("Insert JSON")
-                        .tab("Indexes & Stats")
-                        .selected(st.active_tab)
-                        .on_select({
-                            let doc = doc.clone();
-                            let coll_c = sel_coll.clone();
-                            move |ix, window, cx| {
-                                doc.update(cx, |s, cx| {
-                                    s.active_tab = ix;
-                                    cx.notify();
-                                });
-                                if ix == 2
-                                    && let Some(cname) = &coll_c
-                                {
-                                    on_meta(cname.clone(), window, cx);
-                                }
+                        .tab("Indexes & Stats");
+                    let tabs = if st.db_type == DatabaseType::MongoDb { tabs.tab("Aggregate") } else { tabs };
+                    tabs.selected(st.active_tab).on_select({
+                        let doc = doc.clone();
+                        let coll_c = sel_coll.clone();
+                        move |ix, window, cx| {
+                            doc.update(cx, |s, cx| {
+                                s.active_tab = ix;
+                                cx.notify();
+                            });
+                            if ix == 2
+                                && let Some(cname) = &coll_c
+                            {
+                                on_meta(cname.clone(), window, cx);
                             }
-                        }),
-                ),
+                        }
+                    })
+                }),
         )
         .child(
             div()
@@ -333,6 +467,7 @@ pub fn render_document_workbench(
         let f_inp = st.filter_input.clone();
         let s_inp = st.sort_input.clone();
         let on_f = callbacks.on_load.clone();
+        let (on_meta, doc_c) = (callbacks.on_load_meta.clone(), doc.clone());
         coll_list = coll_list.child(
             div()
                 .id(("doc-coll-row", ix))
@@ -350,6 +485,11 @@ pub fn render_document_workbench(
                     let filter = f_inp.read(cx).value().to_string();
                     let sort = s_inp.read(cx).value().to_string();
                     on_f(DocumentPage::First(DocumentQuery { collection, filter, sort }), window, cx);
+                    // Not while an edited document keeps the other collection selected.
+                    let st = doc_c.read(cx);
+                    if st.active_tab == 2 && st.selected_collection.as_ref() == Some(&cname) {
+                        on_meta(cname.clone(), window, cx);
+                    }
                 })
                 .child(Icon::new(IconName::Braces).size(13.0).tone(Tone::Secondary))
                 .child(Text::new(item.name.clone()).role(TextRole::Subheadline).truncate()),
@@ -544,6 +684,7 @@ pub fn render_document_workbench(
                 .child(div().flex_1().min_h_0().child(CodeEditor::new(&st.insert_editor).readonly(st.read_only)))
                 .into_any_element()
         }
+        3 => render_aggregation(st, callbacks.on_collection.clone(), cx),
         _ => {
             let mut props = PropertyList::new().label_width(160.0);
             if let Some(stats_obj) = st.stats.as_ref().and_then(|v| v.as_object()) {
@@ -557,13 +698,25 @@ pub fn render_document_workbench(
             }
             let mut idx_tbl = Table::new("doc-indexes-table", "Collection Indexes")
                 .column(TableColumn::new("Name").width(200.0))
-                .column(TableColumn::new("Keys / Definition").grow(1.0));
+                .column(TableColumn::new("Keys").grow(1.0))
+                .column(TableColumn::new("Options").grow(1.0))
+                .column(TableColumn::new("").width(80.0));
             for idx in &st.indexes {
                 let name = idx.get("name").and_then(|v| v.as_str()).unwrap_or("index").to_string();
-                let keys = idx.get("key").map(|v| v.to_string()).unwrap_or_else(|| idx.to_string());
+                let run = callbacks.on_collection.clone();
+                let drop = (st.db_type == DatabaseType::MongoDb && name != "_id_").then(|| {
+                    let name = name.clone();
+                    Button::new(SharedString::from(format!("doc-index-drop-{name}")), "Delete…")
+                        .ghost()
+                        .small()
+                        .disabled(st.read_only || st.loading)
+                        .on_click(move |_, window, cx| run(CollectionCommand::DropIndex(name.clone()), window, cx))
+                });
                 idx_tbl = idx_tbl.row([
                     Text::new(name).weight(prism_ui::tokens::Weight::MEDIUM).truncate().into_any_element(),
-                    Text::caption(keys).tone(Tone::Secondary).truncate().into_any_element(),
+                    Text::caption(index_keys(idx)).tone(Tone::Secondary).truncate().into_any_element(),
+                    Text::caption(index_options(idx)).tone(Tone::Secondary).truncate().into_any_element(),
+                    div().children(drop).into_any_element(),
                 ]);
             }
 
@@ -579,6 +732,9 @@ pub fn render_document_workbench(
                 .gap(px(space.lg))
                 .when(st.stats.is_some(), |d| d.child(Section::new("Collection Statistics").child(props)))
                 .child(Section::new("Indexes").child(idx_tbl))
+                .when(st.db_type == DatabaseType::MongoDb && st.meta_of.is_some(), |d| {
+                    d.child(render_index_form(doc, callbacks.on_collection.clone(), cx))
+                })
                 .into_any_element()
         }
     };
@@ -627,6 +783,150 @@ pub fn render_document_workbench(
         .into_any_element()
 }
 
+/// Such as "customer: 1, at: -1".
+fn index_keys(index: &serde_json::Value) -> String {
+    let text = |key: &serde_json::Value, name: &str| key.get(name).and_then(|v| v.as_str()).map(String::from);
+    let keys = index.get("keys").and_then(|keys| keys.as_array()).and_then(|keys| {
+        let keys = keys.iter().map(|key| Some(format!("{}: {}", text(key, "field")?, text(key, "direction")?)));
+        keys.collect::<Option<Vec<_>>>()
+    });
+    keys.map(|keys| keys.join(", ")).unwrap_or_else(|| index.to_string())
+}
+
+/// What the server told about an index besides its keys.
+fn index_options(index: &serde_json::Value) -> String {
+    if index.get("properties_complete").and_then(|v| v.as_bool()) == Some(false) {
+        return "not read".into();
+    }
+    let flag =
+        |key: &str, name: &str| (index.get(key).and_then(|v| v.as_bool()) == Some(true)).then(|| name.to_string());
+    let value = |key: &str| index.get(key).filter(|v| !v.is_null());
+    let text = |v: &serde_json::Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
+    let options = [
+        flag("is_unique", "unique"),
+        flag("is_sparse", "sparse"),
+        flag("hidden", "hidden"),
+        value("expire_after_seconds").map(|v| format!("expires after {v} s")),
+        value("partial_filter_expression").map(|v| format!("only {}", text(v))),
+        value("extra_options").map(text),
+    ];
+    options.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+fn render_index_form(
+    doc: &Entity<DocumentWorkbenchState>,
+    run: crate::features::UiFn1<CollectionCommand>,
+    cx: &App,
+) -> AnyElement {
+    let st = doc.read(cx);
+    let form = &st.index_form;
+    let input = |state: &Entity<InputState>, width: f32| {
+        div().w(px(width)).child(control_sized(Input::new(state), ControlSize::Small, cx))
+    };
+    let check = |id, label, on: bool, set: fn(&mut IndexForm, bool)| {
+        let doc = doc.clone();
+        Checkbox::new(id).label(label).checked(on).disabled(st.read_only).on_change(move |on, _, cx| {
+            doc.update(cx, |st, cx| {
+                set(&mut st.index_form, on);
+                cx.notify();
+            });
+        })
+    };
+    let row = || div().flex().flex_wrap().items_center().gap(px(16.0));
+    let title = format!("New Index on {}", st.meta_of.as_deref().unwrap_or_default());
+    Section::new(title)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(row().child(input(&form.keys, 340.0)).child(input(&form.name, 200.0)))
+                .child(
+                    row()
+                        .child(check("doc-index-unique", "Unique", form.unique, |form, on| form.unique = on))
+                        .child(check("doc-index-sparse", "Sparse", form.sparse, |form, on| form.sparse = on))
+                        .child(input(&form.expire, 170.0))
+                        .child(input(&form.partial, 230.0)),
+                )
+                .child(
+                    row().child(input(&form.options, 340.0)).child(
+                        Button::new("doc-index-create", "Create Index")
+                            .primary()
+                            .small()
+                            .loading(st.loading)
+                            .disabled(st.read_only)
+                            .on_click(move |_, window, cx| run(CollectionCommand::CreateIndex, window, cx)),
+                    ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_aggregation(
+    st: &DocumentWorkbenchState,
+    run: crate::features::UiFn1<CollectionCommand>,
+    cx: &App,
+) -> AnyElement {
+    let separator = cx.prism().colors().separator;
+    let agg = &st.aggregation;
+    let on = |command: CollectionCommand| {
+        let run = run.clone();
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| run(command.clone(), window, cx)
+    };
+    let idle = agg.running.is_none();
+    let title = match &st.selected_collection {
+        Some(name) => format!("Pipeline on {name}"),
+        None => "Select a collection on the left".into(),
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().flex_1().child(Text::headline(title).truncate()))
+                .child(div().w(px(230.0)).child(control_sized(Input::new(&agg.options), ControlSize::Small, cx)))
+                .child(
+                    Button::new("doc-agg-explain", "Explain")
+                        .ghost()
+                        .small()
+                        .disabled(!idle || st.selected_collection.is_none())
+                        .on_click(on(CollectionCommand::Explain)),
+                )
+                .when(!idle, |d| {
+                    let stop = Button::new("doc-agg-stop", "Stop").small();
+                    d.child(stop.on_click(on(CollectionCommand::StopAggregation)))
+                })
+                .child(
+                    Button::new("doc-agg-run", "Run")
+                        .primary()
+                        .small()
+                        .loading(!idle)
+                        .disabled(!idle || st.selected_collection.is_none())
+                        .on_click(on(CollectionCommand::Aggregate)),
+                ),
+        )
+        .child(div().h(px(200.0)).flex_shrink_0().child(CodeEditor::new(&agg.pipeline)))
+        .children(agg.summary.clone().map(|text| Text::caption(text).tone(Tone::Secondary)))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .border_t_1()
+                .border_color(separator.hsla())
+                .child(CodeEditor::new(&agg.output).readonly(true)),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,6 +941,34 @@ mod tests {
             total_is_exact: exact,
             next_cursor: cursor.map(String::from),
         }
+    }
+
+    #[gpui_kit::test]
+    fn an_aggregation_says_what_it_shows(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        cx.add_empty_window().update(|window, cx| {
+            let new = DocumentWorkbenchState::new;
+            let doc = cx.new(|cx| new("c".into(), DatabaseType::MongoDb, "shop".into(), false, window, cx));
+            doc.update(cx, |s, cx| {
+                s.begin_aggregation(window, cx).expect("free");
+                assert!(s.begin_aggregation(window, cx).is_none(), "one at a time");
+                let res = Ok(page(0, 100, 101, true, None));
+                s.end_aggregation("orders", AggregationKind::Read, res, window, cx);
+                assert!(s.aggregation.summary.as_ref().unwrap().contains("There are more"));
+                assert!(s.aggregation.output.read(cx).value().contains("\"_id\": 99"));
+                s.begin_aggregation(window, cx).expect("free again");
+                assert!(s.aggregation.output.read(cx).value().is_empty());
+                s.end_aggregation("orders", AggregationKind::Read, Err("no".into()), window, cx);
+                assert_eq!((&s.aggregation.summary, s.error.as_deref()), (&None, Some("no")));
+            });
+        });
+        let index = serde_json::json!({
+            "name": "a", "keys": [{ "field": "customer", "direction": "1" }, { "field": "at", "direction": "-1" }],
+            "is_unique": true, "expire_after_seconds": 60, "properties_complete": true, "extra_options": null,
+        });
+        assert_eq!(index_keys(&index), "customer: 1, at: -1");
+        assert_eq!(index_options(&index), "unique, expires after 60 s");
+        assert_eq!(index_options(&serde_json::json!({ "properties_complete": false })), "not read");
     }
 
     #[gpui_kit::test]

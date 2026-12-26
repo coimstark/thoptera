@@ -25,21 +25,23 @@ use dbx_sql::table_structure_sql::{
 use serde_json::json;
 use tempfile::TempDir;
 use thoptera_desktop::app::{
-    Account, AccountChange, AdminTab, DocumentQuery, ObjectStatement, SessionAction, TablePageQuery, TransferEndpoint,
-    account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection, begin_manual_tx,
-    build_table_page_sql, change_objects, commit_manual_tx, compare_schemas, connect_connection,
-    default_connection_config, deploy_schema_diff, doc_find, doc_insert, duplicate_table, ensure_dialects_registered,
-    execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql, export_table_csv, failed_statement,
-    fetch_table_page, full_backup_config, get_all_columns, get_columns, get_table_ddl, grants_sql, has_default_roles,
-    import_sql_file, list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas,
-    list_sql, list_tables, load_table_structure, load_transfer_columns, mongo_delete, mongo_replace,
-    mongo_stats_and_indexes, plan_import, redis_delete_key, redis_exec, redis_get, redis_scan, redis_set_string,
-    redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now, run_database_transfer, run_import,
-    save_connection, session_result, session_sql, start_backup_worker,
+    Account, AccountChange, AdminTab, ColumnPrivilege, DocumentQuery, MongoIndexDraft, ObjectStatement, SessionAction,
+    TablePageQuery, TransferEndpoint, account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection,
+    begin_manual_tx, build_table_page_sql, change_objects, column_privileges_sql, commit_manual_tx, compare_schemas,
+    connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert, duplicate_table,
+    ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql, export_table_csv,
+    failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns, get_table_ddl, granted_cells,
+    grants_sql, has_default_roles, import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys,
+    list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog,
+    load_table_structure, load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete, mongo_drop_index,
+    mongo_replace, mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key, redis_exec,
+    redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
+    run_backup_now, run_database_transfer, run_import, save_connection, session_result, session_sql,
+    start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
-use thoptera_desktop::features::query::builder::{ColumnRef, JoinKind, QueryModel};
+use thoptera_desktop::features::query::builder::{BuiltQuery, ColumnRef, JoinKind, QueryModel};
 use thoptera_desktop::features::schema::{
     IndexDraft, changed_index, checked_foreign_key, column_draft, foreign_key_groups, plan_column_changes,
     plan_table_changes, planned_existing, planned_index,
@@ -2555,8 +2557,96 @@ async fn assert_built_query_runs(state: &Arc<AppState>, cfg: &ConnectionConfig, 
     model.set_shown(column(boss, "name"), true);
     model.fields[0].descending = Some(false);
     assert_eq!(rows(&model).await, [["Cy"], ["O'Neil 5%"]]);
+    assert_combined_query_runs(state, cfg, database, schema).await;
     let drop = "DROP TABLE qb_orders; DROP TABLE qb_people";
     assert_eq!(failed_statement(&run_all(state, cfg, database, drop).await), None);
+}
+
+/// Two schemas, or two databases where a statement reaches both, a subquery and a union.
+async fn assert_combined_query_runs(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, schema: &str) {
+    let postgres = cfg.db_type == DatabaseType::Postgres;
+    let (create, home) = if postgres { ("SCHEMA", schema) } else { ("DATABASE", database) };
+    let setup = format!("CREATE {create} qb_away");
+    assert_eq!(failed_statement(&run_all(state, cfg, database, &setup).await), None);
+    let setup = format!(
+        "CREATE TABLE qb_away.qb_notes (id INT PRIMARY KEY, person INT, word VARCHAR(20), \
+         FOREIGN KEY (person) REFERENCES {home}.qb_people (id)); \
+         INSERT INTO qb_away.qb_notes VALUES (1, 1, 'first'), (2, 3, 'last')"
+    );
+    assert_eq!(failed_statement(&run_all(state, cfg, database, &setup).await), None);
+    let catalog = async |wanted: &str| {
+        let (id, db) = (cfg.id.clone(), database.to_string());
+        let read = load_builder_catalog(state.clone(), id, cfg.db_type, db, wanted.to_string()).await.expect("catalog");
+        assert!(read.problems.is_empty() && read.schemas.iter().any(|name| name == "qb_away"), "{:?}", read.schemas);
+        read
+    };
+    let (near, away) = (catalog("").await, catalog("qb_away").await);
+    assert_eq!((near.schema.as_str(), away.schema.as_str()), (home, "qb_away"));
+    assert!(near.columns.contains_key("qb_people") && !near.columns.contains_key("qb_notes"));
+    let rows = async |query: &BuiltQuery| {
+        let sql = query.sql().expect("a statement");
+        let results = run_all(state, cfg, database, &sql).await;
+        assert_eq!(failed_statement(&results), None, "{sql}");
+        let rows = results[0].result.rows.iter().map(|row| row.iter().map(cell_text).collect::<Vec<_>>().join(" "));
+        rows.collect::<Vec<_>>()
+    };
+    let column = |table, column: &str| ColumnRef { table, column: column.into() };
+
+    let mut query = BuiltQuery::new(cfg.db_type, near.schema.clone());
+    let people = query.add_table("qb_people", near.columns["qb_people"].clone(), &near.keys);
+    query.schema = away.schema.clone();
+    let notes = query.add_table("qb_notes", away.columns["qb_notes"].clone(), &away.keys);
+    assert_eq!(query.joins.len(), 1, "joined along a key to the other schema");
+    query.add_field(column(people, "name"), true);
+    query.add_field(column(notes, "word"), true);
+    query.fields[0].descending = Some(false);
+    assert_eq!(rows(&query).await, ["Ann first", "Cy last"]);
+
+    // Those with a note who ordered nothing, by a subquery as a value.
+    query.schema = near.schema.clone();
+    let buyers = query.add_subquery();
+    let orders = query.add_table("qb_orders", near.columns["qb_orders"].clone(), &near.keys);
+    query.add_field(column(orders, "person"), true);
+    query.select(0);
+    let id = query.add_field(column(people, "id"), false);
+    let field = query.fields.iter_mut().find(|field| field.id == id).expect("the field");
+    (field.operator, field.subquery) = (Some("NOT IN"), Some(buyers));
+    assert_eq!(rows(&query).await, ["Cy last"]);
+
+    // What everyone spent, by a subquery as a table, and with it a line for those of the other schema.
+    let mut query = BuiltQuery::new(cfg.db_type, near.schema.clone());
+    let people = query.add_table("qb_people", near.columns["qb_people"].clone(), &near.keys);
+    let spent = query.add_subquery();
+    let orders = query.add_table("qb_orders", near.columns["qb_orders"].clone(), &near.keys);
+    query.add_field(column(orders, "person"), true);
+    query.add_field(column(orders, "id"), true);
+    query.fields[1].aggregate = Some("COUNT");
+    query.fields[1].alias = "orders made".into();
+    query.select(0);
+    let card = query.add_subquery_table(spent).expect("a card");
+    query.add_join(column(card, "person"), column(people, "id"));
+    query.add_field(column(people, "name"), true);
+    query.add_field(column(card, "orders made"), true);
+    query.fields[0].descending = Some(true);
+    assert_eq!(rows(&query).await, ["O'Neil 5% 2", "Ann 1"]);
+    let second = query.add_union();
+    query.schema = away.schema.clone();
+    for _ in 0..2 {
+        let notes = query.add_table("qb_notes", away.columns["qb_notes"].clone(), &away.keys);
+        if query.fields.is_empty() {
+            query.add_field(column(notes, "word"), true);
+            query.add_field(column(notes, "person"), true);
+        }
+    }
+    // Two copies without a join: every note comes twice, until the union leaves out what is there.
+    let mut found = rows(&query).await;
+    found.sort();
+    assert_eq!(found, ["Ann 1", "O'Neil 5% 2", "first 1", "last 3"]);
+    query.set_all(second, true);
+    assert_eq!(rows(&query).await.len(), 6);
+
+    let drop = format!("DROP TABLE qb_away.qb_notes; DROP {create} qb_away");
+    assert_eq!(failed_statement(&run_all(state, cfg, database, &drop).await), None);
 }
 
 fn cell_text(value: &serde_json::Value) -> String {
@@ -2643,6 +2733,7 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
         let drop = account_sql(cfg.db_type, &team, &AccountChange::Drop).expect("sql");
         assert_eq!(failed_statement(&run_all(state, cfg, database, &drop).await), None);
     }
+    assert_column_privileges(state, cfg, database, &scope, &account).await;
     assert_eq!(apply(AccountChange::Drop).await, None);
 
     // DBX reports the failure inside a successful answer; it must not pass for a result.
@@ -2650,6 +2741,79 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
     let (at, message) = failed_statement(&batch).expect("the second statement failed");
     assert_eq!(at, 1);
     assert!(message.contains("no_such_table"), "{message}");
+}
+
+/// Privileges on columns with awkward names are granted, read back and taken away, and one on the
+/// whole table is told apart.
+async fn assert_column_privileges(
+    state: &Arc<AppState>,
+    cfg: &ConnectionConfig,
+    database: &str,
+    scope: &str,
+    account: &Account,
+) {
+    let postgres = cfg.db_type == DatabaseType::Postgres;
+    let (table, quote) = ("pay \"r`oll", if postgres { '"' } else { '`' });
+    let name = |name: &str| format!("{quote}{}{quote}", name.replace(quote, &format!("{quote}{quote}")));
+    let odd = "Ünit's \"`";
+    let place = format!("{}.{}", name(scope), name(table));
+    let run = async |sql: &str| {
+        let results = run_all(state, cfg, database, sql).await;
+        assert_eq!(failed_statement(&results), None, "{sql}");
+        results.into_iter().next().map(|first| first.result.rows).unwrap_or_default()
+    };
+    run(&format!("CREATE TABLE {place} (id INT PRIMARY KEY, {} INT, salary INT)", name(odd))).await;
+    let list = list_column_privileges_sql(cfg.db_type, account, scope, table).expect("supported");
+    let read = async || read_column_privileges(&run(&list).await).expect("privileges");
+    let cell = |column: &str, privilege: &str| (column.to_string(), privilege.to_string());
+    let change = async |rows: &[ColumnPrivilege], wanted: &[(&str, &str)], option: bool| {
+        let wanted = wanted.iter().map(|(column, privilege)| cell(column, privilege)).collect();
+        let statements =
+            column_privileges_sql(cfg.db_type, account, (scope, table), rows, &wanted, option, false).expect("sql");
+        for sql in &statements {
+            run(sql).await;
+        }
+        let now = read().await;
+        assert_eq!(granted_cells(&now), wanted, "{statements:?}");
+        now
+    };
+
+    let rows = read().await;
+    assert_eq!((rows.len(), granted_cells(&rows).len()), (12, 0));
+    assert_eq!(rows[4].column, odd);
+    let rows = change(&rows, &[("id", "SELECT"), (odd, "SELECT"), (odd, "UPDATE"), ("id", "REFERENCES")], true).await;
+    assert!(rows.iter().filter(|row| row.granted).all(|row| row.grantable == postgres && !row.by_table));
+    let grants = format!("{:?}", run(&grants_sql(cfg.db_type, account).expect("grants")).await);
+    assert!(grants.contains("REFERENCES"), "{grants}");
+    let rows = change(&rows, &[("id", "SELECT"), ("salary", "INSERT")], false).await;
+    if postgres {
+        assert!(rows.iter().all(|row| row.effective == Some(row.granted)), "{rows:?}");
+        let role = name(&account.name);
+        let ask = async |what: &str| {
+            let tx = begin_manual_tx(state.clone(), cfg.id.clone(), database.into(), None).await.expect("transaction");
+            let run = |sql: String| execute_in_manual_tx(state.clone(), tx.clone(), database.into(), None, sql);
+            assert_eq!(failed_statement(&run(format!("SET LOCAL ROLE {role}")).await.expect("role")), None);
+            let answer = run(format!("SELECT {what} FROM {place}")).await;
+            let _ = rollback_manual_tx(state.clone(), tx).await;
+            answer.map_or_else(|error| Some((0, error)), |results| failed_statement(&results))
+        };
+        assert_eq!(ask("id").await, None);
+        assert!(ask("salary").await.expect("refused").1.contains("permission denied"));
+    }
+
+    run(&format!(
+        "GRANT UPDATE ON {place} TO {}",
+        if postgres { name(&account.name) } else { "'clerk''s'@'localhost'".into() }
+    ))
+    .await;
+    let rows = read().await;
+    assert!(rows.iter().all(|row| row.by_table == (row.privilege == "UPDATE")), "{rows:?}");
+    assert_eq!(granted_cells(&rows), [cell("id", "SELECT"), cell("salary", "INSERT")].into());
+    change(&rows, &[], false).await;
+    run(&format!("DROP TABLE {place}")).await;
+    if !postgres {
+        run("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'clerk''s'@'localhost'").await;
+    }
 }
 
 /// One session holds a row, another waits for it: the holder comes first in the list, and
@@ -2976,6 +3140,80 @@ async fn assert_documents_can_be_changed(state: &Arc<AppState>, id: &str) {
     let meta = mongo_stats_and_indexes(state.clone(), id.into(), "shop".into(), "many".into()).await;
     let (stats, indexes, problem) = meta.expect("statistics");
     assert!(stats.is_object() && indexes.len() == 1 && problem.is_none(), "{stats} {indexes:?} {problem:?}");
+    assert_documents_can_be_aggregated(state, id).await;
+}
+
+async fn assert_documents_can_be_aggregated(state: &Arc<AppState>, id: &str) {
+    let aggregate = async |pipeline: serde_json::Value, explain: bool| {
+        let (state, id, pipeline) = (state.clone(), id.to_string(), pipeline.to_string());
+        mongo_aggregate(state, id, "shop".into(), "many".into(), pipeline, "{\"allowDiskUse\": true}".into(), explain)
+            .await
+    };
+    let odd = json!([{ "$match": { "odd": true } }, { "$group": { "_id": null, "n": { "$sum": 1 } } }]);
+    let counted = aggregate(odd, false).await.expect("aggregate");
+    assert_eq!(counted.documents, [json!({ "_id": null, "n": 75 })]);
+    let cut = aggregate(json!([]), false).await.expect("everything");
+    assert_eq!((cut.documents.len(), cut.total), (100, 101), "more than the page is told");
+    let copy = json!([{ "$match": { "odd": true } }, { "$out": "copy" }]);
+    let count = async || {
+        let query = DocumentQuery { collection: "copy".into(), filter: "{}".into(), ..DocumentQuery::default() };
+        doc_find(state.clone(), id.into(), "shop".into(), query, 0, None).await.map(|found| found.total)
+    };
+    let plan = aggregate(copy.clone(), true).await.expect("a plan");
+    assert_eq!((plan.documents.len(), count().await), (1, Ok(0)), "the plan writes nothing");
+    let read_only = async |on: bool| state.configs.write().await.get_mut(id).expect("connection").read_only = on;
+    read_only(true).await;
+    assert!(aggregate(copy.clone(), false).await.unwrap_err().contains("read-only"));
+    assert_eq!(count().await, Ok(0));
+    read_only(false).await;
+    aggregate(copy, false).await.expect("written");
+    assert_eq!(count().await, Ok(75));
+    assert!(aggregate(json!([{ "$nonsense": 1 }]), false).await.is_err());
+
+    let place = || (state.clone(), id.to_string(), "shop".to_string(), "many".to_string());
+    let create = async |draft: &MongoIndexDraft| {
+        let (state, id, db, coll) = place();
+        mongo_create_index(state, id, db, coll, draft.clone()).await
+    };
+    let drop = async |name: &str| {
+        let (state, id, db, coll) = place();
+        mongo_drop_index(state, id, db, coll, name.into()).await
+    };
+    let indexes = async || {
+        let (state, id, db, coll) = place();
+        mongo_stats_and_indexes(state, id, db, coll).await.expect("indexes").1
+    };
+    // The order of the keys is part of the index, and not that of the alphabet.
+    let draft = MongoIndexDraft {
+        keys: "{\"odd\": 1, \"_id\": -1}".into(),
+        unique: true,
+        partial_filter: "{\"odd\": true}".into(),
+        options: "{\"hidden\": true}".into(),
+        ..MongoIndexDraft::default()
+    };
+    assert_eq!(create(&draft).await.expect("created"), "odd_1__id_-1");
+    assert!(create(&draft).await.unwrap_err().contains("already"));
+    let soon = MongoIndexDraft {
+        keys: "{\"at\": 1}".into(),
+        name: "soon".into(),
+        expire_after_seconds: "60".into(),
+        sparse: true,
+        ..MongoIndexDraft::default()
+    };
+    assert_eq!(create(&soon).await.expect("created"), "soon");
+    let found = indexes().await;
+    let keys = json!([{ "field": "odd", "direction": "1" }, { "field": "_id", "direction": "-1" }]);
+    assert_eq!((found.len(), &found[1]["keys"]), (3, &keys), "{found:?}");
+    assert_eq!((&found[1]["is_unique"], &found[1]["hidden"]), (&json!(true), &json!(true)));
+    assert_eq!((&found[2]["expire_after_seconds"], &found[2]["is_sparse"]), (&json!(60), &json!(true)));
+    read_only(true).await;
+    assert!(drop("soon").await.is_err() && create(&soon).await.unwrap_err().contains("read-only"));
+    read_only(false).await;
+    assert!(drop("_id_").await.is_err() && drop("missing").await.is_err());
+    assert_eq!(indexes().await.len(), 3);
+    drop("soon").await.expect("deleted");
+    drop("odd_1__id_-1").await.expect("deleted");
+    assert_eq!(indexes().await.len(), 1);
 }
 
 /// Backs up a database with a view, a trigger, a foreign key and awkward values, and restores

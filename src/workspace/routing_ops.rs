@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -11,16 +12,17 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::app::{
-    Account, AccountChange, AdminTab, AppServices, ImportPlan, SessionAction, account_sql, accounts_have_hosts,
-    backup_sqlite_connection, backups_blocked, collect_driver_runtimes, delete_backup_schedule, execute_multi_sql,
-    export_table_csv, failed_statement, full_backup_config, grants_sql, import_sql_file, is_access_refused,
-    limited_grants_sql, limited_list_sql, list_sql, list_tables, load_backup_snapshot, load_transfer_columns,
-    local_time_zone, login_needs_grant, plan_import, restore_sqlite_connection, run_backup_now, run_database_transfer,
-    run_import, save_backup_schedule, session_result, session_sql, stop_runtime,
+    Account, AccountChange, AdminTab, AppServices, Cell, ImportPlan, SessionAction, account_sql, accounts_have_hosts,
+    backup_sqlite_connection, backups_blocked, collect_driver_runtimes, column_privileges_sql, column_table,
+    delete_backup_schedule, execute_multi_sql, export_table_csv, failed_statement, full_backup_config, granted_cells,
+    grants_sql, import_sql_file, is_access_refused, limited_column_privileges_sql, limited_grants_sql,
+    limited_list_sql, list_column_privileges_sql, list_sql, list_tables, load_backup_snapshot, load_transfer_columns,
+    local_time_zone, login_needs_grant, plan_import, read_column_privileges, restore_sqlite_connection, run_backup_now,
+    run_database_transfer, run_import, save_backup_schedule, session_result, session_sql, stop_runtime,
 };
 use crate::components::{DialogField, ToolbarCategory, confirm_destructive_sql, field_dialog};
 use crate::features::administration::{
-    AccountCommand, AdministrationCallbacks, AdministrationState, render_administration_view,
+    AccountCommand, AdministrationCallbacks, AdministrationState, ColumnGrants, render_administration_view,
 };
 use crate::features::backup::{BackupCallbacks, BackupWorkbenchState, render_backup_view};
 use crate::features::explorer::{DraggedTables, DropPlace, ExplorerFamily};
@@ -204,6 +206,7 @@ impl ThopteraWorkspace {
         adm.update(cx, |s, cx| {
             s.active_tab = tab;
             s.grants_of = None;
+            s.columns = None;
             s.table_state = None;
             s.selected_row = None;
             cx.notify();
@@ -292,6 +295,127 @@ impl ThopteraWorkspace {
             .detach();
     }
 
+    /// Shows the privileges of `account` on the columns of a table. After a change, `expected` is what
+    /// should have come of it.
+    fn show_column_privileges(
+        adm: Entity<AdministrationState>,
+        account: Account,
+        table: (String, String),
+        expected: Option<BTreeSet<Cell>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let (cid, db, db_type) = adm.update(cx, |s, cx| {
+            s.loading = true;
+            cx.notify();
+            (s.connection_id.clone(), s.database.clone(), s.db_type)
+        });
+        let Some(sql) = list_column_privileges_sql(db_type, &account, &table.0, &table.1) else { return };
+        let limited = limited_column_privileges_sql(db_type, &account, &table.0, &table.1);
+        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |cancel| async move {
+            let ask = |sql| {
+                let limit = Some(100_000);
+                execute_multi_sql(state.clone(), cid.clone(), db.clone(), None, sql, limit, cancel.clone())
+            };
+            let (result, limited) = match (ask(sql).await.and_then(single_result), limited) {
+                (Err(error), Some(sql)) if is_access_refused(&error) => (ask(sql).await.and_then(single_result), true),
+                (result, _) => (result, false),
+            };
+            Ok::<_, String>((read_column_privileges(&result?.rows)?, limited))
+        });
+        window
+            .spawn(cx, async move |cx| {
+                let res = fut.await;
+                let _ = cx.update(|_, cx| {
+                    adm.update(cx, |s, cx| match res {
+                        Ok((rows, limited)) => {
+                            let now = granted_cells(&rows);
+                            let missed = expected.and_then(|wanted| {
+                                let cells = now.symmetric_difference(&wanted);
+                                let cells: Vec<_> = cells.map(|(column, name)| format!("{name} on {column}")).collect();
+                                (!cells.is_empty()).then(|| {
+                                    format!(
+                                        "Not everything is as you wanted it: {}. Only the account that granted a \
+                                         privilege can take it back.",
+                                        cells.join(", ")
+                                    )
+                                })
+                            });
+                            (s.loading, s.limited, s.error) = (false, limited, missed);
+                            s.columns = Some(ColumnGrants::new(account, table, rows));
+                            cx.notify();
+                        }
+                        Err(error) => s.fail(error, cx),
+                    });
+                });
+            })
+            .detach();
+    }
+
+    fn apply_column_privileges(adm: Entity<AdministrationState>, window: &mut Window, cx: &mut App) {
+        let st = adm.read(cx);
+        let Some(columns) = &st.columns else { return };
+        let (account, wanted) = (columns.account.clone(), columns.wanted.clone());
+        let table = (columns.schema.clone(), columns.table.clone());
+        let statements = column_privileges_sql(
+            st.db_type,
+            &account,
+            (&table.0, &table.1),
+            &columns.rows,
+            &wanted,
+            columns.grant_option,
+            st.limited,
+        );
+        let statements = match statements {
+            Ok(statements) => statements,
+            Err(error) => return adm.update(cx, |s, cx| s.fail(error, cx)),
+        };
+        let summary = format!("{};", statements.join(";\n"));
+        confirm_destructive_sql(window, cx, "Change Column Privileges", summary, "Apply", move |window, cx| {
+            let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+            let (cid, db) = adm.update(cx, |s, cx| {
+                s.loading = true;
+                cx.notify();
+                (s.connection_id.clone(), s.database.clone())
+            });
+            let statements = statements.clone();
+            let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |cancel| async move {
+                let count = statements.len();
+                for (ix, sql) in statements.into_iter().enumerate() {
+                    let ran =
+                        execute_multi_sql(state.clone(), cid.clone(), db.clone(), None, sql, None, cancel.clone());
+                    if let Err(error) = ran.await.and_then(single_result) {
+                        let before =
+                            if ix > 0 { format!("The first {ix} of {count} were run. ") } else { String::new() };
+                        return Err(format!("{before}{error}"));
+                    }
+                }
+                Ok(())
+            });
+            let (adm, account, table, wanted) = (adm.clone(), account.clone(), table.clone(), wanted.clone());
+            window
+                .spawn(cx, async move |cx| {
+                    let res = fut.await;
+                    let _ = cx.update(|window, cx| {
+                        let expected = match res {
+                            Ok(()) => {
+                                toast(window, cx, Status::Success, "Changed the column privileges", None);
+                                Some(wanted)
+                            }
+                            Err(error) => {
+                                toast(window, cx, Status::Danger, "The server refused the change", Some(error.into()));
+                                None
+                            }
+                        };
+                        // Whatever happened: what is shown is what the server has.
+                        Self::show_column_privileges(adm, account, table, expected, window, cx);
+                    });
+                })
+                .detach();
+        });
+    }
+
     fn run_session_action(
         this: WeakEntity<Self>,
         adm: Entity<AdministrationState>,
@@ -342,6 +466,7 @@ impl ThopteraWorkspace {
             _ => "public".to_string(),
         };
         let account = st.selected_account();
+        let target = adm.clone();
         // Builds the statement first, so that a mistake keeps the dialog open.
         let apply = move |account: &Account, change: AccountChange, done: String, window: &mut Window, cx: &mut App| {
             let sql = account_sql(db_type, account, &change)?;
@@ -424,6 +549,19 @@ impl ThopteraWorkspace {
                     apply(&account, change, done, window, cx)
                 });
             }
+            AccountCommand::Columns => {
+                let fields = vec![
+                    DialogField::new(if has_host { "Database" } else { "Schema" }, scope),
+                    DialogField::new("Table", ""),
+                ];
+                let message = format!("Account: {label}");
+                field_dialog(window, cx, "Column Privileges", message, fields, "Show", move |values, window, cx| {
+                    let [schema, table] = <[String; 2]>::try_from(values).unwrap_or_default();
+                    let table = column_table(db_type, &schema, &table)?;
+                    Self::show_column_privileges(target.clone(), account.clone(), table, None, window, cx);
+                    Ok(())
+                });
+            }
             AccountCommand::Grant | AccountCommand::Revoke => {
                 let grant = command == AccountCommand::Grant;
                 let (title, ok) = if grant { ("Grant Privileges", "Grant") } else { ("Revoke Privileges", "Revoke") };
@@ -468,6 +606,10 @@ impl ThopteraWorkspace {
             on_session: Rc::new({
                 let (this, adm) = (this.clone(), adm.clone());
                 move |action, window, cx| Self::run_session_action(this.clone(), adm.clone(), action, window, cx)
+            }),
+            on_apply_columns: Rc::new({
+                let adm = adm.clone();
+                move |window, cx| Self::apply_column_privileges(adm.clone(), window, cx)
             }),
             on_account: Rc::new({
                 let adm = adm.clone();

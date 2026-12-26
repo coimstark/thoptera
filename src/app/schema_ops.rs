@@ -432,6 +432,53 @@ pub async fn list_foreign_keys_for_database(
     Ok((map, problems))
 }
 
+/// What the query builder offers: the tables of one schema, and the names of the others.
+pub struct BuilderCatalog {
+    pub schemas: Vec<String>,
+    pub schema: String,
+    pub columns: HashMap<String, Vec<db::ColumnInfo>>,
+    pub keys: HashMap<String, Vec<db::ForeignKeyInfo>>,
+    /// Parts that could not be read.
+    pub problems: Vec<String>,
+}
+
+/// Reads the schema `wanted`, or the usual one if there is none of that name.
+pub async fn load_builder_catalog(
+    state: Arc<AppState>,
+    connection_id: String,
+    db_type: DatabaseType,
+    database: String,
+    wanted: String,
+) -> Result<BuilderCatalog, String> {
+    // Here a statement reaches the tables of every database of the server, and there are no schemas.
+    let by_database =
+        matches!(db_type, DatabaseType::Mysql | DatabaseType::Goldendb | DatabaseType::StarRocks | DatabaseType::Doris);
+    let schemas: Vec<String> = if by_database {
+        let databases = dbx_core::schema::list_databases_core(&state, &connection_id).await?;
+        databases.into_iter().map(|database| database.name).collect()
+    } else {
+        list_schemas(state.clone(), connection_id.clone(), database.clone()).await?
+    };
+    let usual = [wanted.as_str(), if by_database { &database } else { "public" }, "dbo"];
+    let usual = usual.into_iter().find(|name| schemas.iter().any(|schema| schema == name));
+    let schema = usual.map(str::to_string).or_else(|| schemas.first().cloned()).unwrap_or(wanted);
+    let place = if by_database { (schema.clone(), String::new()) } else { (database, schema.clone()) };
+    let (columns, mut problems) =
+        get_all_columns(state.clone(), connection_id.clone(), place.0.clone(), place.1.clone()).await?;
+    // Without them the tables can still be joined by hand.
+    let keys = match list_foreign_keys_for_database(state, connection_id, place.0, place.1).await {
+        Ok((keys, unread)) => {
+            problems.extend(unread);
+            keys
+        }
+        Err(error) => {
+            problems.push(format!("foreign keys: {error}"));
+            HashMap::new()
+        }
+    };
+    Ok(BuilderCatalog { schemas, schema, columns, keys, problems })
+}
+
 pub async fn list_triggers(
     state: Arc<AppState>,
     connection_id: String,

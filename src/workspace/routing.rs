@@ -18,17 +18,16 @@ use crate::app::{
     count_table_rows, delete_connection, delete_query_history, delete_saved_sql, deploy_schema_diff,
     execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page,
     get_all_columns, get_columns, get_table_ddl, list_completion_objects, list_foreign_keys,
-    list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_connections, load_query_history,
-    load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice,
-    save_connection, save_saved_sql, save_session, start_backup_worker, test_connection, unlock_connection_writes,
-    with_session_secrets,
+    list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
+    load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
+    rolled_back_notice, save_connection, save_saved_sql, save_session, start_backup_worker, test_connection,
+    unlock_connection_writes, with_session_secrets,
 };
 use crate::components::{confirm_destructive_sql, install_ssh_prompts, prompt_password};
 use crate::features::connections::ConnectionTestOutcome;
 use crate::features::data_grid::{DataGridViewState, PageTarget, ReferencedRow};
 use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::ExplorerQueryEntry;
-use crate::features::query::builder_view::BuilderCatalog;
 use crate::features::query::{CompletionCatalog, QueryTabState};
 use crate::features::schema::{DataCompareState, SchemaDiffState, TableStructureState};
 use crate::persistence::{SafetyPreferences, SavedTab, WorkspaceSession};
@@ -1262,27 +1261,11 @@ impl ThopteraWorkspace {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
         let tab = query.read(cx);
         let (Some(conn), Some(builder)) = (tab.connection_id.clone(), tab.builder.clone()) else { return };
-        let db = tab.database.clone();
+        let (db, db_type) = (tab.database.clone(), tab.db_type);
         let (seq, wanted) = builder.update(cx, |builder, cx| builder.begin_loading(cx));
-        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| async move {
-            let schemas = list_schemas(state.clone(), conn.clone(), db.clone()).await?;
-            let usual = [wanted.as_str(), "public", "dbo"].into_iter().find(|name| schemas.iter().any(|s| s == name));
-            let schema = usual.map(str::to_string).or_else(|| schemas.first().cloned()).unwrap_or(wanted);
-            let (columns, mut problems) =
-                get_all_columns(state.clone(), conn.clone(), db.clone(), schema.clone()).await?;
-            // Without them the tables can still be joined by hand.
-            let keys = match list_foreign_keys_for_database(state, conn, db, schema.clone()).await {
-                Ok((keys, unread)) => {
-                    problems.extend(unread);
-                    keys
-                }
-                Err(error) => {
-                    problems.push(format!("foreign keys: {error}"));
-                    HashMap::new()
-                }
-            };
-            Ok::<_, String>(BuilderCatalog { schemas, schema, columns, keys, problem: unread_parts(&problems) })
-        });
+        let fut = cx
+            .global::<DbRuntime>()
+            .run(CancellationToken::new(), move |_| load_builder_catalog(state, conn, db_type, db, wanted));
         cx.spawn_in(window, async move |_, cx| {
             let loaded = fut.await;
             builder.update(cx, |builder, cx| builder.loaded(seq, loaded, cx));

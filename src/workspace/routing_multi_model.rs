@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use dbx_core::production_safety::mongo_pipeline_targets_production_database;
 use dbx_drivers::db::redis_driver::RedisCommandResult;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::{App, Context, Entity, Window, prelude::*};
@@ -7,19 +8,20 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{
-    AppServices, consul_delete_key, consul_get_key, consul_list_keys, consul_put_key, doc_find as app_doc_find,
-    doc_insert, doc_list_collections, mongo_delete, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics,
-    redis_delete_key, redis_exec, redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_list_dbs,
-    redis_list_push, redis_list_remove, redis_rename_key, redis_scan, redis_set_add, redis_set_remove,
-    redis_set_string, redis_set_ttl, redis_slowlog, redis_stream_add, redis_zadd, redis_zrem, vector_collection_detail,
-    vector_list_collections,
+    AppServices, aggregation_write_stage, consul_delete_key, consul_get_key, consul_list_keys, consul_put_key,
+    doc_find as app_doc_find, doc_insert, doc_list_collections, mongo_aggregate, mongo_create_index, mongo_delete,
+    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics, redis_delete_key, redis_exec,
+    redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_list_dbs, redis_list_push, redis_list_remove,
+    redis_rename_key, redis_scan, redis_set_add, redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog,
+    redis_stream_add, redis_zadd, redis_zrem, vector_collection_detail, vector_list_collections,
 };
 use crate::components::confirm_destructive_sql;
 use crate::features::messaging::{MessagingCallbacks, MessagingWorkbenchState, render_messaging_workbench};
 use crate::features::nosql::{
-    DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks, DocumentWorkbenchState, KvAdminCallbacks, KvAdminState,
-    RedisWorkbenchCallbacks, RedisWorkbenchState, VectorWorkbenchCallbacks, VectorWorkbenchState,
-    render_document_workbench, render_kv_admin_workbench, render_redis_workbench, render_vector_workbench,
+    AggregationKind, CollectionCommand, DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks,
+    DocumentWorkbenchState, KvAdminCallbacks, KvAdminState, RedisWorkbenchCallbacks, RedisWorkbenchState,
+    VectorWorkbenchCallbacks, VectorWorkbenchState, render_document_workbench, render_kv_admin_workbench,
+    render_redis_workbench, render_vector_workbench,
 };
 use crate::tasks::DbRuntime;
 
@@ -858,6 +860,186 @@ impl ThopteraWorkspace {
         }
     }
 
+    /// Reads the statistics and indexes of a collection.
+    fn load_document_meta(doc: &Entity<DocumentWorkbenchState>, coll: String, window: &mut Window, cx: &mut App) {
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let (cid, db) = doc.update(cx, |s, cx| {
+            s.begin_meta(coll.clone(), cx);
+            (s.connection_id.clone(), s.database.clone())
+        });
+        let of = coll.clone();
+        let rt = cx.global::<DbRuntime>();
+        let fut = rt.run(CancellationToken::new(), move |_| mongo_stats_and_indexes(state, cid, db, coll));
+        let doc = doc.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let Some((stats, indexes, problem)) = succeeded(fut.await, "The collection could not be read", cx)
+                else {
+                    return;
+                };
+                doc.update(cx, |s, cx| {
+                    // Another collection may have been chosen in the meantime.
+                    if s.meta_of.as_ref() == Some(&of) {
+                        (s.stats, s.indexes, s.error) = (Some(stats), indexes, problem);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+    }
+
+    fn run_collection_command(
+        &self,
+        doc: &Entity<DocumentWorkbenchState>,
+        command: CollectionCommand,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        match command {
+            CollectionCommand::Aggregate => self.aggregate(doc, false, window, cx),
+            CollectionCommand::Explain => self.aggregate(doc, true, window, cx),
+            CollectionCommand::StopAggregation => {
+                if let Some(running) = &doc.read(cx).aggregation.running {
+                    running.cancel();
+                }
+            }
+            CollectionCommand::CreateIndex => {
+                let draft = doc.read(cx).index_form.draft(cx);
+                Self::change_index(
+                    doc,
+                    "The index was not created",
+                    window,
+                    cx,
+                    move |state, cid, db, coll| async move {
+                        mongo_create_index(state, cid, db, coll, draft).await.map(|name| format!("Created {name}"))
+                    },
+                );
+            }
+            CollectionCommand::DropIndex(name) => {
+                let doc = doc.clone();
+                let of = doc.read(cx).meta_of.clone().unwrap_or_default();
+                let summary = format!("Delete the index \"{name}\" of {of}? Queries that use it become slower.");
+                confirm_destructive_sql(window, cx, "Delete Index", summary, "Delete", move |window, cx| {
+                    // The confirmation named this collection.
+                    if doc.read(cx).meta_of.as_ref() != Some(&of) {
+                        return;
+                    }
+                    let name = name.clone();
+                    Self::change_index(
+                        &doc,
+                        "The index was not deleted",
+                        window,
+                        cx,
+                        move |state, cid, db, coll| async move {
+                            let done = format!("Deleted {name}");
+                            mongo_drop_index(state, cid, db, coll, name).await.map(|()| done)
+                        },
+                    );
+                });
+            }
+        }
+    }
+
+    /// Runs `change` on the collection whose indexes are shown, and reads them again.
+    fn change_index<F, Fut>(
+        doc: &Entity<DocumentWorkbenchState>,
+        failed: &'static str,
+        window: &mut Window,
+        cx: &mut App,
+        change: F,
+    ) where
+        F: FnOnce(std::sync::Arc<dbx_core::connection::AppState>, String, String, String) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<String, String>> + Send + 'static,
+    {
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let started = doc.update(cx, |s, cx| {
+            let coll = s.meta_of.clone().filter(|_| !s.loading)?;
+            s.loading = true;
+            cx.notify();
+            Some((s.connection_id.clone(), s.database.clone(), coll))
+        });
+        let Some((cid, db, coll)) = started else { return };
+        let of = coll.clone();
+        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| change(state, cid, db, coll));
+        let doc = doc.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let res = fut.await;
+                let _ = cx.update(|window, cx| {
+                    let shown = doc.update(cx, |s, cx| {
+                        s.loading = false;
+                        cx.notify();
+                        s.meta_of.as_ref() == Some(&of)
+                    });
+                    match res {
+                        Ok(done) => toast(window, cx, Status::Success, done, None),
+                        Err(error) => toast(window, cx, Status::Danger, failed, Some(error.into())),
+                    }
+                    if shown {
+                        Self::load_document_meta(&doc, of, window, cx);
+                    }
+                });
+            })
+            .detach();
+    }
+
+    /// Runs the pipeline that was typed, or asks for its plan. One that writes is confirmed first.
+    fn aggregate(&self, doc: &Entity<DocumentWorkbenchState>, explain: bool, window: &mut Window, cx: &mut App) {
+        let st = doc.read(cx);
+        let Some(coll) = st.selected_collection.clone() else { return };
+        let (cid, db) = (st.connection_id.clone(), st.database.clone());
+        let pipeline = st.aggregation.pipeline.read(cx).value().to_string();
+        let options = st.aggregation.options.read(cx).value().to_string();
+        let stage = match aggregation_write_stage(&pipeline) {
+            Ok(stage) => stage.filter(|_| !explain),
+            Err(error) => {
+                return doc.update(cx, |s, cx| {
+                    s.error = Some(error);
+                    cx.notify();
+                });
+            }
+        };
+        let kind = match stage {
+            _ if explain => AggregationKind::Plan,
+            Some(_) => AggregationKind::Write,
+            None => AggregationKind::Read,
+        };
+        let production = self
+            .connections
+            .iter()
+            .find(|config| config.id == cid)
+            .is_some_and(|config| mongo_pipeline_targets_production_database(config, &db, &pipeline));
+        let summary = stage.map(|stage| {
+            let place = if production { " This is a production database." } else { "" };
+            let what =
+                if stage == "$out" { "replaces the whole target collection" } else { "changes the target collection" };
+            format!("The stage {stage} {what}.{place}\n\n{pipeline}")
+        });
+        let doc = doc.clone();
+        let run = move |window: &mut Window, cx: &mut App| {
+            let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+            let Some(cancel) = doc.update(cx, |s, cx| s.begin_aggregation(window, cx)) else { return };
+            let (cid, db, of) = (cid.clone(), db.clone(), coll.clone());
+            let (pipeline, options) = (pipeline.clone(), options.clone());
+            let fut = cx
+                .global::<DbRuntime>()
+                .run(cancel, move |_| mongo_aggregate(state, cid, db, of, pipeline, options, explain));
+            let (doc, coll) = (doc.clone(), coll.clone());
+            window
+                .spawn(cx, async move |cx| {
+                    let res = fut.await;
+                    let _ = cx.update(|window, cx| {
+                        doc.update(cx, |s, cx| s.end_aggregation(&coll, kind, res, window, cx));
+                    });
+                })
+                .detach();
+        };
+        match summary {
+            Some(summary) => confirm_destructive_sql(window, cx, "Run and Write", summary, "Run", run),
+            None => run(window, cx),
+        }
+    }
+
     pub fn render_document_workbench_tab(
         &self,
         doc: &Entity<DocumentWorkbenchState>,
@@ -870,6 +1052,7 @@ impl ThopteraWorkspace {
         let doc_cmd = doc.clone();
         let doc_ins = doc.clone();
         let doc_meta = doc.clone();
+        let (ws, doc_coll) = (this.clone(), doc.clone());
         let cb = DocumentWorkbenchCallbacks {
             on_refresh: Rc::new(move |window, cx| {
                 let _ = this.update(cx, |ws, cx| ws.reload_document_collections(&doc_ref, window, cx));
@@ -903,27 +1086,9 @@ impl ThopteraWorkspace {
                     })
                     .detach();
             }),
-            on_load_meta: Rc::new(move |coll, window, cx| {
-                let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-                let st = doc_meta.read(cx);
-                let (cid, db) = (st.connection_id.clone(), st.database.clone());
-                let rt = cx.global::<DbRuntime>();
-                let fut = rt.run(CancellationToken::new(), move |_| mongo_stats_and_indexes(state, cid, db, coll));
-                let doc_u = doc_meta.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        if let Some((stats, indexes, problem)) =
-                            succeeded(fut.await, "The collection could not be read", cx)
-                        {
-                            doc_u.update(cx, |s, cx| {
-                                s.stats = Some(stats);
-                                s.indexes = indexes;
-                                s.error = problem;
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .detach();
+            on_load_meta: Rc::new(move |coll, window, cx| Self::load_document_meta(&doc_meta, coll, window, cx)),
+            on_collection: Rc::new(move |command, window, cx| {
+                let _ = ws.update(cx, |ws, cx| ws.run_collection_command(&doc_coll, command, window, cx));
             }),
         };
         render_document_workbench(doc, cb, window, cx)

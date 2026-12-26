@@ -16,6 +16,8 @@ The durable state of the takeover. Update it when something is finished, decided
 - Edits are staged and committed explicitly. Transfers append by default. Structure changes that drop something always ask.
 - Backups with the app closed run through a login job the user switches on, as upstream does it.
 - Changing an index or a foreign key replaces it. What the form cannot show is kept, and an incomplete change is refused instead of becoming a drop.
+- Privileges on columns follow each engine (`src/app/column_privileges.rs`). New ones are granted before others are taken back, and the result is read again and compared. MySQL's grant option is not offered, because it holds for the whole table. Oracle can only take a privilege back for the whole table, so that is refused where the account would lose more than was asked for, or where the login cannot see every grant.
+- An aggregation with `$out` or `$merge` counts as a write: it is confirmed, and refused on a read-only connection. Options that would replace the pipeline are refused.
 - Changing a trigger must not lose anything the catalog knows about it, and must not leave the table without it (owner, 2026-12-26). The engine does this in `dbx-core/schema/table_triggers.rs`; a change it cannot make safely is refused, not announced with a warning.
   - PostgreSQL: everything runs in one transaction. Definition, firing state, comment and extension dependencies come back. Copies on partitions, and triggers whose partitions differ, are refused.
   - MySQL and MariaDB commit each statement. The table is write-locked, the trigger is compared with what was loaded, the new one is created under a trial name first, and the old one is restored if the last step fails. Definer, SQL mode, character set, collation and order are kept and read back. A lost connection is reported as an unknown outcome with the old definition.
@@ -49,6 +51,8 @@ The durable state of the takeover. Update it when something is finished, decided
 | Tibero `DATE` values used the server's session format | The time of day was dropped without a warning |
 | Tibero results larger than the row limit | The query failed instead of being cut and marked as cut |
 | Tibero export without a limit stopped at 10,000 rows | Incomplete file reported as finished |
+| The list of MongoDB indexes read a field the engine does not have | Raw JSON instead of the keys |
+| Choosing another MongoDB collection left the indexes of the one before on the screen | Wrong indexes under the new name |
 | Query history was written to `query_history.json`, which DBX counts as data that was never migrated | **After the first query and a restart no backup ran, without a message** |
 | "Save password" off still stored the password, encrypted | Credential kept against the user's choice |
 | A failed statement in a batch was logged as a result and stored in the history as a success | False success |
@@ -227,6 +231,8 @@ The application was built outside its old repository, with DBX only as the pinne
 | CI on `2181c69ce`, run 51973861046 | Passed on all three systems; the slowest job took 4 min 28 s, macOS waited 5 min for a runner |
 | Packages, run 51972365122 | Built and started for Windows x64, macOS Intel, Linux x64 and Linux ARM64. macOS ARM64 was not built: GitHub had no runner. It started in run 51967268216 |
 | Triggers on `4a6af1398` of the engine, 2026-12-27 | Automatically tested on PostgreSQL 18 and MariaDB 10.11: definer, SQL mode, order, firing state and comment kept; refused, late-refused and stale changes leave the old trigger. In the headless whole app on PostgreSQL: added, refused, dropped. Engine: 42 planner tests and 3 driver tests passed. App: 84 unit tests passed, 112 captures without findings |
+| CI and packages before the last three functions, 2026-12-27 | CI 51988055917 on `2cffd5817`: passed on all three systems. Packages 51981786208 on `7a49a125f`: all five built and started; the macOS ARM64 image was checked for checksum, attestation, signature and icon. Not the release candidate |
+| Column privileges, MongoDB aggregation and indexes, query builder over schemas with subqueries and unions, 2026-12-27 | No engine change: DBX has every MongoDB call. On the owner's Mac: 92 unit tests; the PostgreSQL 18 and MariaDB 10.11 tests, which grant, read back, use and revoke column privileges and run the combined queries; a union and a column privilege in the headless whole app. MongoDB 8.0 and MySQL 8.4 run in the CI only |
 
 ### Offered to DBX
 
@@ -268,7 +274,7 @@ What is open, sorted on 2026-12-27.
 | Class | Items |
 |---|---|
 | Defects that block a release | None known |
-| Required, not finished | Column privileges; MongoDB aggregation and index changes; query builder over several schemas, subqueries and unions. SQL written by hand does the first and last |
+| Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to); the Tibero client on Windows (needs the vendor's file) |
 | Later, not required | The DBX commands without a screen, listed at the end of [`feature-parity.md`](feature-parity.md); automatic updates; a paid signature |
@@ -276,7 +282,6 @@ What is open, sorted on 2026-12-27.
 ## Next work
 
 1. The owner decides about the release: [`packaging.md`](packaging.md) says how a tag becomes a draft.
-2. Column privileges.
-3. Operate in the window what is listed above as tested without it.
-4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
-5. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
+2. Operate in the window what is listed above as tested without it.
+3. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
+4. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.

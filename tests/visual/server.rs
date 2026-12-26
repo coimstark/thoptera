@@ -111,6 +111,8 @@ pub fn operate(folder: &Path) {
     app.wait_for("77");
     filter_and_follow(&mut app);
     build_query(&mut app);
+    build_union(&mut app);
+    column_privileges(&mut app, &server);
     foreign_key(&mut app, &server);
     transfer(&mut app, &server);
 }
@@ -349,6 +351,55 @@ fn build_query(app: &mut Screen) {
     app.wait_for("14");
     app.wait_for("Big tarp's");
     app.save("builder-result");
+}
+
+/// The days of the rentals and the numbers of the tents, in one list.
+fn build_union(app: &mut Screen) {
+    app.click("New Query");
+    app.press("cmd-a");
+    app.press("backspace");
+    app.click("Builder");
+    let show = |app: &mut Screen, table: &str, column: &str| {
+        let entry = app.wait_for_at(table, |at| at.x > px(TREE));
+        app.click_at(entry);
+        app.press_mouse(entry, MouseButton::Left, 2);
+        let row = app.wait_for_at(column, |at| at.x > px(TABLES));
+        app.click_at(point(px(TABLES + 34.), row.y));
+    };
+    show(app, "rentals", "days");
+    app.click("Union");
+    show(app, "tents", "id");
+    app.wait_for("SELECT 2");
+    app.save("builder-union");
+    app.click("Insert into Editor");
+    app.click("Run");
+    app.wait_for("Result (4)");
+}
+
+/// Lets an account read one column, and looks at the server.
+fn column_privileges(app: &mut Screen, server: &Server) {
+    server.ask("CREATE ROLE clerk LOGIN");
+    app.click("User");
+    app.click("clerk");
+    app.click("Column Privileges…");
+    app.press("tab");
+    app.type_text("tents");
+    app.save("column-privileges-ask");
+    app.click("Show");
+    app.wait_for("clerk on public.tents");
+    let privilege = app.wait_for("SELECT");
+    let column = app.wait_for_at("price", |at| at.x > px(TREE));
+    app.click_at(point(privilege.x, column.y));
+    app.save("column-privileges");
+    app.click("Apply…");
+    app.click("Apply");
+    wait_for_message(app);
+    app.save("column-privileges-applied");
+    let has = "SELECT string_agg(attname, ' ') FROM pg_attribute WHERE attrelid = 'tents'::regclass
+               AND attnum > 0 AND has_column_privilege('clerk', attrelid, attnum, 'SELECT')";
+    assert_eq!(server.ask(has), "price");
+    while app.messages() > 0 {}
+    server.ask("DROP OWNED BY clerk; DROP ROLE clerk");
 }
 
 /// Adds a foreign key: first one the rows refuse, then a correct one.

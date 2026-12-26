@@ -18,6 +18,7 @@ use crate::persistence::{LEGACY_WORKSPACE_SESSION_KEY, WORKSPACE_SESSION_KEY, Wo
 use crate::tasks::{DbRuntime, ensure_runtime};
 
 pub mod admin_ops;
+pub mod column_privileges;
 pub mod ext_ops;
 pub mod multi_model_ops;
 pub mod query_ops;
@@ -25,6 +26,7 @@ pub mod schema_ops;
 pub mod server_admin;
 
 pub use admin_ops::*;
+pub use column_privileges::*;
 pub use ext_ops::*;
 pub use multi_model_ops::*;
 pub use query_ops::*;

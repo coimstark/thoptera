@@ -3,10 +3,11 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 ## What it does
 
 - Page, sort, filter and edit tables. Edits wait until you commit them together. Foreign keys lead to their row.
-- Write queries with completion, plans, manual transactions and cancelling on the server, or build them by dragging tables.
+- Write queries with completion, plans, manual transactions and cancelling on the server, or build them by dragging tables, across schemas and with subqueries and unions.
 - Change columns, indexes, foreign keys, checks and triggers, with the statements shown first. Compare schemas and data. Draw diagrams.
 - Copy tables between databases with column mapping. Import CSV, JSON and XLSX. Back up and restore, also on a schedule.
-- Manage users, privileges and sessions. Connect through SSH, TLS and proxies.
+- Work with MongoDB documents, aggregation pipelines and indexes.
+- Manage users, privileges down to single columns, and sessions. Connect through SSH, TLS and proxies.
 
 ## Packages
 
@@ -24,8 +25,10 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 - It is a 0.x version. Keep backups, and read the SQL before you save.
 - It was used by hand on macOS. On Windows and Linux its tests pass and the packages start, but nobody has worked with it there yet.
 - PostgreSQL, MariaDB and SQLite were checked most, then MySQL 8.4, Redis and MongoDB 8. **Tibero was checked for reading only.** SQL Server, Oracle and the other databases in the list come from the engine and were not tried in this app.
-- The table designer changes triggers of PostgreSQL, MySQL and MariaDB. An existing trigger of SQL Server or Oracle can only be dropped, enabled and disabled there, untried against a server. Column privileges, MongoDB aggregation and MongoDB index changes have no screen.
-- The query builder works on one schema and has no subqueries or unions.
+- The table designer changes triggers of PostgreSQL, MySQL and MariaDB. An existing trigger of SQL Server or Oracle can only be dropped, enabled and disabled there, untried against a server.
+- Column privileges are managed on PostgreSQL, MySQL and MariaDB, and on Oracle untried against a server. MySQL and MariaDB have no grant option for a single column, and Oracle takes one back only where nothing else is lost. SQL Server has no screen for them.
+- A subquery in the query builder cannot refer to the row of the query around it, and there is no `INTERSECT` or `EXCEPT`. A statement you wrote is not read back into the builder.
+- An aggregation shows its first 100 documents and says when there are more.
 - Scheduled backups while the app is closed use a login job, which was only tested on Linux.
 - There is no automatic update.
 

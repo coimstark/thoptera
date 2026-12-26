@@ -15,24 +15,18 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 
 use super::QueryTabState;
-use super::builder::{AGGREGATES, BuilderTable, ColumnRef, Field, JoinKind, QueryModel, needs_value};
+use super::builder::{AGGREGATES, BuilderTable, BuiltQuery, ColumnRef, Field, JoinKind, QueryModel, needs_value};
+use crate::app::BuilderCatalog;
 use crate::components::{NavIcon, NavIconKind};
 use crate::features::UiFn;
 use crate::features::data_grid::FILTER_OPERATORS;
 use crate::features::explorer::{DraggedTables, drag_label};
+use crate::features::schema::unread_parts;
 use crate::theme::NavicatPalette;
 
 const CARD_W: f32 = 210.0;
 const HEADER_H: f32 = 26.0;
 const ROW_H: f32 = 22.0;
-
-pub struct BuilderCatalog {
-    pub schemas: Vec<String>,
-    pub schema: String,
-    pub columns: HashMap<String, Vec<ColumnInfo>>,
-    pub keys: HashMap<String, Vec<ForeignKeyInfo>>,
-    pub problem: Option<String>,
-}
 
 struct FieldInputs {
     alias: Entity<InputState>,
@@ -48,7 +42,7 @@ enum Drag {
 }
 
 pub struct QueryBuilderState {
-    pub model: QueryModel,
+    pub model: BuiltQuery,
     schemas: Vec<String>,
     catalog: BTreeMap<String, Vec<ColumnInfo>>,
     keys: HashMap<String, Vec<ForeignKeyInfo>>,
@@ -73,7 +67,7 @@ impl QueryBuilderState {
             }
         });
         Self {
-            model: QueryModel::new(db_type, schema),
+            model: BuiltQuery::new(db_type, schema),
             schemas: Vec::new(),
             catalog: BTreeMap::new(),
             keys: HashMap::new(),
@@ -110,7 +104,7 @@ impl QueryBuilderState {
                 self.schemas = catalog.schemas;
                 self.catalog = catalog.columns.into_iter().collect();
                 self.keys = catalog.keys;
-                self.error = catalog.problem;
+                self.error = unread_parts(&catalog.problems);
             }
             Err(error) => {
                 // What was read before may belong to another schema.
@@ -138,11 +132,18 @@ impl QueryBuilderState {
         cx.notify();
     }
 
+    fn add_subquery(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.model.add_subquery_table(id);
+        cx.notify();
+    }
+
     /// Every line of the criteria has its two text fields, however it was added.
-    fn change(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut QueryModel)) {
+    fn change(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut BuiltQuery)) {
         change(&mut self.model);
+        self.model.refresh_subqueries();
         let model = &self.model;
-        self.inputs.retain(|id, _| model.fields.iter().any(|field| field.id == *id));
+        let known = |id: u32| model.parts().iter().any(|part| part.model.fields.iter().any(|field| field.id == id));
+        self.inputs.retain(|id, _| known(*id));
         for Field { id, .. } in &model.fields {
             let id = *id;
             self.inputs.entry(id).or_insert_with(|| {
@@ -154,6 +155,7 @@ impl QueryBuilderState {
                             && let Some(field) = this.model.fields.iter_mut().find(|field| field.id == id)
                         {
                             set(field, input.read(cx).value().to_string());
+                            this.model.refresh_subqueries();
                             cx.notify();
                         }
                     })
@@ -175,6 +177,7 @@ impl QueryBuilderState {
     fn change_field(&mut self, id: u32, cx: &mut Context<Self>, change: impl FnOnce(&mut Field)) {
         if let Some(field) = self.model.fields.iter_mut().find(|field| field.id == id) {
             change(field);
+            self.model.refresh_subqueries();
             cx.notify();
         }
     }
@@ -212,7 +215,10 @@ pub fn render_query_builder(
         .size_full()
         .can_drop(move |dragged, _, cx| {
             dragged.downcast_ref::<DraggedTables>().is_some_and(|dragged| {
-                from.read(cx).is_place_of(dragged) && schema.read(cx).model.schema == dragged.schema
+                let schema = &schema.read(cx).model.schema;
+                // Where databases have no schemas, the builder names the database.
+                let same = *schema == dragged.schema || (dragged.schema.is_empty() && *schema == dragged.database);
+                same && from.read(cx).is_place_of(dragged)
             })
         })
         .on_drag_move::<DraggedTables>(move |event, _, cx| {
@@ -230,6 +236,7 @@ pub fn render_query_builder(
             });
         })
         .child(render_canvas(builder, cx));
+    let selects = render_selects(builder, cx);
     let criteria = render_criteria(builder, cx);
     let statement = render_statement(query, builder, cx);
     div()
@@ -238,6 +245,7 @@ pub fn render_query_builder(
         .flex()
         .flex_col()
         .when_some(error, |d, error| d.child(div().p(px(4.0)).child(Banner::new(Status::Danger, error))))
+        .child(selects)
         .child(
             div().flex_1().min_h_0().child(
                 v_resizable("qb-rows")
@@ -260,6 +268,92 @@ pub fn render_query_builder(
         .into_any_element()
 }
 
+/// The queries that make up the statement, and the SELECTs that a union puts together. One is on the canvas.
+fn render_selects(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElement {
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), cx.prism().colors());
+    let model = &builder.read(cx).model;
+    let (active, query) = (model.active().id, model.active_query());
+    let choice = |label: String, id: u32, chosen: bool| {
+        let builder = builder.clone();
+        Button::new(("qb-select", id as usize), label).small().when_else(chosen, |b| b.tonal(), |b| b.ghost()).on_click(
+            move |_, window, cx| {
+                builder.update(cx, |st, cx| {
+                    st.pan = (0.0, 0.0);
+                    st.change(window, cx, |model| model.select(id));
+                });
+            },
+        )
+    };
+    let add = |id: &'static str, label: &'static str, add: fn(&mut BuiltQuery) -> u32| {
+        let builder = builder.clone();
+        Button::new(id, label).ghost().small().icon(IconName::Plus).on_click(move |_, window, cx| {
+            builder.update(cx, |st, cx| {
+                st.pan = (0.0, 0.0);
+                st.change(window, cx, |model| _ = add(model));
+            });
+        })
+    };
+    let mut row = div()
+        .debug_selector(|| "qb-selects".into())
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .bg(pal.toolbar_bg.hsla())
+        .border_b_1()
+        .border_color(pal.separator.hsla());
+    for part in model.queries() {
+        row = row.child(choice(BuiltQuery::query_name(part.id), part.id, part.id == active));
+        if part.id != query {
+            continue;
+        }
+        for (ix, other) in model.selects(part.id).into_iter().skip(1).enumerate() {
+            let (id, all, builder) = (other.id, other.all, builder.clone());
+            row = row
+                .child(
+                    Button::new(("qb-union-all", id as usize), if all { "UNION ALL" } else { "UNION" })
+                        .outline()
+                        .small()
+                        .tooltip("UNION leaves out rows that are there already. UNION ALL keeps every row.")
+                        .on_click(move |_, window, cx| {
+                            builder.update(cx, |st, cx| st.change(window, cx, |model| model.set_all(id, !all)));
+                        }),
+                )
+                .child(choice(format!("SELECT {}", ix + 2), id, id == active));
+        }
+    }
+    row = row.child(add("qb-add-union", "Union", BuiltQuery::add_union)).child(add(
+        "qb-add-subquery",
+        "Subquery",
+        BuiltQuery::add_subquery,
+    ));
+    if active != 0 {
+        let remove = builder.clone();
+        let usable = model.can_remove(active);
+        row = row.child(
+            Button::new("qb-remove-select", "Remove")
+                .ghost()
+                .small()
+                .disabled(!usable)
+                .when(!usable, |b| b.tooltip("Another query uses this one."))
+                .on_click(move |_, window, cx| {
+                    remove.update(cx, |st, cx| st.change(window, cx, |model| model.remove(active)));
+                }),
+        );
+    }
+    row.into_any_element()
+}
+
+/// A line in the list of what can be added.
+#[derive(Clone)]
+enum Source {
+    Table(String),
+    Subquery(u32),
+}
+
 fn render_table_list(
     builder: &Entity<QueryBuilderState>,
     views: HashSet<String>,
@@ -270,8 +364,10 @@ fn render_table_list(
     let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
     let st = builder.read(cx);
     let filter = st.filter.read(cx).value().trim().to_lowercase();
-    let names: Vec<String> =
-        st.catalog.keys().filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter)).cloned().collect();
+    let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+    let subqueries = st.model.usable().into_iter().filter(|id| matches(&BuiltQuery::query_name(*id)));
+    let tables = st.catalog.keys().filter(|name| matches(name)).cloned().map(Source::Table);
+    let names: Vec<Source> = subqueries.map(Source::Subquery).chain(tables).collect();
     let empty = if st.loading {
         Some("Loading…")
     } else if names.is_empty() {
@@ -285,8 +381,7 @@ fn render_table_list(
         let on_load = on_load.clone();
         MenuButton::new(
             "qb-schema-menu",
-            // The tables of a query come from one schema.
-            Button::new("qb-schema", st.model.schema.clone()).tonal().small().disabled(!st.model.tables.is_empty()),
+            Button::new("qb-schema", st.model.schema.clone()).tonal().small(),
             move |mut menu, _, _| {
                 for schema in &schemas {
                     let (builder, on_load, schema) = (builder.clone(), on_load.clone(), schema.clone());
@@ -305,9 +400,13 @@ fn render_table_list(
     let list = uniform_list("qb-tables", count, move |range, _, _| {
         range
             .map(|ix| {
-                let name = names[ix].clone();
+                let source = names[ix].clone();
                 let builder = add_to.clone();
-                let kind = if views.contains(&name) { NavIconKind::ObjView } else { NavIconKind::ObjTable };
+                let (name, kind) = match &source {
+                    Source::Subquery(id) => (BuiltQuery::query_name(*id), NavIconKind::ObjQuery),
+                    Source::Table(name) if views.contains(name) => (name.clone(), NavIconKind::ObjView),
+                    Source::Table(name) => (name.clone(), NavIconKind::ObjTable),
+                };
                 div()
                     .id(("qb-table", ix))
                     .h(px(ROW_H))
@@ -317,10 +416,13 @@ fn render_table_list(
                     .gap(px(6.0))
                     .hover(|s| s.bg(pal.hover_bg.hsla()))
                     .child(NavIcon::new(kind).size(13.0))
-                    .child(Text::caption(name.clone()).truncate())
+                    .child(Text::caption(name).truncate())
                     .on_click(move |event, _, cx| {
                         if event.click_count() == 2 {
-                            builder.update(cx, |st, cx| st.add_table(&name, cx));
+                            builder.update(cx, |st, cx| match &source {
+                                Source::Table(name) => st.add_table(name, cx),
+                                Source::Subquery(id) => st.add_subquery(*id, cx),
+                            });
                         }
                     })
             })
@@ -527,9 +629,16 @@ fn render_card(
             )
     });
     let (grab, remove) = (builder.clone(), builder.clone());
-    let title = match &table.alias {
-        Some(alias) => format!("{alias} ({})", table.name),
+    // The schema matters only where there is more than one.
+    let foreign = model.tables.iter().any(|other| other.subquery.is_none() && other.schema != table.schema);
+    let name = match table.subquery {
+        Some(id) => BuiltQuery::query_name(id),
+        None if foreign => format!("{}.{}", table.schema, table.name),
         None => table.name.clone(),
+    };
+    let title = match &table.alias {
+        Some(alias) => format!("{alias} ({name})"),
+        None => name,
     };
     div()
         .id(("qb-card", id as usize))
@@ -585,11 +694,11 @@ fn render_card(
 }
 
 /// A menu that sets something of one line of the criteria.
-fn field_menu<T: Clone + 'static>(
+fn field_menu<L: Clone + Into<SharedString> + 'static, T: Clone + 'static>(
     name: &'static str,
     id: u32,
     label: String,
-    choices: Vec<(&'static str, T)>,
+    choices: Vec<(L, T)>,
     builder: &Entity<QueryBuilderState>,
     set: fn(&mut Field, T),
 ) -> MenuButton {
@@ -651,13 +760,14 @@ fn render_criteria(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElem
             )
     });
 
+    let usable = st.model.usable();
     let fields = st.model.fields.iter().filter_map(|field| {
         let id = field.id;
         let inputs = st.inputs.get(&id)?;
         let (show, up, copy, remove) = (builder.clone(), builder.clone(), builder.clone(), builder.clone());
         let functions = std::iter::once(("No function", None)).chain(AGGREGATES.map(|name| (name, Some(name))));
         let operators = FILTER_OPERATORS.iter().filter(|name| **name != "RAW SQL").map(|name| (*name, Some(*name)));
-        let operators = std::iter::once(("No condition", None)).chain(operators);
+        let operators = std::iter::once(("No condition", None)).chain(operators).chain([("NOT IN", Some("NOT IN"))]);
         let sorts = vec![("Not sorted", None), ("Ascending", Some(false)), ("Descending", Some(true))];
         let sort = sorts.iter().find(|(_, way)| *way == field.descending).map_or("", |(label, _)| *label);
         let column = field.column.clone();
@@ -698,11 +808,27 @@ fn render_criteria(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElem
                     builder,
                     |field, operator| field.operator = operator,
                 )))
-                .child(div().flex_1().min_w(px(90.0)).child(control_sized(
-                    Input::new(&inputs.value).disabled(!field.operator.is_some_and(needs_value)),
-                    ControlSize::Small,
-                    cx,
-                )))
+                .when(!usable.is_empty() || field.subquery.is_some(), |row| {
+                    let subqueries = usable.iter().map(|id| (BuiltQuery::query_name(*id), Some(*id)));
+                    let choices = std::iter::once(("Value".to_string(), None)).chain(subqueries).collect();
+                    let label = field.subquery.map_or("Value".into(), BuiltQuery::query_name);
+                    row.child(cell(92.0).child(field_menu(
+                        "qb-compare-with",
+                        id,
+                        label,
+                        choices,
+                        builder,
+                        |field, subquery| field.subquery = subquery,
+                    )))
+                })
+                .child(
+                    div().flex_1().min_w(px(90.0)).child(control_sized(
+                        Input::new(&inputs.value)
+                            .disabled(field.subquery.is_some() || !field.operator.is_some_and(needs_value)),
+                        ControlSize::Small,
+                        cx,
+                    )),
+                )
                 .child(
                     IconButton::new(("qb-up", id as usize), IconName::ArrowUp, "Move up")
                         .small()
@@ -907,7 +1033,7 @@ pub(crate) mod tests {
             schema: "public".into(),
             columns: names.iter().map(|name| (name.to_string(), vec![column("id"), column("owner")])).collect(),
             keys: HashMap::new(),
-            problem: None,
+            problems: Vec::new(),
         };
         cx.update(|_, cx| {
             builder.update(cx, |st, cx| {

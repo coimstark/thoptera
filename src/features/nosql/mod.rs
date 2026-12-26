@@ -4,7 +4,8 @@ pub mod redis;
 pub mod vector;
 
 pub use document::{
-    DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks, DocumentWorkbenchState, render_document_workbench,
+    AggregationKind, CollectionCommand, DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks,
+    DocumentWorkbenchState, render_document_workbench,
 };
 pub use kv_admin::{KvAdminCallbacks, KvAdminState, render_kv_admin_workbench};
 pub use redis::{RedisWorkbenchCallbacks, RedisWorkbenchState, render_redis_workbench};

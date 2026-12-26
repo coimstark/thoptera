@@ -280,6 +280,20 @@ pub fn has_default_roles(db_type: DatabaseType) -> bool {
     db_type == DatabaseType::Mysql
 }
 
+/// The account as a statement names it.
+pub(super) fn grantee(db_type: DatabaseType, account: &Account) -> Result<String, String> {
+    Ok(match db_type {
+        DatabaseType::Oracle => oracle_name(&account.name)?,
+        DatabaseType::SqlServer => mssql_name(&account.name),
+        DatabaseType::Mysql if account.is_role => mysql_text(&account.name),
+        DatabaseType::Mysql => {
+            let host = if account.host.trim().is_empty() { "%" } else { account.host.trim() };
+            format!("{}@{}", mysql_text(&account.name), mysql_text(host))
+        }
+        _ => pg_name(&account.name),
+    })
+}
+
 pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountChange) -> Result<String, String> {
     if !can_manage_accounts(db_type) {
         return Err("Accounts of this database cannot be managed here.".into());
@@ -292,16 +306,7 @@ pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountCha
     }
     let mysql = db_type == DatabaseType::Mysql;
     let sql_server = db_type == DatabaseType::SqlServer;
-    let who = if sql_server {
-        mssql_name(&account.name)
-    } else if mysql && account.is_role {
-        mysql_text(&account.name)
-    } else if mysql {
-        let host = if account.host.trim().is_empty() { "%" } else { account.host.trim() };
-        format!("{}@{}", mysql_text(&account.name), mysql_text(host))
-    } else {
-        pg_name(&account.name)
-    };
+    let who = grantee(db_type, account)?;
     Ok(match change {
         AccountChange::Create { password } | AccountChange::SetPassword { password } if password.is_empty() => {
             return Err("Enter a password.".into());
@@ -401,7 +406,7 @@ fn oracle_account_sql(account: &Account, change: &AccountChange) -> Result<Strin
 }
 
 /// A name as the server returned it. Oracle has no way to write a double quote in a name.
-fn oracle_name(name: &str) -> Result<String, String> {
+pub(super) fn oracle_name(name: &str) -> Result<String, String> {
     if name.is_empty() || name.contains(['"', '\0', '\r', '\n']) {
         return Err("Oracle does not allow this name.".into());
     }
@@ -409,7 +414,7 @@ fn oracle_name(name: &str) -> Result<String, String> {
 }
 
 /// A name as Oracle reads it when it is typed: upper case, unless it is in double quotes.
-fn oracle_typed(text: &str) -> Result<String, String> {
+pub(super) fn oracle_typed(text: &str) -> Result<String, String> {
     let text = text.trim();
     if let Some(exact) = text.strip_prefix('"').and_then(|text| text.strip_suffix('"')) {
         return oracle_name(exact);
@@ -468,6 +473,9 @@ pub fn grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
                 "SELECT kind, object, string_agg(privilege, ', ' ORDER BY privilege) AS privileges FROM (\
                  SELECT 'table' AS kind, n.nspname || '.' || c.relname AS object, a.privilege_type AS privilege, a.grantee \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a \
+                 UNION ALL SELECT 'column', n.nspname || '.' || c.relname || '.' || t.attname, a.privilege_type, a.grantee \
+                 FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace, \
+                 aclexplode(t.attacl) a WHERE NOT t.attisdropped \
                  UNION ALL SELECT 'schema', n.nspname, a.privilege_type, a.grantee FROM pg_namespace n, aclexplode(n.nspacl) a \
                  UNION ALL SELECT 'database', d.datname, a.privilege_type, a.grantee FROM pg_database d, aclexplode(d.datacl) a \
                  UNION ALL SELECT 'member of', r.rolname, 'MEMBER', m.member FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid\
@@ -541,20 +549,20 @@ fn mssql_text(text: &str) -> String {
     format!("N'{}'", text.replace('\'', "''"))
 }
 
-fn pg_name(name: &str) -> String {
+pub(super) fn pg_name(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// `E''` is not needed: with standard_conforming_strings, backslashes are plain text.
-fn pg_text(text: &str) -> String {
+pub(super) fn pg_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-fn mysql_name(name: &str) -> String {
+pub(super) fn mysql_name(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
-fn mysql_text(text: &str) -> String {
+pub(super) fn mysql_text(text: &str) -> String {
     format!("'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
 }
 

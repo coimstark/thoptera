@@ -10,17 +10,19 @@ use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{Context, Window, prelude::*};
 
-use crate::app::{AdminTab, DocumentQuery, default_ai_config, default_connection_config, ensure_fixture_services};
-use crate::features::administration::AdministrationState;
+use crate::app::{
+    Account, AdminTab, BuilderCatalog, ColumnPrivilege, DocumentQuery, column_privilege_names, default_ai_config,
+    default_connection_config, ensure_fixture_services,
+};
+use crate::features::administration::{AdministrationState, ColumnGrants};
 use crate::features::assistant::{AssistantChatMessage, AssistantState};
 use crate::features::connections::{ConnectionCenterState, ConnectionEditorState, ConnectionTestOutcome};
 use crate::features::data_grid::DataGridViewState;
 use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::{ExplorerQueryEntry, ExplorerState, dialect_badge_name};
-use crate::features::nosql::{DocumentPage, DocumentWorkbenchState, RedisWorkbenchState};
+use crate::features::nosql::{AggregationKind, DocumentPage, DocumentWorkbenchState, RedisWorkbenchState};
 use crate::features::plugins::PluginsWorkbenchState;
 use crate::features::query::builder::ColumnRef;
-use crate::features::query::builder_view::BuilderCatalog;
 use crate::features::query::{QueryBuilderState, QueryTabState};
 use crate::features::schema::TableStructureState;
 use crate::features::settings::SettingsSection;
@@ -42,6 +44,9 @@ pub enum FixtureKind {
     RedisWorkbench,
     Accounts,
     Documents,
+    ColumnPrivileges,
+    Indexes,
+    Aggregation,
     Assistant,
     Plugins,
     Settings,
@@ -315,7 +320,7 @@ pub fn build_fixture_workspace(
                         "invoices".into(),
                         vec![fk("fk_inv_customer", "customer_id", "customers", "id")],
                     )]),
-                    problem: None,
+                    problems: Vec::new(),
                 };
                 let (seq, _) = st.begin_loading(cx);
                 st.loaded(seq, Ok(catalog), cx);
@@ -619,7 +624,7 @@ pub fn build_fixture_workspace(
             tabs.push(DocumentTab::Redis(rd_tab));
             active_tab = 0;
         }
-        FixtureKind::Accounts => {
+        FixtureKind::Accounts | FixtureKind::ColumnPrivileges => {
             let accounts = cx.new(|cx| {
                 let mut st = AdministrationState::new(pg.id.clone(), DatabaseType::Postgres, "billing".into(), false);
                 st.active_tab = AdminTab::Users;
@@ -633,12 +638,33 @@ pub fn build_fixture_workspace(
                 };
                 st.set_result(result, false, window, cx);
                 st.selected_row = Some(rows[0].clone());
+                if kind == FixtureKind::ColumnPrivileges {
+                    let account = Account { name: "app_reader".into(), ..Account::default() };
+                    let mut privileges = Vec::new();
+                    for column in ["id", "customer_id", "status", "amount_usd", "internal_note"] {
+                        for name in column_privilege_names(DatabaseType::Postgres) {
+                            let by_table = *name == "INSERT";
+                            let granted = *name == "SELECT" && column != "internal_note";
+                            privileges.push(ColumnPrivilege {
+                                column: column.into(),
+                                privilege: name.to_string(),
+                                granted,
+                                grantable: granted && column == "status",
+                                by_table,
+                                effective: Some(granted || by_table),
+                            });
+                        }
+                    }
+                    let mut columns = ColumnGrants::new(account, ("public".into(), "invoices".into()), privileges);
+                    columns.wanted.insert(("status".into(), "UPDATE".into()));
+                    st.columns = Some(columns);
+                }
                 st
             });
             tabs.push(DocumentTab::Administration(accounts));
             active_tab = 0;
         }
-        FixtureKind::Documents => {
+        FixtureKind::Documents | FixtureKind::Indexes | FixtureKind::Aggregation => {
             connected_ids.insert(mg.id.clone());
             active_connection_id = Some(mg.id.clone());
             active_database = Some("billing".into());
@@ -665,7 +691,40 @@ pub fn build_fixture_workspace(
                     next_cursor: None,
                 };
                 st.set_documents_result(result, window, cx);
-                st.set_editing(true, window, cx);
+                st.set_editing(kind == FixtureKind::Documents, window, cx);
+                if kind == FixtureKind::Indexes {
+                    st.active_tab = 2;
+                    st.meta_of = Some("invoices".into());
+                    st.stats = Some(serde_json::json!({ "count": 1284, "size": 411_648, "avgObjSize": 320 }));
+                    let index = |name: &str, field: &str, unique: bool, expire: Option<u32>| {
+                        serde_json::json!({
+                            "name": name, "keys": [{ "field": field, "direction": "1" }], "is_unique": unique,
+                            "expire_after_seconds": expire, "properties_complete": true,
+                        })
+                    };
+                    st.indexes = vec![
+                        index("_id_", "_id", false, None),
+                        index("number_1", "number", true, None),
+                        index("drafts_expire", "drafted_at", false, Some(86_400)),
+                    ];
+                }
+                if kind == FixtureKind::Aggregation {
+                    st.active_tab = 3;
+                    let pipeline = "[\n  { \"$match\": { \"status\": \"paid\" } },\n  { \"$group\": { \"_id\": \"$region\", \"total\": { \"$sum\": \"$amount\" } } }\n]";
+                    st.aggregation.pipeline.update(cx, |ed, cx| ed.set_value(pipeline, window, cx));
+                    st.begin_aggregation(window, cx);
+                    let totals = [("EU", 41_250), ("APAC", 18_900)];
+                    let documents = totals.map(|(region, total)| serde_json::json!({ "_id": region, "total": total }));
+                    let result = DocumentQueryResult {
+                        documents: documents.to_vec(),
+                        raw_documents: None,
+                        extended_documents: None,
+                        total: 2,
+                        total_is_exact: true,
+                        next_cursor: None,
+                    };
+                    st.end_aggregation("invoices", AggregationKind::Read, Ok(result), window, cx);
+                }
                 st
             });
             tabs.push(DocumentTab::Document(documents));

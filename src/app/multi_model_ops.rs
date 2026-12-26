@@ -7,7 +7,10 @@ use dbx_core::document_ops::{
     CollectionInfo, DocumentDeleteId, delete_document_core_with_type, find_documents_core,
     find_documents_core_with_total, insert_document_core, list_collections_core, update_document_core,
 };
-use dbx_core::mongo_ops::{mongo_collection_stats_core, mongo_list_index_specs_core};
+use dbx_core::mongo_ops::{
+    mongo_aggregate_documents_core, mongo_collection_stats_core, mongo_create_index_core, mongo_drop_indexes_core,
+    mongo_list_index_specs_core,
+};
 use dbx_core::mq::service::{mq_list_topics_core, mq_test_connection_core};
 use dbx_core::mq::types::{ListTopicsOpts, MqClusterInfo, NamespaceRef, TopicInfo};
 use dbx_core::redis_ops::{
@@ -501,6 +504,135 @@ pub async fn mongo_stats_and_indexes(
     }
 }
 
+/// The stage that makes an aggregation write to a collection. MongoDB takes it only at the top level.
+pub fn aggregation_write_stage(pipeline: &str) -> Result<Option<&'static str>, String> {
+    let stages: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(pipeline)
+        .map_err(|e| format!("A pipeline is a JSON array of stages, such as [{{\"$match\": {{}}}}]: {e}"))?;
+    Ok(["$out", "$merge"].into_iter().find(|write| stages.iter().any(|stage| stage.contains_key(*write))))
+}
+
+/// The options of an aggregation, with the one that asks for the plan. They become parts of the
+/// server's command, so those that would replace the pipeline are refused.
+fn aggregation_options(options: &str, explain: bool) -> Result<String, String> {
+    let mut options = json_object(options).map_err(|e| format!("The options: {e}"))?;
+    if let Some(key) = ["aggregate", "pipeline"].into_iter().find(|key| options.contains_key(*key)) {
+        return Err(format!("The options cannot contain \"{key}\"."));
+    }
+    if explain {
+        options.insert("explain".into(), true.into());
+    }
+    Ok(serde_json::Value::Object(options).to_string())
+}
+
+fn json_object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    if text.trim().is_empty() {
+        return Ok(Default::default());
+    }
+    serde_json::from_str(text).map_err(|e| format!("not a JSON object: {e}"))
+}
+
+/// Runs a pipeline and returns the first [`DOCUMENT_PAGE`] documents. If there are more, `total` is
+/// one above that. With `explain`, the server's plan is the only document and nothing is written.
+pub async fn mongo_aggregate(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: String,
+    collection: String,
+    pipeline: String,
+    options: String,
+    explain: bool,
+) -> Result<DocumentQueryResult, String> {
+    let options = aggregation_options(&options, explain)?;
+    if let Some(stage) = aggregation_write_stage(&pipeline)?
+        && !explain
+    {
+        ensure_writable(&state, &conn_id, stage).await?;
+    }
+    let limit = Some(DOCUMENT_PAGE as usize);
+    mongo_aggregate_documents_core(&state, &conn_id, &db, &collection, &pipeline, limit, Some(&options)).await
+}
+
+/// A new MongoDB index, as typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MongoIndexDraft {
+    /// Such as `{"customer": 1, "at": -1}`.
+    pub keys: String,
+    /// Empty for the name that MongoDB gives.
+    pub name: String,
+    pub unique: bool,
+    pub sparse: bool,
+    pub expire_after_seconds: String,
+    pub partial_filter: String,
+    /// Any other option, as JSON.
+    pub options: String,
+}
+
+impl MongoIndexDraft {
+    pub fn options_json(&self) -> Result<String, String> {
+        let mut options = json_object(&self.options).map_err(|e| format!("The other options: {e}"))?;
+        let mut set = |key: &str, value: serde_json::Value| match options.insert(key.into(), value) {
+            Some(_) => Err(format!("\"{key}\" is in the other options too. Enter it once.")),
+            None => Ok(()),
+        };
+        if !self.name.trim().is_empty() {
+            set("name", self.name.trim().into())?;
+        }
+        if self.unique {
+            set("unique", true.into())?;
+        }
+        if self.sparse {
+            set("sparse", true.into())?;
+        }
+        if !self.expire_after_seconds.trim().is_empty() {
+            let seconds = self.expire_after_seconds.trim().parse::<i32>().ok().filter(|seconds| *seconds >= 0);
+            set("expireAfterSeconds", seconds.ok_or("The time to live is a number of seconds.")?.into())?;
+        }
+        if !self.partial_filter.trim().is_empty() {
+            let filter = json_object(&self.partial_filter).map_err(|e| format!("The partial filter: {e}"))?;
+            set("partialFilterExpression", filter.into())?;
+        }
+        Ok(serde_json::Value::Object(options).to_string())
+    }
+}
+
+/// Creates an index and returns its name. MongoDB answers a request for an index that is already
+/// there as if it had created it, so that is told.
+pub async fn mongo_create_index(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: String,
+    collection: String,
+    draft: MongoIndexDraft,
+) -> Result<String, String> {
+    ensure_writable(&state, &conn_id, "create index").await?;
+    let options = draft.options_json()?;
+    let before = mongo_list_index_specs_core(&state, &conn_id, &db, &collection).await?;
+    let name = mongo_create_index_core(&state, &conn_id, &db, &collection, &draft.keys, Some(&options)).await?;
+    if before.iter().any(|index| index.name == name) {
+        return Err(format!("The index \"{name}\" was there already. Nothing was changed."));
+    }
+    Ok(name)
+}
+
+pub async fn mongo_drop_index(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: String,
+    collection: String,
+    name: String,
+) -> Result<(), String> {
+    ensure_writable(&state, &conn_id, "delete index").await?;
+    let index = serde_json::Value::String(name.clone()).to_string();
+    let done = mongo_drop_indexes_core(&state, &conn_id, &db, &collection, Some(&index), true).await?;
+    match done.failures.first() {
+        Some(failure) => Err(failure.message.clone()),
+        None if !done.dropped_names.contains(&name) => {
+            Err(format!("The server did not say that it deleted \"{name}\". Look at the list."))
+        }
+        None => Ok(()),
+    }
+}
+
 pub async fn vector_list_collections(
     state: Arc<AppState>,
     conn_id: String,
@@ -574,5 +706,44 @@ mod tests {
 
         let bin = RedisBlob { encoding: RedisBlobEncoding::Binary, raw_base64: "//79".into() };
         assert_eq!(decode_redis_blob(&bin), DecodedRedisBlob::Binary { bytes_len: 3, hex_preview: "ff fe fd".into() });
+    }
+
+    #[test]
+    fn an_aggregation_that_writes_is_recognized() {
+        assert_eq!(aggregation_write_stage(r#"[{"$match": {"$out": 1}}, {"$limit": 5}]"#), Ok(None));
+        assert_eq!(aggregation_write_stage(r#"[{"$match": {}}, {"$out": "copy"}]"#), Ok(Some("$out")));
+        assert_eq!(aggregation_write_stage(r#"[{"$merge": {"into": "copy"}}]"#), Ok(Some("$merge")));
+        for wrong in ["", "{}", "[1]", "[{]"] {
+            assert!(aggregation_write_stage(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(aggregation_options(" ", false).unwrap(), "{}");
+        assert_eq!(aggregation_options(r#"{"explain": false}"#, true).unwrap(), r#"{"explain":true}"#);
+        // It would replace the pipeline that was looked at.
+        assert!(aggregation_options(r#"{"pipeline": [{"$out": "copy"}]}"#, false).is_err());
+    }
+
+    #[test]
+    fn the_options_of_an_index_are_put_together() {
+        let draft = MongoIndexDraft {
+            name: " soon ".into(),
+            unique: true,
+            expire_after_seconds: "60".into(),
+            partial_filter: r#"{"paid": false}"#.into(),
+            options: r#"{"hidden": true}"#.into(),
+            ..MongoIndexDraft::default()
+        };
+        let options: serde_json::Value = serde_json::from_str(&draft.options_json().unwrap()).unwrap();
+        let expected = serde_json::json!({ "hidden": true, "name": "soon", "unique": true, "expireAfterSeconds": 60,
+            "partialFilterExpression": { "paid": false } });
+        assert_eq!(options, expected);
+        assert_eq!(MongoIndexDraft::default().options_json().unwrap(), "{}");
+        let wrong = |change: fn(&mut MongoIndexDraft)| {
+            let mut draft = draft.clone();
+            change(&mut draft);
+            draft.options_json().unwrap_err()
+        };
+        assert!(wrong(|draft| draft.expire_after_seconds = "1 day".into()).contains("seconds"));
+        assert!(wrong(|draft| draft.options = r#"{"unique": false}"#.into()).contains("once"));
+        assert!(wrong(|draft| draft.partial_filter = "[]".into()).contains("partial filter"));
     }
 }

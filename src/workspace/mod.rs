@@ -2798,7 +2798,8 @@ mod tests {
     #[gpui_kit::test]
     fn tables_are_dragged_out_of_the_tree(cx: &mut gpui_kit::TestAppContext) {
         use super::DocumentTab;
-        use crate::features::query::builder_view::{BuilderCatalog, QueryBuilderState, tests::drag};
+        use crate::app::BuilderCatalog;
+        use crate::features::query::builder_view::{QueryBuilderState, tests::drag};
         use dbx_types::models::connection::DatabaseType;
         use gpui_kit::{AppContext as _, Modifiers, VisualTestContext, px, size};
         use std::{cell::RefCell, rc::Rc};
@@ -2841,7 +2842,7 @@ mod tests {
                     let schemas = vec![schema.clone()];
                     st.loaded(
                         seq,
-                        Ok(BuilderCatalog { schemas, schema, columns, keys: Default::default(), problem: None }),
+                        Ok(BuilderCatalog { schemas, schema, columns, keys: Default::default(), problems: Vec::new() }),
                         cx,
                     );
                 });
