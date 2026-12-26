@@ -572,7 +572,7 @@ fn render_criteria(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElem
         format!("{table}.{}", column.column)
     };
     let cell = |width: f32| div().w(px(width)).flex_shrink_0();
-    let line = || div().flex().items_center().gap(px(4.0)).px(px(8.0)).min_h(px(28.0));
+    let line = || div().flex().flex_wrap().items_center().gap(px(4.0)).px(px(8.0)).py(px(4.0)).min_h(px(28.0));
 
     let joins = st.model.joins.iter().enumerate().map(|(ix, join)| {
         let (kinds, remove) = (builder.clone(), builder.clone());
@@ -741,7 +741,7 @@ fn render_criteria(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElem
                 .id("qb-lines")
                 .flex_1()
                 .min_h_0()
-                .overflow_scroll()
+                .overflow_y_scroll()
                 .py(px(4.0))
                 .children(joins)
                 .children(hint)

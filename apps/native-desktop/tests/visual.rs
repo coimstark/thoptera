@@ -15,6 +15,7 @@ fn main() {
         ("connection_center", FixtureKind::ConnectionCenter),
         ("connection_editor", FixtureKind::ConnectionEditor),
         ("sql_workspace", FixtureKind::SqlWorkspace),
+        ("query_builder", FixtureKind::QueryBuilder),
         ("data_grid_inspector", FixtureKind::DataGridInspector),
         ("er_diagram", FixtureKind::ErDiagram),
         ("redis_workbench", FixtureKind::RedisWorkbench),

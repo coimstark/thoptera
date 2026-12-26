@@ -17,7 +17,9 @@ use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::{ExplorerQueryEntry, ExplorerState, dialect_badge_name};
 use crate::features::nosql::RedisWorkbenchState;
 use crate::features::plugins::PluginsWorkbenchState;
-use crate::features::query::QueryTabState;
+use crate::features::query::builder::ColumnRef;
+use crate::features::query::builder_view::BuilderCatalog;
+use crate::features::query::{QueryBuilderState, QueryTabState};
 use crate::features::schema::TableStructureState;
 use crate::features::settings::SettingsSection;
 use crate::persistence::{ConnectionGroupEntry, SafetyPreferences};
@@ -31,6 +33,7 @@ pub enum FixtureKind {
     ConnectionCenter,
     ConnectionEditor,
     SqlWorkspace,
+    QueryBuilder,
     DataGridInspector,
     ErDiagram,
     RedisWorkbench,
@@ -285,6 +288,58 @@ pub fn build_fixture_workspace(
             });
             tabs.push(DocumentTab::Query(q));
             tabs.push(DocumentTab::DataGrid(g));
+            active_tab = 0;
+        }
+        FixtureKind::QueryBuilder => {
+            let builder = cx.new(|cx| {
+                let mut st = QueryBuilderState::new(DatabaseType::Postgres, "public".into(), window, cx);
+                let table = |name: &str, columns: &[(&str, &str)]| {
+                    let columns = columns.iter().enumerate().map(|(ix, (name, kind))| fixture_col(name, kind, ix == 0));
+                    (name.to_string(), columns.collect::<Vec<_>>())
+                };
+                let customers = table("customers", &[("id", "BIGINT"), ("company", "TEXT"), ("region", "TEXT")]);
+                let invoices = table(
+                    "invoices",
+                    &[("id", "BIGINT"), ("customer_id", "BIGINT"), ("status", "TEXT"), ("amount_usd", "DECIMAL")],
+                );
+                let catalog = BuilderCatalog {
+                    schemas: vec!["public".into(), "audit".into()],
+                    schema: "public".into(),
+                    columns: HashMap::from([customers, invoices]),
+                    keys: HashMap::from([(
+                        "invoices".into(),
+                        vec![fk("fk_inv_customer", "customer_id", "customers", "id")],
+                    )]),
+                    problem: None,
+                };
+                let (seq, _) = st.begin_loading(cx);
+                st.loaded(seq, Ok(catalog), cx);
+                st.add_table("customers", cx);
+                st.add_table("invoices", cx);
+                let tables: Vec<u32> = st.model.tables.iter().map(|table| table.id).collect();
+                for (table, column) in [(tables[0], "company"), (tables[1], "status"), (tables[1], "amount_usd")] {
+                    st.set_shown(ColumnRef { table, column: column.into() }, true, window, cx);
+                }
+                st.model.fields[2].aggregate = Some("SUM");
+                st.model.fields[2].descending = Some(true);
+                st
+            });
+            let query = cx.new(|cx| {
+                let mut st = QueryTabState::new(
+                    "revenue.sql",
+                    Some(pg.id.clone()),
+                    DatabaseType::Postgres,
+                    "billing",
+                    "public",
+                    "",
+                    window,
+                    cx,
+                );
+                st.builder = Some(builder);
+                st.builder_open = true;
+                st
+            });
+            tabs.push(DocumentTab::Query(query));
             active_tab = 0;
         }
         FixtureKind::DataGridInspector => {
