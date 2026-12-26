@@ -1,6 +1,6 @@
 //! The visual query builder: tables on a canvas, their joins, the criteria and the statement.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dbx_core::db::{ColumnInfo, ForeignKeyInfo};
 use dbx_types::models::connection::DatabaseType;
@@ -57,6 +57,8 @@ pub struct QueryBuilderState {
     load_seq: u64,
     pan: (f32, f32),
     drag: Option<Drag>,
+    /// Where on the canvas the tables under the pointer would be put.
+    drop_at: Option<(f32, f32)>,
     filter: Entity<InputState>,
     inputs: HashMap<u32, FieldInputs>,
     _filter_sub: Subscription,
@@ -80,6 +82,7 @@ impl QueryBuilderState {
             load_seq: 0,
             pan: (0.0, 0.0),
             drag: None,
+            drop_at: None,
             filter,
             inputs: HashMap::new(),
             _filter_sub,
@@ -120,10 +123,19 @@ impl QueryBuilderState {
     }
 
     pub fn add_table(&mut self, name: &str, cx: &mut Context<Self>) {
-        if let Some(columns) = self.catalog.get(name) {
-            self.model.add_table(name, columns.clone(), &self.keys);
-            cx.notify();
+        self.add_table_at(name, None, cx);
+    }
+
+    /// Adds a table with its corner at `place` on the canvas, or in the next free place.
+    fn add_table_at(&mut self, name: &str, place: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let Some(columns) = self.catalog.get(name) else { return };
+        let id = self.model.add_table(name, columns.clone(), &self.keys);
+        if let Some(place) = place
+            && let Some(table) = self.model.tables.iter_mut().find(|table| table.id == id)
+        {
+            (table.x, table.y) = place;
         }
+        cx.notify();
     }
 
     /// Every line of the criteria has its two text fields, however it was added.
@@ -188,9 +200,12 @@ pub fn render_query_builder(
     cx: &mut App,
 ) -> AnyElement {
     let error = builder.read(cx).error.clone();
-    let tables = render_table_list(builder, on_load, cx);
+    let is_view = |(name, kind): &(String, String)| kind.to_uppercase().contains("VIEW").then(|| name.clone());
+    let known = query.read(cx).completion_catalog.read();
+    let views = known.map(|known| known.tables.iter().filter_map(is_view).collect()).unwrap_or_default();
+    let tables = render_table_list(builder, views, on_load, cx);
     let (from, schema) = (query.clone(), builder.clone());
-    let add_to = builder.clone();
+    let (over, add_to) = (builder.clone(), builder.clone());
     let canvas = div()
         .id("qb-drop")
         .debug_selector(|| "qb-drop".into())
@@ -200,8 +215,19 @@ pub fn render_query_builder(
                 from.read(cx).is_place_of(dragged) && schema.read(cx).model.schema == dragged.schema
             })
         })
+        .on_drag_move::<DraggedTables>(move |event, _, cx| {
+            let at = event.event.position - event.bounds.origin;
+            over.update(cx, |st, _| {
+                st.drop_at = Some((at.x.as_f32() - st.pan.0, at.y.as_f32() - st.pan.1));
+            });
+        })
         .on_drop::<DraggedTables>(move |dragged, _, cx| {
-            add_to.update(cx, |st, cx| dragged.tables.iter().for_each(|table| st.add_table(table, cx)));
+            add_to.update(cx, |st, cx| {
+                let place = st.drop_at.take();
+                for (ix, table) in dragged.tables.iter().enumerate() {
+                    st.add_table_at(table, place.map(|(x, y)| (x + ix as f32 * (CARD_W + 30.0), y)), cx);
+                }
+            });
         })
         .child(render_canvas(builder, cx));
     let criteria = render_criteria(builder, cx);
@@ -234,7 +260,12 @@ pub fn render_query_builder(
         .into_any_element()
 }
 
-fn render_table_list(builder: &Entity<QueryBuilderState>, on_load: UiFn, cx: &mut App) -> AnyElement {
+fn render_table_list(
+    builder: &Entity<QueryBuilderState>,
+    views: HashSet<String>,
+    on_load: UiFn,
+    cx: &mut App,
+) -> AnyElement {
     let c = *cx.prism().colors();
     let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
     let st = builder.read(cx);
@@ -276,6 +307,7 @@ fn render_table_list(builder: &Entity<QueryBuilderState>, on_load: UiFn, cx: &mu
             .map(|ix| {
                 let name = names[ix].clone();
                 let builder = add_to.clone();
+                let kind = if views.contains(&name) { NavIconKind::ObjView } else { NavIconKind::ObjTable };
                 div()
                     .id(("qb-table", ix))
                     .h(px(ROW_H))
@@ -284,7 +316,7 @@ fn render_table_list(builder: &Entity<QueryBuilderState>, on_load: UiFn, cx: &mu
                     .items_center()
                     .gap(px(6.0))
                     .hover(|s| s.bg(pal.hover_bg.hsla()))
-                    .child(NavIcon::new(NavIconKind::ObjTable).size(13.0))
+                    .child(NavIcon::new(kind).size(13.0))
                     .child(Text::caption(name.clone()).truncate())
                     .on_click(move |event, _, cx| {
                         if event.click_count() == 2 {
@@ -323,6 +355,18 @@ fn render_table_list(builder: &Entity<QueryBuilderState>, on_load: UiFn, cx: &mu
         .into_any_element()
 }
 
+/// The side of each table a join leaves on, 0 for left: the one that faces the other table.
+/// Tables above each other have none, and the line passes both on the right.
+fn join_sides(from: f32, to: f32) -> (f32, f32) {
+    if (from - to).abs() < CARD_W {
+        (1.0, 1.0)
+    } else if from > to {
+        (0.0, 1.0)
+    } else {
+        (1.0, 0.0)
+    }
+}
+
 /// Where a join meets the card, from the card's top.
 fn column_y(table: &BuilderTable, column: &str) -> f32 {
     match table.columns.iter().position(|known| known.name == column) {
@@ -356,8 +400,7 @@ fn render_canvas(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElemen
                 let (Some(from), Some(to)) = (model.table(join.from.table), model.table(join.to.table)) else {
                     continue;
                 };
-                // Each end leaves on the side that faces the other table.
-                let (from_side, to_side) = if from.x >= to.x { (0.0, 1.0) } else { (1.0, 0.0) };
+                let (from_side, to_side) = join_sides(from.x, to.x);
                 let at = |table: &BuilderTable, side: f32, column: &str| {
                     point(
                         bounds.origin.x + px(pan_x + table.x + side * CARD_W),
@@ -895,6 +938,10 @@ pub(crate) mod tests {
             assert_eq!(st.model.joins.len(), 1);
             assert_eq!((st.model.joins[0].from.column.as_str(), st.model.joins[0].to.column.as_str()), ("owner", "id"));
         });
+
+        assert_eq!(join_sides(0.0, 300.0), (1.0, 0.0));
+        assert_eq!(join_sides(300.0, 0.0), (0.0, 1.0));
+        assert_eq!(join_sides(20.0, 30.0), (1.0, 1.0), "tables above each other");
 
         // The header moves its table, and the move ends with the button.
         let before = cx.update(|_, cx| builder.read(cx).model.tables[1].x);
