@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use prism_ui::prelude::*;
 
+use crate::app::{DOCUMENT_PAGE, DocumentQuery};
 use crate::components::{ProviderIcon, disabled_dim};
 use crate::theme::NavicatPalette;
 
@@ -30,6 +31,31 @@ pub struct DocumentWorkbenchState {
     pub active_tab: usize, // 0=Documents, 1=Insert JSON, 2=Indexes & Stats
     pub loading: bool,
     pub error: Option<String>,
+    /// What the shown documents were asked with. The fields above may have changed since.
+    pub query: Option<DocumentQuery>,
+    /// The cursor each page up to the shown one started from. `None` where a store can skip.
+    pub pages: Vec<Option<String>>,
+    /// Counts the requests, so that a slow answer never replaces a newer one.
+    pub request: usize,
+    /// The editor holds the selected document for changing it.
+    pub editing: bool,
+}
+
+/// Which page to load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentPage {
+    /// The first one, for this query.
+    First(DocumentQuery),
+    Previous,
+    Next,
+    Reload,
+}
+
+/// What to do to the selected document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentCommand {
+    Save,
+    Delete,
 }
 
 impl DocumentWorkbenchState {
@@ -67,33 +93,120 @@ impl DocumentWorkbenchState {
             active_tab: 0,
             loading: false,
             error: None,
+            query: None,
+            pages: vec![None],
+            request: 0,
+            editing: false,
         }
+    }
+
+    /// Only MongoDB returns documents in a form that keeps the type of every value.
+    pub fn can_edit(&self) -> bool {
+        !self.read_only && self.db_type == DatabaseType::MongoDb && self.canonical().is_some()
+    }
+
+    /// The selected document in canonical Extended JSON.
+    pub fn canonical(&self) -> Option<&serde_json::Value> {
+        self.result.as_ref()?.extended_documents.as_ref()?.get(self.selected_doc_ix)
+    }
+
+    pub fn has_unsaved_edit(&self, cx: &App) -> bool {
+        let changed = |doc: &serde_json::Value| {
+            serde_json::from_str::<serde_json::Value>(&self.doc_editor.read(cx).value()).ok().as_ref() != Some(doc)
+        };
+        self.editing && self.canonical().is_some_and(changed)
+    }
+
+    pub fn set_editing(&mut self, editing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = editing && self.can_edit();
+        self.show_selected(window, cx);
+    }
+
+    fn show_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.result.as_ref().and_then(|res| res.documents.get(self.selected_doc_ix));
+        let doc = if self.editing { self.canonical() } else { shown };
+        let text = doc.and_then(|doc| serde_json::to_string_pretty(doc).ok()).unwrap_or_else(|| "{}".into());
+        self.doc_editor.update(cx, |ed, cx| ed.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    /// Prepares loading `page`: the query, where to start, and the number of the request.
+    /// `None` if there is nothing to load, or while a document is being edited.
+    pub fn begin_load(&mut self, page: DocumentPage) -> Option<(DocumentQuery, u64, Option<String>, usize)> {
+        if self.editing {
+            return None;
+        }
+        match page {
+            DocumentPage::First(query) => (self.query, self.pages) = (Some(query), vec![None]),
+            DocumentPage::Previous if self.pages.len() > 1 => drop(self.pages.pop()),
+            DocumentPage::Next if self.has_next() => {
+                self.pages.push(self.result.as_ref().and_then(|res| res.next_cursor.clone()));
+            }
+            DocumentPage::Previous | DocumentPage::Next => return None,
+            DocumentPage::Reload => {}
+        }
+        let query = self.query.clone()?;
+        self.selected_collection = Some(query.collection.clone());
+        self.request += 1;
+        self.loading = true;
+        self.error = None;
+        // Documents of another page must not stay under the new page's number.
+        self.result = None;
+        Some((query, self.skip(), self.pages.last().cloned().flatten(), self.request))
+    }
+
+    fn skip(&self) -> u64 {
+        (self.pages.len() as u64 - 1) * DOCUMENT_PAGE
+    }
+
+    pub fn has_next(&self) -> bool {
+        let Some(res) = &self.result else { return false };
+        let shown = res.documents.len() as u64;
+        res.next_cursor.is_some()
+            || (self.db_type != DatabaseType::DynamoDb
+                && shown >= DOCUMENT_PAGE
+                && (!res.total_is_exact || self.skip() + shown < res.total))
+    }
+
+    /// Such as "101–200 of 1234". An estimate is called one.
+    pub fn range_label(&self) -> String {
+        let Some(res) = &self.result else { return String::new() };
+        let (from, shown) = (self.skip(), res.documents.len() as u64);
+        if shown == 0 {
+            return "0 documents".into();
+        }
+        let to = from + shown;
+        let of = if !self.has_next() {
+            format!(" of {to}")
+        } else if self.db_type == DatabaseType::DynamoDb || res.total <= to {
+            " of more".into()
+        } else {
+            format!(" of {}{}", if res.total_is_exact { "" } else { "about " }, res.total)
+        };
+        format!("{}–{to}{of}", from + 1)
     }
 
     pub fn set_documents_result(&mut self, res: DocumentQueryResult, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_doc_ix = 0;
-        let first_json =
-            res.documents.first().and_then(|d| serde_json::to_string_pretty(d).ok()).unwrap_or_else(|| "{}".into());
-        self.doc_editor.update(cx, |ed, cx| ed.set_value(first_json, window, cx));
         self.result = Some(res);
         self.loading = false;
         self.error = None;
-        cx.notify();
+        self.editing = false;
+        self.show_selected(window, cx);
     }
 
     pub fn select_document(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_doc_ix = ix;
-        if let Some(doc) = self.result.as_ref().and_then(|r| r.documents.get(ix)) {
-            let pretty = serde_json::to_string_pretty(doc).unwrap_or_else(|_| "{}".into());
-            self.doc_editor.update(cx, |ed, cx| ed.set_value(pretty, window, cx));
+        if !self.editing {
+            self.selected_doc_ix = ix;
+            self.show_selected(window, cx);
         }
-        cx.notify();
     }
 }
 
 pub struct DocumentWorkbenchCallbacks {
     pub on_refresh: crate::features::UiFn,
-    pub on_find: crate::features::UiFn3<String, String, String>,
+    pub on_load: crate::features::UiFn1<DocumentPage>,
+    pub on_document: crate::features::UiFn1<DocumentCommand>,
     pub on_insert: crate::features::UiFn2<String, String>,
     pub on_load_meta: crate::features::UiFn1<String>,
 }
@@ -111,7 +224,7 @@ pub fn render_document_workbench(
     let st = doc.read(cx);
 
     let on_refresh = callbacks.on_refresh.clone();
-    let on_find = callbacks.on_find.clone();
+    let on_find = callbacks.on_load.clone();
     let on_meta = callbacks.on_load_meta.clone();
     let sel_coll = st.selected_collection.clone();
     let filt_inp = st.filter_input.clone();
@@ -175,14 +288,18 @@ pub fn render_document_workbench(
                         .primary()
                         .small()
                         .loading(st.loading)
-                        .disabled(sel_coll.is_none())
+                        .disabled(sel_coll.is_none() || st.editing)
                         .on_click({
                             let coll = sel_coll.clone();
                             move |_, window, cx| {
-                                if let Some(cname) = &coll {
-                                    let f = filt_inp.read(cx).value().to_string();
-                                    let s = sort_inp.read(cx).value().to_string();
-                                    on_find(cname.clone(), f, s, window, cx);
+                                if let Some(collection) = coll.clone() {
+                                    let filter = filt_inp.read(cx).value().to_string();
+                                    let sort = sort_inp.read(cx).value().to_string();
+                                    on_find(
+                                        DocumentPage::First(DocumentQuery { collection, filter, sort }),
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }
                         }),
@@ -213,8 +330,7 @@ pub fn render_document_workbench(
         let cname = item.name.clone();
         let f_inp = st.filter_input.clone();
         let s_inp = st.sort_input.clone();
-        let on_f = callbacks.on_find.clone();
-        let doc_c = doc.clone();
+        let on_f = callbacks.on_load.clone();
         coll_list = coll_list.child(
             div()
                 .id(("doc-coll-row", ix))
@@ -228,13 +344,10 @@ pub fn render_document_workbench(
                 .bg(if selected { c.selected } else { Rgba::TRANSPARENT }.hsla())
                 .hover(move |s| s.bg(c.hover_layer.hsla()))
                 .on_click(move |_, window, cx| {
-                    doc_c.update(cx, |d, cx| {
-                        d.selected_collection = Some(cname.clone());
-                        cx.notify();
-                    });
-                    let f = f_inp.read(cx).value().to_string();
-                    let s = s_inp.read(cx).value().to_string();
-                    on_f(cname.clone(), f, s, window, cx);
+                    let collection = cname.clone();
+                    let filter = f_inp.read(cx).value().to_string();
+                    let sort = s_inp.read(cx).value().to_string();
+                    on_f(DocumentPage::First(DocumentQuery { collection, filter, sort }), window, cx);
                 })
                 .child(Icon::new(IconName::Braces).size(13.0).tone(Tone::Secondary))
                 .child(Text::new(item.name.clone()).role(TextRole::Subheadline).truncate()),
@@ -316,18 +429,66 @@ pub fn render_document_workbench(
                                 .tone(Tone::Secondary),
                             )
                             .child(
-                                Button::new("doc-copy-json", "Copy JSON")
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Copy)
-                                    .on_click(move |_, window, cx| {
-                                        let txt = ed_copy.read(cx).value().to_string();
-                                        cx.write_to_clipboard(ClipboardItem::new_string(txt));
-                                        toast(window, cx, Status::Info, "Document JSON copied", None);
+                                div()
+                                    .flex()
+                                    .gap(px(space.xs))
+                                    .child(
+                                        Button::new("doc-copy-json", "Copy JSON")
+                                            .ghost()
+                                            .small()
+                                            .icon(IconName::Copy)
+                                            .on_click(move |_, window, cx| {
+                                                let txt = ed_copy.read(cx).value().to_string();
+                                                cx.write_to_clipboard(ClipboardItem::new_string(txt));
+                                                toast(window, cx, Status::Info, "Document JSON copied", None);
+                                            }),
+                                    )
+                                    .when(st.can_edit(), |row| {
+                                        let edit = |id, label, editing: bool| {
+                                            let doc = doc.clone();
+                                            Button::new(id, label).ghost().small().on_click(move |_, window, cx| {
+                                                doc.update(cx, |s, cx| s.set_editing(editing, window, cx));
+                                            })
+                                        };
+                                        let run = |command: DocumentCommand| {
+                                            let run = callbacks.on_document.clone();
+                                            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                                                run(command, window, cx)
+                                            }
+                                        };
+                                        if st.editing {
+                                            row.child(edit("doc-edit-cancel", "Cancel", false)).child(
+                                                Button::new("doc-save", "Save")
+                                                    .primary()
+                                                    .small()
+                                                    .loading(st.loading)
+                                                    .on_click(run(DocumentCommand::Save)),
+                                            )
+                                        } else {
+                                            row.child(edit("doc-edit", "Edit", true)).child(
+                                                Button::new("doc-delete", "Delete…")
+                                                    .ghost()
+                                                    .small()
+                                                    .on_click(run(DocumentCommand::Delete)),
+                                            )
+                                        }
                                     }),
                             ),
                     )
-                    .child(div().flex_1().min_h_0().child(CodeEditor::new(&st.doc_editor).readonly(true)));
+                    .when(st.editing, |d| {
+                        d.child(
+                            Text::caption(
+                                "Extended JSON: every value keeps its type, such as {\"$numberInt\": \"5\"}.",
+                            )
+                            .tone(Tone::Secondary),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(CodeEditor::new(&st.doc_editor).readonly(!st.editing || st.loading)),
+                    );
 
                 div().flex_1().min_w_0().min_h_0().flex().child(doc_cards).child(inspector).into_any_element()
             }
@@ -337,6 +498,9 @@ pub fn render_document_workbench(
                     EmptyState::new(IconName::Braces, "No documents matched").message("Adjust your JSON filter query."),
                 )
                 .into_any_element(),
+            None if st.loading => {
+                div().flex_1().child(EmptyState::new(IconName::Braces, "Loading…")).into_any_element()
+            }
             None => div()
                 .flex_1()
                 .child(
@@ -425,5 +589,104 @@ pub fn render_document_workbench(
         .child(header)
         .when_some(st.error.clone(), |d, err| d.child(div().p(px(space.xs)).child(Banner::new(Status::Danger, err))))
         .child(div().flex_1().min_h_0().flex().child(coll_list).child(main_pane))
+        .when(st.active_tab == 0 && st.query.is_some(), |d| {
+            let step = |id, icon, label, page: DocumentPage, enabled: bool| {
+                let load = callbacks.on_load.clone();
+                IconButton::new(id, icon, label)
+                    .small()
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(!enabled || st.loading || st.editing)
+                    .on_click(move |_, window, cx| load(page.clone(), window, cx))
+            };
+            d.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(space.xs))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .bg(pal.toolbar_bg.hsla())
+                    .border_t_1()
+                    .border_color(pal.separator.hsla())
+                    .child(Text::caption(st.range_label()).tone(Tone::Secondary))
+                    .child(step(
+                        "doc-prev",
+                        IconName::ChevronLeft,
+                        "Previous page",
+                        DocumentPage::Previous,
+                        st.pages.len() > 1,
+                    ))
+                    .child(step("doc-next", IconName::ChevronRight, "Next page", DocumentPage::Next, st.has_next())),
+            )
+        })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(from: u64, count: u64, total: u64, exact: bool, cursor: Option<&str>) -> DocumentQueryResult {
+        let typed = |n: u64| serde_json::json!({ "_id": { "$numberInt": n.to_string() } });
+        DocumentQueryResult {
+            documents: (from..from + count).map(|n| serde_json::json!({ "_id": n })).collect(),
+            raw_documents: None,
+            extended_documents: Some((from..from + count).map(typed).collect()),
+            total,
+            total_is_exact: exact,
+            next_cursor: cursor.map(String::from),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn every_page_can_be_reached_and_an_edit_is_kept(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        cx.add_empty_window().update(|window, cx| {
+            let new = |db_type, window: &mut Window, cx: &mut App| {
+                cx.new(|cx| DocumentWorkbenchState::new("c".into(), db_type, "shop".into(), false, window, cx))
+            };
+            let query = DocumentQuery { collection: "orders".into(), ..Default::default() };
+            let doc = new(DatabaseType::MongoDb, window, cx);
+            doc.update(cx, |s, cx| {
+                assert_eq!(s.begin_load(DocumentPage::Next), None, "nothing was asked for yet");
+                let first = s.begin_load(DocumentPage::First(query.clone()));
+                assert_eq!(first, Some((query.clone(), 0, None, 1)));
+                s.set_documents_result(page(0, 100, 150, true, None), window, cx);
+                assert_eq!((s.range_label().as_str(), s.has_next()), ("1–100 of 150", true));
+                assert_eq!(s.begin_load(DocumentPage::Next).map(|load| load.1), Some(100));
+                assert!(s.result.is_none(), "the first page is not shown as the second");
+                s.set_documents_result(page(100, 50, 150, true, None), window, cx);
+                assert_eq!((s.range_label().as_str(), s.has_next()), ("101–150 of 150", false));
+                assert_eq!(s.begin_load(DocumentPage::Next), None);
+
+                s.set_editing(true, window, cx);
+                assert!(s.doc_editor.read(cx).value().contains("$numberInt"), "types are shown");
+                assert!(!s.has_unsaved_edit(cx));
+                s.doc_editor.update(cx, |ed, cx| ed.set_value("{\"unfinished", window, cx));
+                assert!(s.has_unsaved_edit(cx));
+                s.select_document(1, window, cx);
+                assert_eq!(s.selected_doc_ix, 0);
+                assert_eq!(s.begin_load(DocumentPage::Previous), None);
+                assert_eq!(s.doc_editor.read(cx).value().as_ref(), "{\"unfinished");
+                s.set_editing(false, window, cx);
+                assert!(!s.has_unsaved_edit(cx));
+                assert_eq!(s.begin_load(DocumentPage::Previous).map(|load| load.1), Some(0));
+
+                s.set_documents_result(page(0, 100, 5000, false, None), window, cx);
+                assert_eq!(s.range_label(), "1–100 of about 5000");
+                s.set_documents_result(page(0, 100, 100, true, None), window, cx);
+                assert!(!s.has_next(), "exactly one full page");
+            });
+            // DynamoDB continues from a cursor and does not know a total.
+            new(DatabaseType::DynamoDb, window, cx).update(cx, |s, cx| {
+                s.begin_load(DocumentPage::First(query));
+                s.set_documents_result(page(0, 100, 100, true, Some("after 100")), window, cx);
+                assert_eq!((s.range_label().as_str(), s.can_edit()), ("1–100 of more", false));
+                let next = s.begin_load(DocumentPage::Next).expect("a second page");
+                assert_eq!(next.2.as_deref(), Some("after 100"));
+            });
+        });
+    }
 }

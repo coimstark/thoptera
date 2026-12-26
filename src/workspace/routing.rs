@@ -279,6 +279,11 @@ impl ThopteraWorkspace {
                     .is_some()
                     .then(|| format!("{}: open transaction (will be rolled back)", query.title))
             }
+            DocumentTab::Document(doc) => {
+                let doc = doc.read(cx);
+                let collection = doc.selected_collection.as_deref().unwrap_or_default();
+                doc.has_unsaved_edit(cx).then(|| format!("{collection}: a changed document"))
+            }
             _ => None,
         }
     }

@@ -2,23 +2,24 @@ use std::rc::Rc;
 
 use dbx_drivers::db::redis_driver::RedisCommandResult;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{Context, Entity, Window, prelude::*};
+use gpui_kit::{App, Context, Entity, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{
     AppServices, consul_delete_key, consul_get_key, consul_list_keys, consul_put_key, doc_find as app_doc_find,
-    doc_insert, doc_list_collections, mongo_stats_and_indexes, mq_cluster_and_topics, redis_delete_key, redis_exec,
-    redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_list_dbs, redis_list_push, redis_list_remove,
-    redis_rename_key, redis_scan, redis_set_add, redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog,
-    redis_stream_add, redis_zadd, redis_zrem, vector_collection_detail, vector_list_collections,
+    doc_insert, doc_list_collections, mongo_delete, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics,
+    redis_delete_key, redis_exec, redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_list_dbs,
+    redis_list_push, redis_list_remove, redis_rename_key, redis_scan, redis_set_add, redis_set_remove,
+    redis_set_string, redis_set_ttl, redis_slowlog, redis_stream_add, redis_zadd, redis_zrem, vector_collection_detail,
+    vector_list_collections,
 };
 use crate::components::confirm_destructive_sql;
 use crate::features::messaging::{MessagingCallbacks, MessagingWorkbenchState, render_messaging_workbench};
 use crate::features::nosql::{
-    DocumentWorkbenchCallbacks, DocumentWorkbenchState, KvAdminCallbacks, KvAdminState, RedisWorkbenchCallbacks,
-    RedisWorkbenchState, VectorWorkbenchCallbacks, VectorWorkbenchState, render_document_workbench,
-    render_kv_admin_workbench, render_redis_workbench, render_vector_workbench,
+    DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks, DocumentWorkbenchState, KvAdminCallbacks, KvAdminState,
+    RedisWorkbenchCallbacks, RedisWorkbenchState, VectorWorkbenchCallbacks, VectorWorkbenchState,
+    render_document_workbench, render_kv_admin_workbench, render_redis_workbench, render_vector_workbench,
 };
 use crate::tasks::DbRuntime;
 
@@ -762,6 +763,101 @@ impl ThopteraWorkspace {
         .detach();
     }
 
+    fn load_documents(doc: &Entity<DocumentWorkbenchState>, page: DocumentPage, window: &mut Window, cx: &mut App) {
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let started = doc.update(cx, |s, cx| {
+            cx.notify();
+            s.begin_load(page).map(|load| (load, s.connection_id.clone(), s.database.clone()))
+        });
+        let Some(((query, skip, cursor, request), cid, db)) = started else { return };
+        let fut = cx
+            .global::<DbRuntime>()
+            .run(CancellationToken::new(), move |_| app_doc_find(state, cid, db, query, skip, cursor));
+        let doc = doc.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let res = fut.await;
+                let _ = cx.update(|window, cx| {
+                    doc.update(cx, |s, cx| match res {
+                        _ if s.request != request => {}
+                        Ok(result) => s.set_documents_result(result, window, cx),
+                        Err(error) => {
+                            s.loading = false;
+                            s.error = Some(error);
+                            cx.notify();
+                        }
+                    });
+                });
+            })
+            .detach();
+    }
+
+    fn run_document_command(
+        doc: &Entity<DocumentWorkbenchState>,
+        command: DocumentCommand,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let st = doc.read(cx);
+        if st.loading {
+            return;
+        }
+        let (Some(original), Some(query)) = (st.canonical().cloned(), st.query.clone()) else { return };
+        let (cid, db, coll) = (st.connection_id.clone(), st.database.clone(), query.collection);
+        let edited = st.doc_editor.read(cx).value().to_string();
+        let id = original.get("_id").cloned().unwrap_or_default();
+        let summary = format!("Delete the document {id}? This cannot be undone.");
+        let target = doc.clone();
+        let run = move |window: &mut Window, cx: &mut App| {
+            let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+            let (cid, db, coll) = (cid.clone(), db.clone(), coll.clone());
+            let (original, edited, id) = (original.clone(), edited.clone(), id.clone());
+            let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| async move {
+                match command {
+                    DocumentCommand::Save => mongo_replace(state, cid, db, coll, original, edited).await,
+                    DocumentCommand::Delete => mongo_delete(state, cid, db, coll, id).await,
+                }
+            });
+            let doc = target.clone();
+            doc.update(cx, |s, cx| {
+                s.loading = true;
+                cx.notify();
+            });
+            window
+                .spawn(cx, async move |cx| {
+                    let res = fut.await;
+                    let _ = cx.update(|window, cx| {
+                        // A refused save keeps the text, so that nothing typed is lost.
+                        doc.update(cx, |s, cx| {
+                            s.loading = false;
+                            s.editing &= res.is_err();
+                            cx.notify();
+                        });
+                        match res {
+                            Ok(()) => {
+                                let done = match command {
+                                    DocumentCommand::Save => "Document saved",
+                                    DocumentCommand::Delete => "Document deleted",
+                                };
+                                toast(window, cx, Status::Success, done, None);
+                                Self::load_documents(&doc, DocumentPage::Reload, window, cx);
+                            }
+                            Err(error) => {
+                                toast(window, cx, Status::Danger, "The document was not changed", Some(error.into()));
+                            }
+                        }
+                    });
+                })
+                .detach();
+        };
+        match command {
+            DocumentCommand::Save => run(window, cx),
+            DocumentCommand::Delete => {
+                confirm_destructive_sql(window, cx, "Delete Document", summary, "Delete", run);
+            }
+        }
+    }
+
     pub fn render_document_workbench_tab(
         &self,
         doc: &Entity<DocumentWorkbenchState>,
@@ -771,37 +867,15 @@ impl ThopteraWorkspace {
         let this = cx.entity().downgrade();
         let doc_ref = doc.clone();
         let doc_f = doc.clone();
+        let doc_cmd = doc.clone();
         let doc_ins = doc.clone();
         let doc_meta = doc.clone();
         let cb = DocumentWorkbenchCallbacks {
             on_refresh: Rc::new(move |window, cx| {
                 let _ = this.update(cx, |ws, cx| ws.reload_document_collections(&doc_ref, window, cx));
             }),
-            on_find: Rc::new(move |coll, filter, sort, window, cx| {
-                let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-                let st = doc_f.read(cx);
-                let (cid, db) = (st.connection_id.clone(), st.database.clone());
-                let f_opt = (!filter.trim().is_empty()).then_some(filter);
-                let s_opt = (!sort.trim().is_empty()).then_some(sort);
-                let rt = cx.global::<DbRuntime>();
-                let fut =
-                    rt.run(CancellationToken::new(), move |_| app_doc_find(state, cid, db, coll, 0, 100, f_opt, s_opt));
-                let doc_u = doc_f.clone();
-                window
-                    .spawn(cx, async move |cx| {
-                        let res = fut.await;
-                        let _ = cx.update(|window, cx| {
-                            doc_u.update(cx, |s, cx| match res {
-                                Ok(r) => s.set_documents_result(r, window, cx),
-                                Err(err) => {
-                                    s.error = Some(err);
-                                    cx.notify();
-                                }
-                            });
-                        });
-                    })
-                    .detach();
-            }),
+            on_load: Rc::new(move |page, window, cx| Self::load_documents(&doc_f, page, window, cx)),
+            on_document: Rc::new(move |command, window, cx| Self::run_document_command(&doc_cmd, command, window, cx)),
             on_insert: Rc::new(move |coll, json_doc, window, cx| {
                 let Ok(state) = cx.global::<AppServices>().app_state() else { return };
                 let st = doc_ins.read(cx);
@@ -810,13 +884,20 @@ impl ThopteraWorkspace {
                     return;
                 }
                 let (cid, db) = (st.connection_id.clone(), st.database.clone());
+                let shown = st.query.as_ref().is_some_and(|query| query.collection == coll);
+                let doc = doc_ins.clone();
                 let rt = cx.global::<DbRuntime>();
                 let fut = rt.run(CancellationToken::new(), move |_| doc_insert(state, cid, db, coll, json_doc));
                 window
                     .spawn(cx, async move |cx| {
                         let res = fut.await;
                         let _ = cx.update(|window, cx| match res {
-                            Ok(id) => toast(window, cx, Status::Success, "Document inserted", Some(id.into())),
+                            Ok(id) => {
+                                toast(window, cx, Status::Success, "Document inserted", Some(id.into()));
+                                if shown {
+                                    Self::load_documents(&doc, DocumentPage::Reload, window, cx);
+                                }
+                            }
                             Err(err) => toast(window, cx, Status::Danger, "Insert failed", Some(err.into())),
                         });
                     })
@@ -831,10 +912,13 @@ impl ThopteraWorkspace {
                 let doc_u = doc_meta.clone();
                 window
                     .spawn(cx, async move |cx| {
-                        if let Some((stats, indexes)) = succeeded(fut.await, "The collection could not be read", cx) {
+                        if let Some((stats, indexes, problem)) =
+                            succeeded(fut.await, "The collection could not be read", cx)
+                        {
                             doc_u.update(cx, |s, cx| {
                                 s.stats = Some(stats);
                                 s.indexes = indexes;
+                                s.error = problem;
                                 cx.notify();
                             });
                         }
