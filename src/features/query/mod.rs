@@ -1,0 +1,889 @@
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
+
+use dbx_core::db::QueryResult;
+use dbx_core::query::ExecuteMultiResult;
+use dbx_types::models::connection::DatabaseType;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{EditorState, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::table::{DataTable, TableEvent, TableState};
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, Entity, MouseButton, Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use prism_ui::prelude::*;
+
+use crate::app::failed_statement;
+use crate::components::{NavIcon, NavIconKind, ProviderIcon};
+use crate::features::data_grid::{GridTableDelegate, InspectedCell};
+use crate::features::explorer::dialect_badge_name;
+use crate::theme::NavicatPalette;
+
+pub mod completion;
+pub mod format;
+pub mod history_drawer;
+pub mod plan;
+
+pub use completion::{CompletionCatalog, SqlCompletionProvider};
+pub use format::{extract_statement_at_cursor, format_sql};
+pub use history_drawer::{HistoryDrawerCallbacks, QueryLibraryState, render_history_drawer};
+
+pub struct QueryTabState {
+    pub title: String,
+    pub connection_id: Option<String>,
+    pub db_type: DatabaseType,
+    pub database: String,
+    pub schema: String,
+    pub editor: Entity<EditorState>,
+    pub completion_catalog: Arc<RwLock<CompletionCatalog>>,
+    pub library: Entity<QueryLibraryState>,
+    pub execution_seq: u64,
+    pub executed_sql: Option<String>,
+    pub executed_connection_id: Option<String>,
+    pub row_limit: Option<usize>,
+    pub running: bool,
+    pub drawer_tab: usize, // 0 = Data, 1 = Messages, 2 = Plan
+    pub active_result_ix: usize,
+    pub results: Vec<QueryResult>,
+    pub result_tables: Vec<Option<Entity<TableState<GridTableDelegate>>>>,
+    pub last_result: Option<QueryResult>,
+    pub result_table: Option<Entity<TableState<GridTableDelegate>>>,
+    pub logs: Rc<Vec<LogLine>>,
+    pub plan_text: Option<String>,
+    pub plan_steps: Vec<plan::PlanStep>,
+    /// Shows what the server sent instead of the tree.
+    pub plan_as_sent: bool,
+    pub plan_table: Option<Entity<TableState<GridTableDelegate>>>,
+    pub txn_session_id: Option<String>,
+    pub error: Option<String>,
+    pub elapsed_ms: Option<u128>,
+    pub affected_rows: Option<u64>,
+    pub dirty: bool,
+    pub inspected_cell: Option<InspectedCell>,
+    pub details_search_input: Entity<InputState>,
+    _result_sub: Option<Subscription>,
+}
+
+impl QueryTabState {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        title: impl Into<String>,
+        connection_id: Option<String>,
+        db_type: DatabaseType,
+        database: impl Into<String>,
+        schema: impl Into<String>,
+        initial_sql: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let initial_sql = initial_sql.into();
+        let completion_catalog = Arc::new(RwLock::new(CompletionCatalog::default()));
+        let provider = Rc::new(SqlCompletionProvider::new(db_type, completion_catalog.clone()));
+        let editor = code_editor_state("sql", initial_sql.clone(), window, cx);
+        editor.update(cx, |ed, cx| {
+            ed.set_folding(false, window, cx);
+            ed.lsp_mut().completion_provider = Some(provider);
+        });
+        let library = cx.new(|cx| QueryLibraryState::new(window, cx));
+        let details_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search for field…"));
+        Self {
+            title: title.into(),
+            connection_id: connection_id.clone(),
+            db_type,
+            database: database.into(),
+            schema: schema.into(),
+            editor,
+            completion_catalog,
+            library,
+            execution_seq: 0,
+            executed_sql: Some(initial_sql),
+            executed_connection_id: connection_id,
+            row_limit: Some(2000),
+            running: false,
+            drawer_tab: 0,
+            active_result_ix: 0,
+            results: Vec::new(),
+            result_tables: Vec::new(),
+            last_result: None,
+            result_table: None,
+            logs: Rc::new(Vec::new()),
+            plan_text: None,
+            plan_steps: Vec::new(),
+            plan_as_sent: false,
+            plan_table: None,
+            txn_session_id: None,
+            error: None,
+            elapsed_ms: None,
+            affected_rows: None,
+            dirty: false,
+            inspected_cell: None,
+            details_search_input,
+            _result_sub: None,
+        }
+    }
+
+    /// Marks the start of a query execution and returns the monotonic `execution_seq`
+    /// used to discard stale or cross-connection async completions.
+    pub fn begin_execution(&mut self, conn_id: String, sql: String) -> u64 {
+        self.execution_seq = self.execution_seq.wrapping_add(1);
+        self.running = true;
+        self.error = None;
+        self.executed_connection_id = Some(conn_id);
+        self.executed_sql = Some(sql);
+        self.execution_seq
+    }
+
+    /// Returns `true` only if an async completion matches the active execution sequence
+    /// and the tab's currently bound connection.
+    pub fn accepts_execution_result(&self, seq: u64, conn_id: &str) -> bool {
+        execution_result_matches(self.execution_seq, self.connection_id.as_deref(), seq, conn_id)
+    }
+
+    pub fn supports_manual_tx(db_type: DatabaseType) -> bool {
+        !matches!(db_type, DatabaseType::Sqlite | DatabaseType::Turso | DatabaseType::Rqlite | DatabaseType::DuckDb)
+    }
+
+    pub fn current_statement_sql(&self, cx: &App) -> String {
+        let ed = self.editor.read(cx);
+        let selected = ed.selected_text().to_string();
+        if !selected.trim().is_empty() {
+            return selected.trim().to_string();
+        }
+        let full = ed.value().to_string();
+        let pos = ed.cursor_position();
+        let offset = byte_offset_at_line_col(&full, pos.line as usize, pos.character as usize);
+        extract_statement_at_cursor(&full, offset, self.db_type)
+    }
+
+    pub fn format_editor(&self, window: &mut Window, cx: &mut App) {
+        let sql = self.editor.read(cx).value().to_string();
+        let formatted = format_sql(&sql, self.db_type);
+        if !formatted.is_empty() && formatted != sql {
+            self.editor.update(cx, |ed, cx| ed.set_value(formatted, window, cx));
+        }
+    }
+
+    pub fn update_completion_catalog(&mut self, catalog: CompletionCatalog) {
+        if let Ok(mut guard) = self.completion_catalog.write() {
+            *guard = catalog;
+        }
+    }
+
+    pub fn set_result(&mut self, result: QueryResult, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_results(vec![result], window, cx);
+    }
+
+    /// Shows the results of a batch. A failed statement is reported in Messages, where the
+    /// user is taken; what ran before it stays available.
+    pub fn set_batch(&mut self, results: Vec<ExecuteMultiResult>, window: &mut Window, cx: &mut Context<Self>) {
+        let failure = failed_statement(&results);
+        let done = results.into_iter().filter(|r| !r.execution_error).map(|r| r.result).collect();
+        self.set_results(done, window, cx);
+        if let Some((at, message)) = failure {
+            self.set_error(format!("Statement {} failed: {message}", at + 1), cx);
+        }
+    }
+
+    pub fn set_results(&mut self, results: Vec<QueryResult>, window: &mut Window, cx: &mut Context<Self>) {
+        self.running = false;
+        self.error = None;
+        let total_ms: u128 = results.iter().map(|r| r.execution_time_ms).sum();
+        let total_affected: u64 = results.iter().map(|r| r.affected_rows).sum();
+        self.elapsed_ms = Some(total_ms);
+        self.affected_rows = Some(total_affected);
+
+        let mut log_lines: Vec<LogLine> = Rc::unwrap_or_clone(self.logs.clone());
+        let mut tables = Vec::with_capacity(results.len());
+        let mut first_with_rows = None;
+
+        for (ix, result) in results.iter().enumerate() {
+            log_lines.push(LogLine {
+                time: now_hms().into(),
+                level: LogLevel::Info,
+                source: dialect_badge_name(self.db_type).into(),
+                message: format!(
+                    "Statement {}: {} ms ({} row(s), {} affected)",
+                    ix + 1,
+                    result.execution_time_ms,
+                    result.rows.len(),
+                    result.affected_rows
+                )
+                .into(),
+            });
+            for msg in &result.messages {
+                log_lines.push(LogLine {
+                    time: now_hms().into(),
+                    level: LogLevel::Info,
+                    source: "server".into(),
+                    message: msg.message.clone().into(),
+                });
+            }
+            if !result.columns.is_empty() {
+                if first_with_rows.is_none() {
+                    first_with_rows = Some(ix);
+                }
+                let delegate = GridTableDelegate::from_result(result).with_client_sort(true);
+                let tbl = cx.new(|cx| {
+                    TableState::new(delegate, window, cx)
+                        .cell_selectable(true)
+                        .row_selectable(true)
+                        .col_resizable(true)
+                        .sortable(true)
+                });
+                tables.push(Some(tbl));
+            } else {
+                tables.push(None);
+            }
+        }
+        self.logs = Rc::new(log_lines);
+
+        if let Some(ix) = first_with_rows {
+            self.active_result_ix = ix;
+            self.result_table = tables.get(ix).cloned().flatten();
+            self.last_result = results.get(ix).cloned();
+            self.drawer_tab = 0;
+        } else {
+            self.active_result_ix = 0;
+            self.result_table = None;
+            self.last_result = results.first().cloned();
+            self.drawer_tab = 1;
+        }
+        self.results = results;
+        self.result_tables = tables;
+        self.subscribe_active_result_table(window, cx);
+        cx.notify();
+    }
+
+    pub fn subscribe_active_result_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tbl) = &self.result_table {
+            self.inspected_cell = tbl.read(cx).delegate().inspect_cell(0, 0);
+            let sub = cx.subscribe_in(tbl, window, |this, table, event, _window, cx| match event {
+                TableEvent::SelectCell(row, col) | TableEvent::DoubleClickedCell(row, col) => {
+                    let del = table.read(cx).delegate();
+                    let actual_col = del.data_col_ix(*col).unwrap_or(0);
+                    this.inspected_cell = del.inspect_cell(*row, actual_col);
+                    cx.notify();
+                }
+                TableEvent::SelectRow(row) => {
+                    this.inspected_cell = table.read(cx).delegate().inspect_cell(*row, 0);
+                    cx.notify();
+                }
+                _ => {}
+            });
+            self._result_sub = Some(sub);
+        } else {
+            self.inspected_cell = None;
+            self._result_sub = None;
+        }
+    }
+
+    pub fn set_plan(&mut self, result: QueryResult, window: &mut Window, cx: &mut Context<Self>) {
+        self.running = false;
+        self.error = None;
+        let text = result
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  |  ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.plan_text = Some(if text.is_empty() { "Empty execution plan returned by server.".into() } else { text });
+        if !result.columns.is_empty() {
+            let delegate = GridTableDelegate::from_result(&result);
+            self.plan_table = Some(cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true)));
+        } else {
+            self.plan_table = None;
+        }
+        self.plan_steps = plan::plan_steps(&result);
+        self.drawer_tab = 2;
+        cx.notify();
+    }
+
+    pub fn set_error(&mut self, err: String, cx: &mut Context<Self>) {
+        self.running = false;
+        self.error = Some(err.clone());
+        let mut log_lines: Vec<LogLine> = Rc::unwrap_or_clone(self.logs.clone());
+        log_lines.push(LogLine {
+            time: now_hms().into(),
+            level: LogLevel::Error,
+            source: dialect_badge_name(self.db_type).into(),
+            message: err.replace('\n', " ").into(),
+        });
+        self.logs = Rc::new(log_lines);
+        self.drawer_tab = 1;
+        cx.notify();
+    }
+}
+
+pub struct QueryViewCallbacks {
+    pub on_run: crate::features::UiFn,
+    pub on_run_all: crate::features::UiFn,
+    pub on_explain: crate::features::UiFn,
+    pub on_cancel: crate::features::UiFn,
+    pub on_format: crate::features::UiFn,
+    pub on_tx_begin: crate::features::UiFn,
+    pub on_tx_commit: crate::features::UiFn,
+    pub on_tx_rollback: crate::features::UiFn,
+    pub on_history_refresh: crate::features::UiFn,
+    pub on_history_delete: crate::features::UiFn1<String>,
+    pub on_history_clear: crate::features::UiFn,
+    pub on_saved_save: crate::features::UiFn,
+    pub on_saved_delete: crate::features::UiFn1<String>,
+    pub on_inspect_toggle: crate::features::UiFn,
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn render_query_workspace(
+    query: &Entity<QueryTabState>,
+    callbacks: QueryViewCallbacks,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let tokens = cx.prism().tokens();
+    let c = tokens.colors;
+    let space = tokens.spacing;
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+    let state = query.read(cx);
+    let in_tx = state.txn_session_id.is_some();
+    let supports_tx = QueryTabState::supports_manual_tx(state.db_type);
+    let cursor = state.editor.read(cx).cursor_position();
+    let editor_val = state.editor.read(cx).value().to_string();
+    let is_stale = state.last_result.is_some()
+        && state.executed_sql.as_deref().is_some_and(|executed| executed.trim() != editor_val.trim());
+
+    let on_run = callbacks.on_run.clone();
+    let on_run_all = callbacks.on_run_all.clone();
+    let on_explain = callbacks.on_explain.clone();
+    let on_cancel = callbacks.on_cancel.clone();
+    let on_format = callbacks.on_format.clone();
+    let on_tx_begin = callbacks.on_tx_begin.clone();
+    let on_tx_commit = callbacks.on_tx_commit.clone();
+    let on_tx_rollback = callbacks.on_tx_rollback.clone();
+    let on_save = callbacks.on_saved_save.clone();
+    let on_inspect = callbacks.on_inspect_toggle.clone();
+    let _ = (
+        &callbacks.on_history_refresh,
+        &callbacks.on_history_delete,
+        &callbacks.on_history_clear,
+        &callbacks.on_saved_delete,
+    );
+
+    let limit_options: [(&str, Option<usize>); 4] =
+        [("Limit 100", Some(100)), ("Limit 500", Some(500)), ("Limit 2000", Some(2000)), ("No Limit", None)];
+    let selected_limit_ix = limit_options.iter().position(|(_, l)| *l == state.row_limit).unwrap_or(2);
+    let limit_label = limit_options[selected_limit_ix].0;
+
+    let limit_menu = MenuButton::new("q-limit-menu", Button::new("q-limit-btn", limit_label).ghost().small(), {
+        let q_lim = query.clone();
+        move |mut menu, _, _| {
+            for (label, val) in limit_options {
+                let q_c = q_lim.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    q_c.update(cx, |s, cx| {
+                        s.row_limit = val;
+                        cx.notify();
+                    });
+                }));
+            }
+            menu
+        }
+    });
+
+    let db_scope_label: String = match (state.database.is_empty(), state.schema.is_empty()) {
+        (false, false) => format!("{} · {}", state.database, state.schema),
+        (false, true) => state.database.clone(),
+        _ => "SQL Editor".to_string(),
+    };
+
+    let _ = on_run_all;
+    let on_explain_tb = on_explain.clone();
+    let on_save_tb = on_save.clone();
+    let on_format_tb = on_format.clone();
+    let on_cancel_tb = on_cancel.clone();
+    let on_tx_b = on_tx_begin.clone();
+    let on_tx_c = on_tx_commit.clone();
+    let on_tx_r = on_tx_rollback.clone();
+
+    let query_top_toolbar = div()
+        .id("navicat-query-top-toolbar")
+        .w_full()
+        .h(px(32.0))
+        .px(px(8.0))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .bg(pal.content_bg.hsla())
+        .border_b_1()
+        .border_color(pal.separator.hsla())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .bg(pal.toolbar_bg.hsla())
+                        .border_1()
+                        .border_color(pal.separator.hsla())
+                        .child(ProviderIcon::new(state.db_type).size(14.0).connected(state.connection_id.is_some()))
+                        .child(Text::caption(db_scope_label).weight(prism_ui::tokens::Weight::MEDIUM).truncate()),
+                )
+                .child(div().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(pal.separator.hsla()))
+                .child(
+                    div()
+                        .id("q-run-btn")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .rounded(px(4.0))
+                        .hover(|s| s.bg(pal.hover_bg.hsla()))
+                        .when(state.connection_id.is_some() && !state.running, |d| {
+                            d.on_mouse_down(MouseButton::Left, move |_, w, cx| on_run(w, cx))
+                        })
+                        .child(NavIcon::new(NavIconKind::Run).size(13.0).dimmed(state.connection_id.is_none()))
+                        .child(Text::caption("Run").weight(prism_ui::tokens::Weight::MEDIUM)),
+                )
+                .child(
+                    Button::new("q-explain-btn", "Explain")
+                        .ghost()
+                        .small()
+                        .on_click(move |_, w, cx| on_explain_tb(w, cx)),
+                )
+                .when(state.running, |d| {
+                    d.child(
+                        Button::new("q-cancel-btn", "Stop")
+                            .destructive()
+                            .small()
+                            .on_click(move |_, w, cx| on_cancel_tb(w, cx)),
+                    )
+                })
+                .child(div().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(pal.separator.hsla()))
+                .child(
+                    Button::new("q-save-btn", "Save")
+                        .ghost()
+                        .small()
+                        .icon(IconName::BookmarkPlus)
+                        .on_click(move |_, w, cx| on_save_tb(w, cx)),
+                )
+                .child(
+                    Button::new("q-format-btn", "Format").ghost().small().on_click(move |_, w, cx| on_format_tb(w, cx)),
+                )
+                .when(supports_tx && !in_tx, |d| {
+                    d.child(
+                        Button::new("q-tx-begin", "Tx")
+                            .ghost()
+                            .small()
+                            .disabled(state.connection_id.is_none())
+                            .on_click(move |_, w, cx| on_tx_b(w, cx)),
+                    )
+                })
+                .when(in_tx, |d| {
+                    d.child(Badge::new("In Tx").status(Status::Warning).dot())
+                        .child(
+                            Button::new("q-tx-commit", "Commit")
+                                .tonal()
+                                .small()
+                                .on_click(move |_, w, cx| on_tx_c(w, cx)),
+                        )
+                        .child(
+                            Button::new("q-tx-rollback", "Rollback")
+                                .destructive()
+                                .small()
+                                .on_click(move |_, w, cx| on_tx_r(w, cx)),
+                        )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.0))
+                .when(is_stale, |d| d.child(Badge::new("Edited").status(Status::Warning).plain()))
+                .child(limit_menu),
+        );
+
+    // Navicat centered result-pill bar matching queryNameResult.png (Message | Summary | Result 1..N | Explain)
+    let mut result_pills = div()
+        .id("navicat-result-pills")
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .h(px(30.0))
+        .px(px(space.sm))
+        .gap(px(8.0))
+        .bg(pal.toolbar_bg.hsla())
+        .border_t_1()
+        .border_b_1()
+        .border_color(pal.separator.hsla());
+
+    let pill_btn = |id: (&'static str, usize), label: String, active: bool, on_tap: crate::features::UiFn| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(21.0))
+            .px(px(10.0))
+            .rounded(px(4.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if active { pal.result_pill_active_bg } else { Rgba::TRANSPARENT }.hsla())
+            .when(!active, |d| d.hover(move |s| s.bg(pal.hover_bg.with_alpha(0.55).hsla())))
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| on_tap(w, cx))
+            .child(audited_text(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(if active { gpui_kit::FontWeight::SEMIBOLD } else { gpui_kit::FontWeight::MEDIUM })
+                    .text_color(if active { pal.result_pill_active_fg } else { c.text }.hsla()),
+                label,
+            ))
+            .into_any_element()
+    };
+
+    result_pills = result_pills
+        .child(pill_btn(
+            ("q-pill-msg", 0),
+            "Message".to_string(),
+            state.drawer_tab == 1,
+            Rc::new({
+                let q_c = query.clone();
+                move |_, cx| {
+                    q_c.update(cx, |s, cx| {
+                        s.drawer_tab = 1;
+                        cx.notify();
+                    });
+                }
+            }),
+        ))
+        .child(pill_btn(
+            ("q-pill-plan", 0),
+            "Summary / Plan".to_string(),
+            state.drawer_tab == 2,
+            Rc::new({
+                let q_c = query.clone();
+                move |_, cx| {
+                    q_c.update(cx, |s, cx| {
+                        s.drawer_tab = 2;
+                        cx.notify();
+                    });
+                }
+            }),
+        ));
+
+    if state.results.is_empty() {
+        result_pills = result_pills.child(pill_btn(
+            ("q-pill-res", 0),
+            "Result".to_string(),
+            state.drawer_tab == 0,
+            Rc::new({
+                let q_c = query.clone();
+                move |_, cx| {
+                    q_c.update(cx, |s, cx| {
+                        s.drawer_tab = 0;
+                        cx.notify();
+                    });
+                }
+            }),
+        ));
+    } else {
+        for (ix, res) in state.results.iter().enumerate() {
+            let label = if state.results.len() == 1 {
+                format!("Result ({})", res.rows.len())
+            } else {
+                format!("Result {} ({})", ix + 1, res.rows.len())
+            };
+            result_pills = result_pills.child(pill_btn(
+                ("q-pill-res", ix),
+                label,
+                state.drawer_tab == 0 && state.active_result_ix == ix,
+                Rc::new({
+                    let q_c = query.clone();
+                    move |w, cx| {
+                        q_c.update(cx, |s, cx| {
+                            s.drawer_tab = 0;
+                            s.active_result_ix = ix;
+                            s.last_result = s.results.get(ix).cloned();
+                            s.result_table = s.result_tables.get(ix).cloned().flatten();
+                            s.subscribe_active_result_table(w, cx);
+                            cx.notify();
+                        });
+                    }
+                }),
+            ));
+        }
+    }
+
+    let drawer_body: AnyElement = match state.drawer_tab {
+        0 => {
+            let active_tbl = state
+                .result_tables
+                .get(state.active_result_ix)
+                .and_then(|t| t.as_ref())
+                .or(state.result_table.as_ref());
+            let body = div().flex_1().min_h_0().flex().flex_col();
+            match active_tbl {
+                Some(tbl) => body
+                    .child(
+                        div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
+                            DataTable::new(tbl)
+                                .with_size(crate::features::data_grid::GRID_ROW_SIZE)
+                                .header_row_height(px(36.0))
+                                .stripe(true)
+                                .bordered(true),
+                        ),
+                    )
+                    .into_any_element(),
+                None => div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(EmptyState::new(IconName::Terminal, "Ready to execute").message(format!(
+                        "Click Run or press {}↵ to execute the current SQL statement.",
+                        crate::platform::mod_key_symbol()
+                    )))
+                    .into_any_element(),
+            }
+        }
+        1 => div()
+            .flex_1()
+            .min_h_0()
+            .p(px(space.xs))
+            .child(LogView::new("query-log-view", state.logs.clone()).follow(true))
+            .into_any_element(),
+        _ => div()
+            .flex_1()
+            .min_h_0()
+            .p(px(space.sm))
+            .flex()
+            .flex_col()
+            .gap(px(space.xs))
+            .when(!state.plan_steps.is_empty(), |d| {
+                let entity = query.clone();
+                let switch = SegmentedControl::new("q-plan-view")
+                    .size(ControlSize::Small)
+                    .options(["Tree", "As Sent"])
+                    .selected(usize::from(state.plan_as_sent))
+                    .on_select(move |ix, _, cx| {
+                        entity.update(cx, |st, cx| {
+                            st.plan_as_sent = ix == 1;
+                            cx.notify();
+                        });
+                    });
+                d.child(div().flex().flex_shrink_0().child(switch))
+            })
+            .child(
+                div().flex_1().min_h_0().child(match (&state.plan_table, &state.plan_text) {
+                    _ if !state.plan_steps.is_empty() && !state.plan_as_sent => {
+                        plan::render_plan_steps(&state.plan_steps, cx)
+                    }
+                    (Some(tbl), _) => DataTable::new(tbl)
+                        .with_size(crate::features::data_grid::GRID_ROW_SIZE)
+                        .header_row_height(px(36.0))
+                        .stripe(true)
+                        .bordered(true)
+                        .into_any_element(),
+                    (None, Some(plan)) => audited_text(
+                        div()
+                            .font_family(cx.prism().mono_font())
+                            .text_size(px(tokens.typography.mono.size))
+                            .text_color(c.text.hsla()),
+                        plan.clone(),
+                    )
+                    .into_any_element(),
+                    (None, None) => EmptyState::new(IconName::GitBranch, "No execution plan")
+                        .message("Click Explain in the toolbar to view query execution plan.")
+                        .into_any_element(),
+                }),
+            )
+            .into_any_element(),
+    };
+
+    let active_res_opt = state.last_result.clone();
+    let export_menu = active_res_opt.filter(|r| !r.rows.is_empty()).map(|res| {
+        MenuButton::new(
+            "q-result-export",
+            Button::new("q-result-export-btn", "Export").ghost().small().icon(IconName::Download),
+            move |menu, _, _| {
+                let r1 = res.clone();
+                let r2 = res.clone();
+                menu.item(PopupMenuItem::new("Copy Result as CSV").on_click(move |_, window, cx| {
+                    let csv = crate::features::data_grid::format_query_result_csv(&r1);
+                    cx.write_to_clipboard(ClipboardItem::new_string(csv));
+                    toast(window, cx, Status::Info, "Copied result as CSV", None);
+                }))
+                .item(PopupMenuItem::new("Copy Result as JSON").on_click(move |_, window, cx| {
+                    let json = crate::features::data_grid::format_query_result_json(&r2);
+                    cx.write_to_clipboard(ClipboardItem::new_string(json));
+                    toast(window, cx, Status::Info, "Copied result as JSON", None);
+                }))
+            },
+        )
+    });
+
+    let metrics_text: SharedString = match (state.last_result.as_ref(), state.elapsed_ms) {
+        (Some(r), Some(ms)) => format!("{} rows · {ms} ms", r.rows.len()).into(),
+        _ if state.running => "Running…".into(),
+        _ => String::new().into(),
+    };
+
+    let sub_bar = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap(px(6.0))
+        .bg(pal.content_bg.hsla())
+        .border_b_1()
+        .border_color(pal.separator.hsla())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    Button::new("q-sub-data", "Data")
+                        .small()
+                        .when_else(state.drawer_tab == 0, |b| b.tonal(), |b| b.ghost())
+                        .on_click({
+                            let q_c = query.clone();
+                            move |_, _, cx| {
+                                q_c.update(cx, |q, cx| {
+                                    q.drawer_tab = 0;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                )
+                .child(
+                    Button::new("q-sub-info", "Info")
+                        .small()
+                        .when_else(state.drawer_tab != 0, |b| b.tonal(), |b| b.ghost())
+                        .on_click({
+                            let q_c = query.clone();
+                            move |_, _, cx| {
+                                q_c.update(cx, |q, cx| {
+                                    q.drawer_tab = 1;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    Text::caption(format!("Ln {}, Col {}", cursor.line + 1, cursor.character + 1))
+                        .tone(Tone::Secondary),
+                )
+                .child(Text::caption(metrics_text).tone(Tone::Secondary).truncate()),
+        )
+        .child(
+            div().flex().flex_shrink_0().items_center().gap(px(4.0)).children(export_menu).child(
+                IconButton::new("q-inspect-btn", IconName::PanelRight, "Inspect selected row")
+                    .small()
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(state.inspected_cell.is_none())
+                    .on_click(move |_, window, cx| on_inspect(window, cx)),
+            ),
+        );
+
+    let drawer = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(pal.content_bg.hsla())
+        .child(result_pills)
+        .when_some(state.error.clone(), |d, err| d.child(div().p(px(space.xs)).child(Banner::new(Status::Danger, err))))
+        .child(sub_bar)
+        .child(drawer_body);
+
+    div()
+        .id("query-workspace-root")
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(pal.content_bg.hsla())
+        .child(query_top_toolbar)
+        .child(
+            div().flex_1().min_h_0().child(
+                v_resizable("query-vsplit")
+                    .child(resizable_panel().child(div().size_full().child(CodeEditor::new(&state.editor))))
+                    .child(resizable_panel().size(px(280.0)).child(drawer)),
+            ),
+        )
+        .into_any_element()
+}
+
+fn byte_offset_at_line_col(text: &str, line: usize, character: usize) -> usize {
+    let mut cur_line = 0usize;
+    let mut line_start = 0usize;
+    for (ix, ch) in text.char_indices() {
+        if cur_line == line {
+            line_start = ix;
+            break;
+        }
+        if ch == '\n' {
+            cur_line += 1;
+            line_start = ix + 1;
+        }
+    }
+    if cur_line < line {
+        return text.len();
+    }
+    let slice = &text[line_start..];
+    slice.char_indices().nth(character).map(|(off, _)| line_start + off).unwrap_or(text.len())
+}
+
+pub fn execution_result_matches(
+    active_seq: u64,
+    tab_conn_id: Option<&str>,
+    result_seq: u64,
+    result_conn_id: &str,
+) -> bool {
+    active_seq == result_seq && tab_conn_id == Some(result_conn_id)
+}
+
+fn now_hms() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::execution_result_matches;
+
+    #[test]
+    fn sequence_and_connection_guard_rejects_stale_or_foreign_results() {
+        assert!(execution_result_matches(2, Some("pg-1"), 2, "pg-1"));
+        assert!(!execution_result_matches(2, Some("pg-1"), 1, "pg-1"));
+        assert!(!execution_result_matches(2, Some("pg-2"), 2, "pg-1"));
+        assert!(!execution_result_matches(2, None, 2, "pg-1"));
+    }
+}

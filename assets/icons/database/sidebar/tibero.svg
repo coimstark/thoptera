@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 180 704 664">
+  <!-- Monochrome sidebar variant of ../tibero.svg. -->
+  <ellipse cx="512" cy="276" rx="236" ry="72" fill="white"/>
+  <path fill="white" d="M276 346c0 40 106 72 236 72s236-32 236-72v96c0 40-106 72-236 72s-236-32-236-72v-96z"/>
+  <path fill="white" d="M276 510c0 40 106 72 236 72s236-32 236-72v96c0 40-106 72-236 72s-236-32-236-72v-96z"/>
+  <path fill="white" d="M276 674c0 40 106 72 236 72s236-32 236-72v52c0 40-106 72-236 72s-236-32-236-72v-52z"/>
+</svg>

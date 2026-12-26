@@ -1,0 +1,454 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use dbx_core::connection::AppState;
+use dbx_core::data_compare::{
+    DataCompareFromTablesOptions, DataCompareFromTablesPreparation, DataComparePreparation,
+    DataComparePreparationOptions, prepare_data_compare, prepare_data_compare_from_tables,
+};
+use dbx_core::db;
+use dbx_core::docs::annotations::AnnotationFile;
+use dbx_core::docs::{CollectOptions, collect_snapshot, to_dbml, to_standalone_html};
+use dbx_core::query::SchemaDiffDeployResult;
+use dbx_sql::db_admin_sql::{
+    CopyTableDataSqlOptions, DuplicateTableColumnComment, DuplicateTableStructureSqlOptions, build_copy_table_data_sql,
+    build_duplicate_table_structure_sql,
+};
+use dbx_sql::schema_diff::{
+    SchemaDiffPreparation, SchemaDiffPreparationOptions, TableSchemaDetail, prepare_schema_diff,
+};
+use dbx_sql::sql_dialect::DialectKind;
+use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
+
+pub async fn list_schemas(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+) -> Result<Vec<String>, String> {
+    dbx_core::schema::list_schemas_core(&state, &connection_id, &database).await
+}
+
+pub async fn list_tables(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<Vec<db::TableInfo>, String> {
+    dbx_core::schema::list_tables_core(&state, &connection_id, &database, &schema, None, None, None, None, None).await
+}
+
+pub async fn list_objects(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<Vec<db::ObjectInfo>, String> {
+    dbx_core::schema::list_objects_core(&state, &connection_id, &database, &schema, None, None, None, None, None).await
+}
+
+pub async fn get_columns(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db::ColumnInfo>, String> {
+    dbx_core::schema::get_columns_core(&state, &connection_id, &database, &schema, &table).await
+}
+
+/// The columns of every table, and what could not be read: such a table has no columns here.
+pub async fn get_all_columns(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<(HashMap<String, Vec<db::ColumnInfo>>, Vec<String>), String> {
+    let tables = dbx_core::schema::get_all_columns_core(&state, &connection_id, &database, &schema).await?;
+    let problems =
+        tables.iter().filter_map(|t| t.error.as_ref().map(|error| format!("{}: {error}", t.table_name))).collect();
+    Ok((tables.into_iter().map(|t| (t.table_name, t.columns)).collect(), problems))
+}
+
+/// The structure of one table. `problems` names every part that could not be read, so that
+/// an empty list is not mistaken for "there are none".
+#[derive(Default)]
+pub struct TableStructure {
+    pub columns: Vec<db::ColumnInfo>,
+    pub indexes: Vec<db::IndexInfo>,
+    pub foreign_keys: Vec<db::ForeignKeyInfo>,
+    pub triggers: Vec<db::TriggerInfo>,
+    pub constraints: Vec<db::ConstraintInfo>,
+    pub ddl: String,
+    pub problems: Vec<String>,
+}
+
+pub async fn load_table_structure(
+    state: Arc<AppState>,
+    conn: String,
+    db: String,
+    schema: String,
+    table: String,
+) -> Result<TableStructure, String> {
+    fn part<T: Default>(name: &str, result: Result<T, String>, problems: &mut Vec<String>) -> T {
+        result.unwrap_or_else(|error| {
+            problems.push(format!("{name}: {error}"));
+            T::default()
+        })
+    }
+    let mut problems = Vec::new();
+    let columns = dbx_core::schema::get_columns_core(&state, &conn, &db, &schema, &table).await?;
+    let indexes = dbx_core::schema::list_indexes_core(&state, &conn, &db, &schema, &table).await;
+    let indexes = part("indexes", indexes, &mut problems);
+    let keys = dbx_core::schema::list_foreign_keys_core(&state, &conn, &db, &schema, &table).await;
+    let foreign_keys = part("foreign keys", keys, &mut problems);
+    let triggers = dbx_core::schema::list_triggers_core(&state, &conn, &db, &schema, &table).await;
+    let triggers = part("triggers", triggers, &mut problems);
+    let constraints = dbx_core::schema::list_constraints_core(&state, &conn, &db, &schema, &table).await;
+    let constraints = part("constraints", constraints, &mut problems);
+    let ddl = dbx_core::schema::get_table_ddl_core(&state, &conn, &db, &schema, &table, None).await;
+    let ddl = part("DDL", ddl, &mut problems);
+    Ok(TableStructure { columns, indexes, foreign_keys, triggers, constraints, ddl, problems })
+}
+
+/// Whether a copy of the table can receive the values of this column.
+fn takes_copied_values(db_type: DatabaseType, column: &db::ColumnInfo) -> bool {
+    let extra = column.extra.as_deref().unwrap_or("").to_lowercase();
+    match db_type {
+        // DEFAULT_GENERATED marks an ordinary column with an expression as its default.
+        DatabaseType::Mysql => {
+            let generated = ["virtual generated", "stored generated", "persistent generated", "generated always as"];
+            !generated.iter().any(|kind| extra.contains(kind))
+        }
+        DatabaseType::Postgres => !extra.contains("generated always as ("),
+        DatabaseType::SqlServer => {
+            let data_type = column.data_type.trim().to_lowercase();
+            !extra.contains("computed") && !data_type.starts_with("timestamp") && !data_type.starts_with("rowversion")
+        }
+        _ => !extra.contains("computed") && (!extra.contains("generated") || extra.contains("identity")),
+    }
+}
+
+/// Creates `target` with the columns of `source`, and with its rows if `with_data`.
+///
+/// Engines that commit each DDL statement keep the new table when copying the rows fails.
+pub async fn duplicate_table(
+    state: Arc<AppState>,
+    cfg: ConnectionConfig,
+    database: String,
+    schema: Option<String>,
+    source: String,
+    target: String,
+    with_data: bool,
+) -> Result<(), String> {
+    let in_schema = schema.clone().unwrap_or_default();
+    let columns = get_columns(state.clone(), cfg.id.clone(), database.clone(), in_schema, source.clone()).await?;
+    if columns.is_empty() {
+        return Err(format!("The columns of {source} could not be read."));
+    }
+    let structure = build_duplicate_table_structure_sql(DuplicateTableStructureSqlOptions {
+        database_type: Some(cfg.db_type),
+        schema: schema.clone(),
+        source_name: source.clone(),
+        target_name: target.clone(),
+        table_comment: None,
+        column_comments: columns
+            .iter()
+            .filter_map(|c| Some(DuplicateTableColumnComment { name: c.name.clone(), comment: c.comment.clone()? }))
+            .collect(),
+        primary_key_columns: columns.iter().filter(|c| c.is_primary_key).map(|c| c.name.clone()).collect(),
+        primary_key_constraint_name: None,
+        identifier_quote: None,
+    });
+    let mut statements = dbx_sql::sql::split_sql_statements(&structure);
+    if with_data {
+        let copied: Vec<_> = columns.iter().filter(|c| takes_copied_values(cfg.db_type, c)).collect();
+        let identity = copied.iter().any(|c| c.extra.as_deref().unwrap_or("").to_lowercase().contains("identity"));
+        let data = build_copy_table_data_sql(CopyTableDataSqlOptions {
+            database_type: Some(cfg.db_type),
+            schema,
+            source_name: source,
+            target_name: target,
+            columns: Some(copied.iter().map(|c| c.name.clone()).collect()),
+            postgres_overriding_system_value: identity,
+            sqlserver_identity_insert: identity,
+            dameng_identity_insert: identity,
+            normalize_new_target_name: true,
+            identifier_quote: None,
+        });
+        statements.extend(dbx_sql::sql::split_sql_statements(&data));
+    }
+    super::apply_dml_statements(state, cfg.id, database, statements).await.map(|_| ())
+}
+
+/// The schema that a connection stands for in a comparison.
+async fn compared_schema(state: &AppState, cfg: &ConnectionConfig, database: &str) -> Result<String, String> {
+    if let Some(schema) = cfg.default_schema.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(schema.to_string());
+    }
+    let schemas = dbx_core::schema::list_schemas_core(state, &cfg.id, database).await?;
+    let usual = ["public", "dbo", database, cfg.username.as_str()];
+    let found = usual.iter().find_map(|name| schemas.iter().find(|s| s.eq_ignore_ascii_case(name)));
+    match (found, schemas.as_slice()) {
+        (Some(schema), _) => Ok(schema.clone()),
+        (None, []) => Ok(String::new()),
+        (None, [only]) => Ok(only.clone()),
+        _ => Err(format!("{} has several schemas. Set the default schema of the connection to choose one.", cfg.name)),
+    }
+}
+
+/// Compares two structures: tables, indexes, foreign keys, triggers and views.
+///
+/// Whatever could not be read would look like a difference and end up in the script, so the
+/// first failure ends the comparison.
+pub async fn compare_schemas(
+    state: Arc<AppState>,
+    source: ConnectionConfig,
+    target: ConnectionConfig,
+) -> Result<SchemaDiffPreparation, String> {
+    let is_view = |table: &db::TableInfo| table.table_type.to_uppercase().contains("VIEW");
+    let mut sides = Vec::new();
+    for cfg in [&source, &target] {
+        let database = cfg.database.clone().unwrap_or_else(|| "main".into());
+        let schema = compared_schema(&state, cfg, &database).await?;
+        let tables = list_tables(state.clone(), cfg.id.clone(), database.clone(), schema.clone()).await?;
+        sides.push((cfg, database, schema, tables));
+    }
+    let mut details = Vec::new();
+    for (ix, (cfg, database, schema, tables)) in sides.iter().enumerate() {
+        let other = &sides[1 - ix].3;
+        let mut side = Vec::new();
+        for table in tables {
+            let name = &table.name;
+            let failed = |error: String| format!("{}, {name}: {error}", cfg.name);
+            let mut detail = TableSchemaDetail {
+                name: name.clone(),
+                columns: Vec::new(),
+                indexes: Vec::new(),
+                foreign_keys: Vec::new(),
+                triggers: Vec::new(),
+                ddl: None,
+            };
+            if !is_view(table) {
+                let (state, id) = (state.as_ref(), &cfg.id);
+                use dbx_core::schema as s;
+                detail.columns = s::get_columns_core(state, id, database, schema, name).await.map_err(failed)?;
+                detail.indexes = s::list_indexes_core(state, id, database, schema, name).await.map_err(failed)?;
+                detail.foreign_keys =
+                    s::list_foreign_keys_core(state, id, database, schema, name).await.map_err(failed)?;
+                detail.triggers = s::list_triggers_core(state, id, database, schema, name).await.map_err(failed)?;
+            }
+            // Views are compared by their text. A table needs it only to be created on the other side.
+            if is_view(table) || !other.iter().any(|t| t.name == *name) {
+                let kind = is_view(table).then_some(db::ObjectSourceKind::View);
+                let ddl = dbx_core::schema::get_table_ddl_core(&state, &cfg.id, database, schema, name, kind).await;
+                detail.ddl = Some(ddl.map_err(failed)?);
+            }
+            side.push(detail);
+        }
+        details.push(side);
+    }
+    let target_details = details.pop().unwrap_or_default();
+    let source_details = details.pop().unwrap_or_default();
+    let (_, _, target_schema, target_tables) = sides.pop().ok_or("no target")?;
+    let (_, _, _, source_tables) = sides.pop().ok_or("no source")?;
+    // SQLite calls its one schema "main", which its CREATE INDEX does not accept before a table.
+    let qualify = !target_schema.is_empty() && target.db_type != DatabaseType::Sqlite;
+    Ok(prepare_schema_diff(SchemaDiffPreparationOptions {
+        source_tables,
+        target_tables,
+        source_details,
+        target_details,
+        database_type: target.db_type,
+        target_schema: qualify.then_some(target_schema),
+        source_dialect: Some(DialectKind::from_database_type(source.db_type)),
+        target_dialect: Some(DialectKind::from_database_type(target.db_type)),
+        compare_charset: true,
+        enable_rollback: true,
+        ..SchemaDiffPreparationOptions::default()
+    }))
+}
+
+pub async fn list_completion_objects(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<Vec<db::ObjectInfo>, String> {
+    dbx_core::schema::list_completion_objects_core(&state, &connection_id, &database, &schema).await
+}
+
+pub async fn get_table_ddl(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<String, String> {
+    dbx_core::schema::get_table_ddl_core(&state, &connection_id, &database, &schema, &table, None).await
+}
+
+pub async fn list_indexes(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db::IndexInfo>, String> {
+    dbx_core::schema::list_indexes_core(&state, &connection_id, &database, &schema, &table).await
+}
+
+pub async fn list_foreign_keys(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db::ForeignKeyInfo>, String> {
+    dbx_core::schema::list_foreign_keys_core(&state, &connection_id, &database, &schema, &table).await
+}
+
+/// The foreign keys of every table, and which tables could not be read.
+pub async fn list_foreign_keys_for_database(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<(HashMap<String, Vec<db::ForeignKeyInfo>>, Vec<String>), String> {
+    if let Ok(map) =
+        dbx_core::schema::list_foreign_keys_for_database_core(&state, &connection_id, &database, &schema).await
+    {
+        return Ok((map, Vec::new()));
+    }
+    let tables = list_tables(state.clone(), connection_id.clone(), database.clone(), schema.clone()).await?;
+    let (mut map, mut problems) = (HashMap::new(), Vec::new());
+    for table in tables {
+        match dbx_core::schema::list_foreign_keys_core(&state, &connection_id, &database, &schema, &table.name).await {
+            Ok(keys) if keys.is_empty() => {}
+            Ok(keys) => _ = map.insert(table.name, keys),
+            Err(error) => problems.push(format!("{}: {error}", table.name)),
+        }
+    }
+    Ok((map, problems))
+}
+
+pub async fn list_triggers(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db::TriggerInfo>, String> {
+    dbx_core::schema::list_triggers_core(&state, &connection_id, &database, &schema, &table).await
+}
+
+pub async fn list_constraints(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<db::ConstraintInfo>, String> {
+    dbx_core::schema::list_constraints_core(&state, &connection_id, &database, &schema, &table).await
+}
+
+pub async fn list_functions(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: String,
+) -> Result<Vec<db::FunctionInfo>, String> {
+    dbx_core::schema::list_functions_core(&state, &connection_id, &database, &schema).await
+}
+
+pub async fn deploy_schema_diff(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    statements: Vec<String>,
+    schema: Option<String>,
+    destructive_confirmed: bool,
+) -> SchemaDiffDeployResult {
+    Box::pin(dbx_core::query::execute_schema_diff_deploy(
+        &state,
+        &connection_id,
+        &database,
+        &statements,
+        schema.as_deref(),
+        destructive_confirmed,
+    ))
+    .await
+}
+
+pub async fn compare_data_tables_live(
+    state: Arc<AppState>,
+    options: DataCompareFromTablesOptions,
+) -> Result<DataCompareFromTablesPreparation, String> {
+    Box::pin(prepare_data_compare_from_tables(&state, options)).await
+}
+
+pub fn compare_data_in_memory(options: DataComparePreparationOptions) -> Result<DataComparePreparation, String> {
+    prepare_data_compare(options)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocsExportFormat {
+    Html,
+    Dbml,
+    Markdown,
+}
+
+pub async fn export_database_docs(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: Option<String>,
+    output_path: PathBuf,
+    format: DocsExportFormat,
+) -> Result<usize, String> {
+    let config = {
+        let configs = state.configs.read().await;
+        configs.get(&connection_id).cloned().ok_or_else(|| format!("Connection not found: {connection_id}"))?
+    };
+    let options = CollectOptions {
+        database: database.clone(),
+        schemas: schema.into_iter().filter(|s| !s.is_empty()).collect(),
+        tables: Vec::new(),
+        project_name: config.name.clone(),
+    };
+    let cancel = AtomicBool::new(false);
+    let snapshot = Box::pin(collect_snapshot(&state, &config, &options, &|_| {}, &cancel)).await?;
+    let table_count = snapshot.tables.len();
+    let annotations = AnnotationFile { format_version: 1, project: None, groups: Vec::new(), tables: BTreeMap::new() };
+    let content = match format {
+        DocsExportFormat::Html => to_standalone_html(&snapshot, &annotations, "en")?,
+        DocsExportFormat::Dbml => to_dbml(&snapshot).text,
+        DocsExportFormat::Markdown => render_markdown_snapshot(&snapshot),
+    };
+    tokio::fs::write(&output_path, content).await.map_err(|e| format!("Failed writing documentation: {e}"))?;
+    Ok(table_count)
+}
+
+fn render_markdown_snapshot(snapshot: &dbx_core::docs::SchemaSnapshot) -> String {
+    let out = format!("# Database Documentation: {}\n\n", snapshot.project.database.as_deref().unwrap_or("database"));
+    let mut out = out;
+    for t in &snapshot.tables {
+        out.push_str(&format!("## `{}`\n\n", t.name));
+        out.push_str("| Column | Type | Nullable | PK | Default | Comment |\n");
+        out.push_str("|---|---|---|---|---|---|\n");
+        for col in &t.columns {
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} | {} | {} |\n",
+                col.name,
+                col.data_type,
+                if col.is_nullable { "YES" } else { "NO" },
+                if col.is_primary_key { "PK" } else { "" },
+                col.column_default.as_deref().unwrap_or(""),
+                col.comment.as_deref().unwrap_or("")
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}

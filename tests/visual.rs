@@ -1,0 +1,40 @@
+use prism_ui::prelude::*;
+use prism_visual::{Rule, Scene, Suite};
+use thoptera_desktop::workspace::{FixtureKind, ThopteraWorkspace};
+
+fn main() {
+    // The JSON column is the last one, and at 1440 the grid shows all but 3 px of it: the table is
+    // scrolled, the text itself ends in an ellipsis. At 1500 the column fits.
+    let mut suite = Suite::new("thoptera").allow(Rule::CutText, "{\"plan\"");
+
+    let sizes = [(1440.0, 900.0), (1024.0, 680.0)];
+    let languages = [VisualLanguage::LiquidGlass, VisualLanguage::Professional];
+    let modes = [ColorMode::Light, ColorMode::Dark];
+    let views = [
+        ("objects_browser", FixtureKind::Objects),
+        ("connection_center", FixtureKind::ConnectionCenter),
+        ("connection_editor", FixtureKind::ConnectionEditor),
+        ("sql_workspace", FixtureKind::SqlWorkspace),
+        ("data_grid_inspector", FixtureKind::DataGridInspector),
+        ("er_diagram", FixtureKind::ErDiagram),
+        ("redis_workbench", FixtureKind::RedisWorkbench),
+        ("assistant", FixtureKind::Assistant),
+        ("plugins", FixtureKind::Plugins),
+        ("settings", FixtureKind::Settings),
+    ];
+
+    for (width, height) in sizes {
+        for language in languages {
+            for mode in modes {
+                let scene = Scene::new(language, mode).size(width, height).with(|s| s.density = Density::Compact);
+                for (name, kind) in views {
+                    suite.check(name, scene, move |window, cx| {
+                        cx.new(|cx| ThopteraWorkspace::with_fixture(kind, window, cx))
+                    });
+                }
+            }
+        }
+    }
+
+    suite.finish();
+}
