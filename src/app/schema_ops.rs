@@ -12,6 +12,8 @@ use dbx_core::db;
 use dbx_core::docs::annotations::AnnotationFile;
 use dbx_core::docs::{CollectOptions, collect_snapshot, to_dbml, to_standalone_html};
 use dbx_core::query::SchemaDiffDeployResult;
+use dbx_core::schema::table_triggers;
+use dbx_core::types::TableTrigger;
 use dbx_sql::db_admin_sql::{
     CopyTableDataSqlOptions, DuplicateTableColumnComment, DuplicateTableStructureSqlOptions, build_copy_table_data_sql,
     build_duplicate_table_structure_sql,
@@ -20,6 +22,7 @@ use dbx_sql::schema_diff::{
     SchemaDiffPreparation, SchemaDiffPreparationOptions, TableSchemaDetail, prepare_schema_diff,
 };
 use dbx_sql::sql_dialect::DialectKind;
+use dbx_sql::table_structure_sql::TriggerChange;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 
 use crate::features::objects::{ObjectDetailItem, object_schema};
@@ -135,7 +138,7 @@ pub struct TableStructure {
     pub columns: Vec<db::ColumnInfo>,
     pub indexes: Vec<db::IndexInfo>,
     pub foreign_keys: Vec<db::ForeignKeyInfo>,
-    pub triggers: Vec<db::TriggerInfo>,
+    pub triggers: Vec<TableTrigger>,
     pub constraints: Vec<db::ConstraintInfo>,
     pub ddl: String,
     pub problems: Vec<String>,
@@ -160,13 +163,52 @@ pub async fn load_table_structure(
     let indexes = part("indexes", indexes, &mut problems);
     let keys = dbx_core::schema::list_foreign_keys_core(&state, &conn, &db, &schema, &table).await;
     let foreign_keys = part("foreign keys", keys, &mut problems);
-    let triggers = dbx_core::schema::list_triggers_core(&state, &conn, &db, &schema, &table).await;
+    let triggers = table_triggers::list_table_triggers_core(&state, &conn, &db, &schema, &table).await;
     let triggers = part("triggers", triggers, &mut problems);
     let constraints = dbx_core::schema::list_constraints_core(&state, &conn, &db, &schema, &table).await;
     let constraints = part("constraints", constraints, &mut problems);
     let ddl = dbx_core::schema::get_table_ddl_core(&state, &conn, &db, &schema, &table, None).await;
     let ddl = part("DDL", ddl, &mut problems);
     Ok(TableStructure { columns, indexes, foreign_keys, triggers, constraints, ddl, problems })
+}
+
+/// What the table designer runs.
+#[derive(Clone, Default)]
+pub struct StructureChanges {
+    /// Run together, in one transaction where the database has one for DDL.
+    pub statements: Vec<String>,
+    /// Triggers that `statements` drop, change or create again. They must still be as they were loaded.
+    pub expected_triggers: Vec<TableTrigger>,
+    /// Triggers that the engine replaces one by one, afterwards.
+    pub replaced_triggers: Vec<TriggerChange>,
+}
+
+pub async fn apply_structure_changes(
+    state: Arc<AppState>,
+    conn: String,
+    db: String,
+    schema: String,
+    table: String,
+    changes: StructureChanges,
+) -> Result<(), String> {
+    if !changes.expected_triggers.is_empty() {
+        let now = table_triggers::list_table_triggers_core(&state, &conn, &db, &schema, &table).await?;
+        if let Some(gone) = changes
+            .expected_triggers
+            .iter()
+            .find(|trigger| !now.iter().any(|now| now.is_same_apart_from_order(trigger)))
+        {
+            return Err(format!(
+                "Nothing was changed: trigger \"{}\" is no longer as it was loaded. Load the table again.",
+                gone.name
+            ));
+        }
+    }
+    super::apply_dml_statements(state.clone(), conn.clone(), db.clone(), changes.statements).await?;
+    for change in &changes.replaced_triggers {
+        table_triggers::change_table_trigger_core(&state, &conn, &db, &schema, &table, change).await?;
+    }
+    Ok(())
 }
 
 /// Whether a copy of the table can receive the values of this column.

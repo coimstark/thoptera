@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use dbx_core::db::{ConstraintInfo, ForeignKeyInfo, IndexInfo, TriggerInfo};
+use dbx_core::db::{ConstraintInfo, ForeignKeyInfo, IndexInfo};
+use dbx_core::types::TableTrigger;
 use dbx_sql::table_structure_sql::{
     CheckConstraintChange, EditableStructureColumn, EditableStructureForeignKey, EditableStructureIndex,
-    EditableStructureTrigger, TableStructureSqlOptions, TableStructureSqlPlan, build_check_constraint_change_sql,
-    build_table_structure_change_sql_plan, check_constraint_replacement_is_two_steps,
-    supports_check_constraint_changes,
+    TableStructureSqlOptions, TableStructureSqlPlan, TriggerChange, TriggerChangePlan,
+    build_check_constraint_change_sql, build_table_structure_change_sql_plan, build_trigger_change,
+    check_constraint_replacement_is_two_steps, supports_check_constraint_changes,
 };
 use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
@@ -20,11 +21,8 @@ use super::key_drafts::{
     LOST_BY_KEY_EDIT, check_is_editable, foreign_key_groups, foreign_key_is_editable, index_is_editable, is_check,
     or_no_action,
 };
-use super::trigger_drafts::{
-    LOST_BY_TRIGGER_EDIT, TRIGGER_EDIT_IS_TWO_STEPS, TriggerDraft, plan_trigger_change, planned_trigger,
-    supports_trigger_changes,
-};
-use crate::app::TableStructure;
+use super::trigger_drafts::{TriggerDraft, TriggerForm, supports_new_triggers, supports_trigger_changes};
+use crate::app::{StructureChanges, TableStructure};
 use crate::components::{NavIcon, NavIconKind, disabled_dim};
 use crate::theme::NavicatPalette;
 
@@ -49,7 +47,7 @@ pub struct TableStructureState {
     pub columns: Vec<EditableColRow>,
     pub indexes: Vec<IndexInfo>,
     pub foreign_keys: Vec<ForeignKeyInfo>,
-    pub triggers: Vec<TriggerInfo>,
+    pub triggers: Vec<TableTrigger>,
     pub constraints: Vec<ConstraintInfo>,
     /// Indexes, foreign keys, checks and triggers that are being added or changed.
     pub new_indexes: Vec<IndexDraft>,
@@ -64,7 +62,9 @@ pub struct TableStructureState {
     pub current_ddl: String,
     pub preview_editor: Entity<EditorState>,
     pub warnings: Vec<String>,
+    /// Everything that runs, as the preview shows it.
     pub pending_statements: Vec<String>,
+    pub changes: StructureChanges,
     /// The untouched table does not survive a round trip through the planner.
     pub not_editable: bool,
     /// What could not be read. Shown until the structure is loaded again.
@@ -116,6 +116,7 @@ impl TableStructureState {
             preview_editor,
             warnings: Vec::new(),
             pending_statements: Vec::new(),
+            changes: StructureChanges::default(),
             not_editable: false,
             unread: None,
         }
@@ -239,29 +240,43 @@ impl TableStructureState {
 
     pub fn add_trigger(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let number = self.triggers.len() + self.new_triggers.len() + 1;
-        self.new_triggers.push(TriggerDraft::new(&self.table, number, window, cx));
+        self.new_triggers.push(TriggerDraft::new(self.db_type, (&self.schema, &self.table), number, window, cx));
         self.recompute_preview(window, cx);
     }
 
     pub fn edit_trigger(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(trigger) = self.triggers.iter().find(|trigger| trigger.name == name).cloned() else { return };
         self.dropped_triggers.remove(name);
-        self.new_triggers.push(TriggerDraft::edit(&trigger, window, cx));
+        self.new_triggers.push(TriggerDraft::edit(self.db_type, &trigger, window, cx));
         self.recompute_preview(window, cx);
     }
 
-    /// The statements for the triggers; `problems` gets what cannot be planned.
-    fn planned_triggers(&self, problems: &mut Vec<String>, cx: &App) -> Vec<String> {
+    /// Adds the triggers to `changes`; `problems` gets what the engine refuses. Returns what replaces a trigger.
+    fn plan_triggers(&self, changes: &mut StructureChanges, problems: &mut Vec<String>, cx: &App) -> Vec<String> {
         let dropped = self.triggers.iter().filter(|t| self.dropped_triggers.contains(&t.name));
-        let dropped = dropped.map(|t| EditableStructureTrigger { marked_for_drop: true, ..planned_trigger(t) });
-        let mut statements = Vec::new();
-        for trigger in dropped.chain(self.new_triggers.iter().map(|draft| draft.plan(cx))) {
-            match plan_trigger_change(self.db_type, &self.schema, &self.table, trigger) {
-                Ok(sql) => statements.extend(sql),
-                Err(problem) => problems.push(problem),
+        let dropped = dropped.map(|t| TriggerChange { original: Some(t.clone()), target: None });
+        let mut replacing = Vec::new();
+        for change in dropped.chain(self.new_triggers.iter().map(|draft| draft.change(cx))) {
+            let plan = match build_trigger_change(self.db_type, &self.schema, &self.table, &change) {
+                Ok(plan) => plan,
+                Err(problem) => {
+                    problems.push(problem);
+                    continue;
+                }
+            };
+            match plan {
+                TriggerChangePlan::Statements(sql) if sql.is_empty() => {}
+                TriggerChangePlan::Statements(sql) => {
+                    changes.statements.extend(sql);
+                    changes.expected_triggers.extend(change.original);
+                }
+                TriggerChangePlan::MysqlReplacement(plan) => {
+                    replacing.extend(plan.statements());
+                    changes.replaced_triggers.push(change);
+                }
             }
         }
-        statements
+        replacing
     }
 
     /// The statements for the checks; `problems` gets what cannot be planned.
@@ -364,18 +379,12 @@ impl TableStructureState {
         let indexes = self.planned_indexes(&mut warnings, cx);
         let foreign_keys = self.planned_foreign_keys(&mut warnings, cx);
         let plan = plan_table_changes(self.db_type, &self.schema, &self.table, cols, indexes, foreign_keys).sql;
-        self.pending_statements = plan.statements;
+        let mut changes = StructureChanges { statements: plan.statements, ..Default::default() };
         warnings.extend(plan.warnings);
-        let checks = self.planned_checks(&mut warnings, cx);
-        self.pending_statements.extend(checks);
-        let triggers = self.planned_triggers(&mut warnings, cx);
-        self.pending_statements.extend(triggers);
-        if self.new_triggers.iter().any(|draft| draft.original_name().is_some()) {
-            warnings.push(LOST_BY_TRIGGER_EDIT.into());
-            if self.db_type != DatabaseType::SqlServer {
-                warnings.push(TRIGGER_EDIT_IS_TWO_STEPS.into());
-            }
-        }
+        changes.statements.extend(self.planned_checks(&mut warnings, cx));
+        let replacing = self.plan_triggers(&mut changes, &mut warnings, cx);
+        self.pending_statements = [changes.statements.clone(), replacing].concat();
+        self.changes = changes;
         if check_constraint_replacement_is_two_steps(self.db_type)
             && self.new_checks.iter().any(|draft| draft.original_name().is_some())
         {
@@ -393,6 +402,7 @@ impl TableStructureState {
         self.warnings = warnings;
         if self.not_editable {
             self.pending_statements.clear();
+            self.changes = StructureChanges::default();
             self.warnings.insert(
                 0,
                 "The designer cannot represent every attribute of this table, so it will not alter it. Use a query instead."
@@ -570,7 +580,7 @@ pub fn render_table_structure_view(
                                     st_entity.update(cx, |s, cx| match s.active_subtab {
                                         1 => s.add_index(window, cx),
                                         2 => s.add_foreign_key(window, cx),
-                                        3 if supports_trigger_changes(s.db_type) => s.add_trigger(window, cx),
+                                        3 if supports_new_triggers(s.db_type) => s.add_trigger(window, cx),
                                         4 if supports_check_constraint_changes(s.db_type) => s.add_check(window, cx),
                                         _ => s.add_column(window, cx),
                                     });
@@ -581,7 +591,7 @@ pub fn render_table_structure_view(
                         .child(Text::caption(match st.active_subtab {
                             1 => "Add Index",
                             2 => "Add Foreign Key",
-                            3 if supports_trigger_changes(st.db_type) => "Add Trigger",
+                            3 if supports_new_triggers(st.db_type) => "Add Trigger",
                             4 if supports_check_constraint_changes(st.db_type) => "Add Check",
                             _ => "Add Field",
                         })),
@@ -796,6 +806,11 @@ fn key_text(text: impl Into<SharedString>, width: f32) -> impl IntoElement {
     div().w(px(width)).min_w_0().overflow_hidden().child(Text::new(text.into()).truncate())
 }
 
+/// Takes the rest of the row, so that the buttons after it line up at the right.
+fn key_rest(text: impl Into<SharedString>) -> impl IntoElement {
+    div().flex_1().min_w_0().overflow_hidden().child(Text::new(text.into()).truncate())
+}
+
 fn key_list(id: &'static str, hint: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let space = cx.prism().tokens().spacing;
     div().id(id).flex_1().min_h_0().p(px(space.md)).flex().flex_col().gap(px(space.xs)).child(Text::caption(hint))
@@ -1005,7 +1020,7 @@ fn render_constraints(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyE
         let mut row = key_row(("constraint-row", ix), dropped, cx)
             .child(key_text(constraint.name.clone(), 220.0))
             .child(key_text(constraint.constraint_type.clone(), 100.0))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(Text::new(detail)));
+            .child(key_rest(detail));
         if is_check(constraint) {
             let (on_edit, on_drop) = (st_entity.clone(), st_entity.clone());
             let (edited_name, name) = (constraint.name.clone(), constraint.name.clone());
@@ -1054,10 +1069,13 @@ fn render_triggers(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyElem
     if st.triggers.is_empty() && st.new_triggers.is_empty() {
         return div().flex_1().child(EmptyState::new(IconName::Layers, "No triggers")).into_any_element();
     }
-    let hint = if can_change {
-        "Name, timing and event, then the statement that runs."
-    } else {
-        "Triggers of this database are changed in a query."
+    let hint = match st.db_type {
+        DatabaseType::Postgres => "Edit the complete definition. State, comment and extensions are kept.",
+        DatabaseType::Mysql => {
+            "Name, timing and event, then the statement that runs. Definer, SQL mode and order are kept."
+        }
+        _ if can_change => "A trigger can be dropped, enabled or disabled here. Its definition is changed in a query.",
+        _ => "Triggers of this database are changed in a query.",
     };
     let mut list = key_list("struct-triggers", hint, cx);
     let edited: HashSet<_> = st.new_triggers.iter().filter_map(TriggerDraft::original_name).collect();
@@ -1068,13 +1086,15 @@ fn render_triggers(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyElem
         }
         let dropped = st.dropped_triggers.contains(&trigger.name);
         let state = if trigger.enabled == Some(false) { " (disabled)" } else { "" };
+        // Nothing of it can be changed: neither its definition nor its state.
+        let stateless = trigger.enabled.is_none() && st.db_type != DatabaseType::Mysql;
         let (on_edit, on_drop) = (st_entity.clone(), st_entity.clone());
         let (edited_name, name) = (trigger.name.clone(), trigger.name.clone());
         list = list.child(
             key_row(("trigger-row", ix), dropped, cx)
                 .child(key_text(trigger.name.clone(), 220.0))
-                .child(key_text(format!("{} {}{state}", trigger.timing, trigger.event), 260.0))
-                .child(edit_button(("trigger-edit", ix), locked || st.not_editable, move |window, cx| {
+                .child(key_rest(format!("{} {}{state}", trigger.timing, trigger.event)))
+                .child(edit_button(("trigger-edit", ix), locked || st.not_editable || stateless, move |window, cx| {
                     on_edit.update(cx, |s, cx| s.edit_trigger(&edited_name, window, cx))
                 }))
                 .child(drop_button(("trigger-drop", ix), dropped, locked, move |window, cx| {
@@ -1089,33 +1109,39 @@ fn render_triggers(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyElem
     }
     for (ix, draft) in st.new_triggers.iter().enumerate() {
         let (on_enabled, on_remove) = (st_entity.clone(), st_entity.clone());
+        let row = key_row(("new-trigger-row", ix), false, cx);
+        let row = match (draft.form, draft.original_name()) {
+            (TriggerForm::Fields, _) => row
+                .child(key_field(&draft.name, 220.0, cx))
+                .child(key_field(&draft.timing, 130.0, cx))
+                .child(key_field(&draft.event, 170.0, cx)),
+            (_, name) => row.child(key_rest(name.unwrap_or("New trigger").to_string())),
+        };
         list = list
             .child(
-                key_row(("new-trigger-row", ix), false, cx)
-                    .child(key_field(&draft.name, 220.0, cx))
-                    .child(key_field(&draft.timing, 130.0, cx))
-                    .child(key_field(&draft.event, 170.0, cx))
-                    .when_some(draft.enabled, |row, enabled| {
-                        let label = if enabled { "Enabled" } else { "Disabled" };
-                        row.child(Button::new(("new-trigger-enabled", ix), label).small().outline().on_click(
-                            move |_, window, cx| {
-                                on_enabled.update(cx, |s, cx| {
-                                    if let Some(draft) = s.new_triggers.get_mut(ix) {
-                                        draft.enabled = Some(!enabled);
-                                    }
-                                    s.recompute_preview(window, cx);
-                                });
-                            },
-                        ))
-                    })
-                    .child(drop_button(("new-trigger-remove", ix), false, false, move |window, cx| {
-                        on_remove.update(cx, |s, cx| {
-                            s.new_triggers.remove(ix);
-                            s.recompute_preview(window, cx);
-                        });
-                    })),
+                row.when_some(draft.enabled, |row, enabled| {
+                    let label = if enabled { "Enabled" } else { "Disabled" };
+                    row.child(Button::new(("new-trigger-enabled", ix), label).small().outline().on_click(
+                        move |_, window, cx| {
+                            on_enabled.update(cx, |s, cx| {
+                                if let Some(draft) = s.new_triggers.get_mut(ix) {
+                                    draft.enabled = Some(!enabled);
+                                }
+                                s.recompute_preview(window, cx);
+                            });
+                        },
+                    ))
+                })
+                .child(drop_button(("new-trigger-remove", ix), false, false, move |window, cx| {
+                    on_remove.update(cx, |s, cx| {
+                        s.new_triggers.remove(ix);
+                        s.recompute_preview(window, cx);
+                    });
+                })),
             )
-            .child(div().h(px(160.0)).flex_shrink_0().child(CodeEditor::new(&draft.body)));
+            .when(draft.form != TriggerForm::State, |list| {
+                list.child(div().h(px(160.0)).flex_shrink_0().child(CodeEditor::new(&draft.body)))
+            });
     }
     list.overflow_y_scrollbar().into_any_element()
 }

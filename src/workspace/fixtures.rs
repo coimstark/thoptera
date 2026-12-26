@@ -451,8 +451,17 @@ pub fn build_fixture_workspace(
                     cx,
                 );
                 let body = "BEGIN\n  INSERT INTO invoice_log (invoice_id, at) VALUES (NEW.id, NOW());\nEND";
-                let triggers = ["invoices_added", "invoices_changed"]
-                    .map(|name| crate::features::schema::trigger_info(name, "AFTER", "INSERT", body.to_string()));
+                let triggers = ["invoices_added", "invoices_changed"].map(|name| dbx_core::types::TableTrigger {
+                    name: name.into(),
+                    timing: "AFTER".into(),
+                    event: "INSERT".into(),
+                    source: body.into(),
+                    definer: Some("billing@%".into()),
+                    sql_mode: Some("STRICT_TRANS_TABLES".into()),
+                    character_set_client: Some("utf8mb4".into()),
+                    collation_connection: Some("utf8mb4_general_ci".into()),
+                    ..Default::default()
+                });
                 let columns = vec![fixture_col("id", "int", true)];
                 let structure =
                     crate::app::TableStructure { columns, triggers: triggers.to_vec(), ..Default::default() };

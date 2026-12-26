@@ -16,6 +16,10 @@ The durable state of the takeover. Update it when something is finished, decided
 - Edits are staged and committed explicitly. Transfers append by default. Structure changes that drop something always ask.
 - Backups with the app closed run through a login job the user switches on, as upstream does it.
 - Changing an index or a foreign key replaces it. What the form cannot show is kept, and an incomplete change is refused instead of becoming a drop.
+- Changing a trigger must not lose anything the catalog knows about it, and must not leave the table without it (owner, 2026-12-26). The engine does this in `dbx-core/schema/table_triggers.rs`; a change it cannot make safely is refused, not announced with a warning.
+  - PostgreSQL: everything runs in one transaction. Definition, firing state, comment and extension dependencies come back. Copies on partitions, and triggers whose partitions differ, are refused.
+  - MySQL and MariaDB commit each statement. The table is write-locked, the trigger is compared with what was loaded, the new one is created under a trial name first, and the old one is restored if the last step fails. Definer, SQL mode, character set, collation and order are kept and read back. A lost connection is reported as an unknown outcome with the old definition.
+  - SQL Server, Oracle and Dameng: no change of a definition, because no server was available to prove a safe way.
 - `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
 - Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
 - Commits carry no AI attribution.
@@ -222,6 +226,7 @@ The application was built outside its old repository, with DBX only as the pinne
 | CI on `4deb5725c`, run 51971221832 | Format, clippy, Linux and Windows passed, Windows last after 6 min. macOS did not run: GitHub had no arm64 runner |
 | CI on `2181c69ce`, run 51973861046 | Passed on all three systems; the slowest job took 4 min 28 s, macOS waited 5 min for a runner |
 | Packages, run 51972365122 | Built and started for Windows x64, macOS Intel, Linux x64 and Linux ARM64. macOS ARM64 was not built: GitHub had no runner. It started in run 51967268216 |
+| Triggers on `4a6af1398` of the engine, 2026-12-27 | Automatically tested on PostgreSQL 18 and MariaDB 10.11: definer, SQL mode, order, firing state and comment kept; refused, late-refused and stale changes leave the old trigger. In the headless whole app on PostgreSQL: added, refused, dropped. Engine: 42 planner tests and 3 driver tests passed. App: 84 unit tests passed, 112 captures without findings |
 
 ### Offered to DBX
 
@@ -234,7 +239,7 @@ Four pull requests against `t8y2/dbx@c6ff16de0`, opened on 2026-12-26. The revie
 | [Column types of SQLite results](https://github.com/t8y2/dbx/pull/17977) | 64 passed, 1 ignored | Declared types only. Types guessed from values could have stopped a paged export |
 | [Error text in PostgreSQL transactions](https://github.com/t8y2/dbx/pull/17978) | 105 passed, and 2 live on PostgreSQL 18.1 | `BEGIN`, `COMMIT` and `ROLLBACK` of manual transactions as well |
 
-`make check` and `make cargo-check-fast` passed on the first commit of each; they were not repeated after the review. Our branch `thoptera` has the reviewed versions since `6eb5280c5`; there 118 and 507 tests of `dbx-driver-support` and `dbx-drivers` passed, 3 ignored.
+`make check` and `make cargo-check-fast` passed on the first commit of each; they were not repeated after the review. The trigger service (`4a6af1398`) is in our branch only: DBX has no screen that calls it. Our branch `thoptera` has the reviewed versions since `6eb5280c5`; there 118 and 507 tests of `dbx-driver-support` and `dbx-drivers` passed, 3 ignored.
 
 `scheduled_backup::…draining_transfers_leadership…`, a test of DBX, failed once and passed when repeated.
 
@@ -258,12 +263,12 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 
 ## State of the release candidate
 
-What is open, sorted on 2026-12-27. Nothing in the first row is known.
+What is open, sorted on 2026-12-27.
 
 | Class | Items |
 |---|---|
 | Defects that block a release | None known |
-| Required, not finished | Changing triggers in the designer; column privileges; MongoDB aggregation and index changes; query builder over several schemas, subqueries and unions. SQL written by hand does the first, second and last |
+| Required, not finished | Column privileges; MongoDB aggregation and index changes; query builder over several schemas, subqueries and unions. SQL written by hand does the first and last |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to); the Tibero client on Windows (needs the vendor's file) |
 | Later, not required | The DBX commands without a screen, listed at the end of [`feature-parity.md`](feature-parity.md); automatic updates; a paid signature |
@@ -271,7 +276,7 @@ What is open, sorted on 2026-12-27. Nothing in the first row is known.
 ## Next work
 
 1. The owner decides about the release: [`packaging.md`](packaging.md) says how a tag becomes a draft.
-2. Trigger editing, then column privileges.
+2. Column privileges.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
 5. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.

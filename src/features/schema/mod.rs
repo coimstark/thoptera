@@ -15,4 +15,4 @@ pub use structure::{
     TableStructureCallbacks, TableStructureState, plan_column_changes, plan_table_changes, render_table_structure_view,
     unread_parts,
 };
-pub use trigger_drafts::{TriggerDraft, plan_trigger_change, planned_trigger, supports_trigger_changes, trigger_info};
+pub use trigger_drafts::{TriggerDraft, supports_trigger_changes};

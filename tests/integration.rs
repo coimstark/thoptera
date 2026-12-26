@@ -5,19 +5,22 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dbx_core::connection::AppState;
+use dbx_core::connection::{AppState, PoolKind};
 use dbx_core::db::TableInfo;
 use dbx_core::models::connection::{ConnectionConfig, DatabaseType};
 use dbx_core::persistence::secret_codec::SecretKeyPolicy;
 use dbx_core::persistence::storage::Storage;
+use dbx_core::schema::table_triggers::{change_table_trigger_core, list_table_triggers_core};
+use dbx_core::types::TableTrigger;
+use dbx_drivers::db::mysql_table_triggers::replace_trigger;
 use dbx_drivers::db::redis_driver::redis_key_bytes_to_raw;
 use dbx_sql::data_grid_sql::{
     DataGridColumnInfo, DataGridSaveStatementOptions, DataGridTableMeta, prepare_data_grid_save,
 };
 use dbx_sql::schema_diff::{SchemaDiffPreparationOptions, TableSchemaDetail, prepare_schema_diff};
 use dbx_sql::table_structure_sql::{
-    CheckCondition, CheckConstraintChange, CheckConstraintDraft, EditableStructureTrigger,
-    build_check_constraint_change_sql, parse_check_condition,
+    CheckCondition, CheckConstraintChange, CheckConstraintDraft, TriggerChange, TriggerChangePlan,
+    build_check_constraint_change_sql, build_trigger_change, parse_check_condition,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -39,7 +42,7 @@ use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
 use thoptera_desktop::features::query::builder::{ColumnRef, JoinKind, QueryModel};
 use thoptera_desktop::features::schema::{
     IndexDraft, changed_index, checked_foreign_key, column_draft, foreign_key_groups, plan_column_changes,
-    plan_table_changes, plan_trigger_change, planned_existing, planned_index, planned_trigger, trigger_info,
+    plan_table_changes, planned_existing, planned_index,
 };
 use thoptera_desktop::tasks::DbRuntime;
 use tokio_util::sync::CancellationToken;
@@ -1405,6 +1408,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
 
         assert_keys_can_be_added_and_dropped(&state, &cfg, "postgres", "public").await;
         assert_checks_can_be_changed(&state, &cfg, "postgres", "public").await;
+        assert_postgres_triggers_can_be_changed(&state, &cfg, "postgres").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "postgres", "public").await;
         assert_built_query_runs(&state, &cfg, "postgres", "public").await;
         assert_sessions_and_accounts(&state, &cfg, "postgres", "public").await;
@@ -2289,46 +2293,179 @@ async fn assert_checks_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionCon
 
 /// Triggers as the server lists them survive being read, changed under the same name and dropped.
 async fn assert_triggers_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str) {
-    let setup = "CREATE TABLE watched (id INT PRIMARY KEY); CREATE TABLE seen (what VARCHAR(20))";
-    assert_eq!(failed_statement(&run_all(state, cfg, database, setup).await), None);
-    let listed = || async {
-        let args = (state.clone(), cfg.id.clone(), database.to_string());
-        let structure = load_table_structure(args.0, args.1, args.2, String::new(), "watched".into()).await;
-        structure.expect("structure").triggers
+    let run = async |sql: &str| {
+        let results = run_all(state, cfg, database, sql).await;
+        assert_eq!(failed_statement(&results), None, "{sql}");
     };
-    let apply = |trigger| {
-        let sql = plan_trigger_change(cfg.db_type, "", "watched", trigger).expect("complete");
-        assert!(!sql.is_empty());
-        apply_dml_statements(state.clone(), cfg.id.clone(), database.to_string(), sql)
+    let listed = async || {
+        let list = list_table_triggers_core(state, &cfg.id, database, "", "watched").await;
+        list.expect("triggers")
+    };
+    let named = async |name: &str| listed().await.into_iter().find(|t| t.name == name).expect("trigger");
+    let change = async |original: Option<&TableTrigger>, target: Option<TableTrigger>| {
+        let change = TriggerChange { original: original.cloned(), target };
+        change_table_trigger_core(state, &cfg.id, database, "", "watched", &change).await
     };
     let body = |what: &str| {
-        format!("BEGIN\n  INSERT INTO seen VALUES ('{what}; one');\n  INSERT INTO seen VALUES ('two');\nEND")
+        format!(
+            "BEGIN\n  INSERT INTO seen (what) VALUES ('{what}; é');\n  INSERT INTO seen (what) VALUES (\"two\");\nEND"
+        )
     };
-    let new = planned_trigger(&trigger_info("watch", "AFTER", "INSERT", body("new")));
-    apply(EditableStructureTrigger { original: None, ..new }).await.expect("added");
-    let triggers = listed().await;
-    assert_eq!(triggers.len(), 1, "{triggers:?}");
-    let same = plan_trigger_change(cfg.db_type, "", "watched", planned_trigger(&triggers[0]));
-    assert_eq!(same, Ok(Vec::new()), "a trigger that was only read proposes nothing");
-    assert_eq!(failed_statement(&run_all(state, cfg, database, "INSERT INTO watched VALUES (1)").await), None);
 
-    let changed = EditableStructureTrigger {
-        event: "DELETE".into(),
-        timing: "BEFORE".into(),
-        statement: body("gone"),
-        ..planned_trigger(&triggers[0])
+    run("CREATE TABLE watched (id INT PRIMARY KEY); \
+         CREATE TABLE seen (n INT AUTO_INCREMENT PRIMARY KEY, what VARCHAR(20)); \
+         CREATE USER 'keeper'@'%'")
+    .await;
+    // `middle` belongs to another account and has its own SQL mode, and it was put between the others.
+    for (name, order) in [("first", ""), ("last", ""), ("middle", "FOLLOWS first")] {
+        let definer = if name == "middle" { "DEFINER='keeper'@'%' " } else { "" };
+        let sql = format!(
+            "CREATE {definer}TRIGGER {name} AFTER INSERT ON watched FOR EACH ROW {order} \
+             INSERT INTO seen (what) VALUES ('{name}')"
+        );
+        run(&format!("SET SESSION sql_mode = 'NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION'; {sql}")).await;
+    }
+    let before = listed().await;
+    let order = |list: &[TableTrigger]| list.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    assert_eq!(order(&before), ["first", "middle", "last"]);
+    let old = named("middle").await;
+    assert_eq!((old.definer.as_deref(), &old.fixed), (Some("keeper@%"), &None));
+    assert_eq!((old.follows.as_deref(), old.precedes.as_deref()), (Some("first"), Some("last")));
+
+    let edited = TableTrigger { source: body("new"), ..old.clone() };
+    change(Some(&old), Some(edited.clone())).await.expect("changed");
+    let mut expected = before.clone();
+    expected[1] = edited.clone();
+    assert_eq!(listed().await, expected, "only the body of one trigger is different");
+
+    // The server refuses the statement: nothing happens to the trigger or its neighbours.
+    let broken = TableTrigger { source: "INSERT INTO".into(), ..edited.clone() };
+    let error = change(Some(&edited), Some(broken)).await.expect_err("refused");
+    assert!(error.contains("was not changed"), "{error}");
+    // Somebody else changed it since it was loaded.
+    let error = change(Some(&old), Some(edited.clone())).await.expect_err("stale");
+    assert!(error.contains("no longer as it was loaded"), "{error}");
+    assert_eq!(listed().await, expected);
+
+    // The last step fails after the old trigger is gone: the engine puts it back in its place.
+    let request = TriggerChange {
+        original: Some(edited.clone()),
+        target: Some(TableTrigger { source: body("never"), ..edited.clone() }),
     };
-    apply(changed).await.expect("changed");
-    let run = "INSERT INTO watched VALUES (2); DELETE FROM watched WHERE id = 1";
-    assert_eq!(failed_statement(&run_all(state, cfg, database, run).await), None);
-    let seen = scalar(state, cfg, database, "SELECT GROUP_CONCAT(what ORDER BY what) FROM seen").await;
-    assert_eq!(seen, serde_json::json!("gone; one,new; one,two,two"));
+    let plan = build_trigger_change(cfg.db_type, "", "watched", &request).expect("plan");
+    let TriggerChangePlan::MysqlReplacement(mut plan) = plan else { panic!("{plan:?}") };
+    plan.create_new = plan.create_new.replace("BEGIN", "BEGIN nonsense");
+    let pool_key = state.get_or_create_pool(&cfg.id, Some(database)).await.expect("pool");
+    let handle = state.pool_handle(&pool_key).await;
+    let Some(PoolKind::Mysql(pool, _)) = handle.as_ref() else { panic!("a MySQL pool") };
+    let error = replace_trigger(pool, database, "watched", &edited, &plan).await.expect_err("refused late");
+    assert!(error.contains("is back as it was"), "{error}");
+    assert_eq!(listed().await, expected);
 
-    let triggers = listed().await;
-    assert_eq!((triggers[0].timing.as_str(), triggers[0].event.as_str()), ("BEFORE", "DELETE"));
-    let dropped = EditableStructureTrigger { marked_for_drop: true, ..planned_trigger(&triggers[0]) };
-    apply(dropped).await.expect("dropped");
+    // Two neighbours changed one after the other, as one save of the designer does it.
+    let last = named("last").await;
+    let first = named("first").await;
+    change(Some(&first), Some(TableTrigger { name: "zero".into(), ..first.clone() })).await.expect("renamed");
+    change(Some(&edited), Some(TableTrigger { source: body("next"), ..edited.clone() })).await.expect("neighbour");
+    assert_eq!(order(&listed().await), ["zero", "middle", "last"]);
+    assert_eq!(named("last").await, last);
+    let edited = named("middle").await;
+
+    // Another name keeps the place; another event leaves the group, and the rest stays in order.
+    let renamed = TableTrigger { name: "centre".into(), ..edited.clone() };
+    change(Some(&edited), Some(renamed)).await.expect("renamed");
+    assert_eq!(order(&listed().await), ["zero", "centre", "last"]);
+    run("GRANT ALL ON *.* TO 'keeper'@'%'; INSERT INTO watched VALUES (1)").await;
+    let seen = scalar(state, cfg, database, "SELECT GROUP_CONCAT(what ORDER BY n) FROM seen").await;
+    assert_eq!(seen, serde_json::json!("first,next; é,two,last"), "in order, and as the definer");
+    let now = named("centre").await;
+    let moved = TableTrigger { timing: "BEFORE".into(), event: "DELETE".into(), ..now.clone() };
+    change(Some(&now), Some(moved)).await.expect("moved");
+    let now = named("centre").await;
+    assert_eq!((now.timing.as_str(), now.event.as_str()), ("BEFORE", "DELETE"));
+    assert_eq!((&now.definer, &now.sql_mode, &now.follows), (&old.definer, &old.sql_mode, &None));
+
+    let new =
+        TableTrigger { name: "added".into(), timing: "BEFORE".into(), event: "UPDATE".into(), ..Default::default() };
+    change(None, Some(TableTrigger { source: "SET NEW.id = OLD.id;".into(), ..new })).await.expect("added");
+    for trigger in listed().await {
+        change(Some(&trigger), None).await.expect("dropped");
+    }
     assert!(listed().await.is_empty());
+    run("DROP USER 'keeper'@'%'").await;
+}
+
+/// PostgreSQL changes a trigger in one transaction and keeps what is not in its definition.
+async fn assert_postgres_triggers_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str) {
+    let run = async |sql: &str| {
+        let results = run_all(state, cfg, database, sql).await;
+        assert_eq!(failed_statement(&results), None, "{sql}");
+    };
+    run("CREATE SCHEMA audit; CREATE TABLE audit.watched (id int, a int, b int); CREATE TABLE audit.other (id int); \
+         CREATE FUNCTION audit.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; \
+         CREATE FUNCTION public.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$; \
+         CREATE TRIGGER \"Watch it\" BEFORE INSERT OR UPDATE OF a ON audit.watched FOR EACH ROW \
+             WHEN (NEW.a > 0) EXECUTE FUNCTION public.note('x'); \
+         ALTER TABLE audit.watched ENABLE REPLICA TRIGGER \"Watch it\"; \
+         COMMENT ON TRIGGER \"Watch it\" ON audit.watched IS 'it''s important'; \
+         CREATE TRIGGER cut AFTER TRUNCATE ON audit.watched EXECUTE FUNCTION audit.note()")
+    .await;
+    let listed =
+        async |table: &str| list_table_triggers_core(state, &cfg.id, database, "audit", table).await.expect("triggers");
+    let apply = async |original: Option<&TableTrigger>, target: Option<TableTrigger>| {
+        let change = TriggerChange { original: original.cloned(), target };
+        change_table_trigger_core(state, &cfg.id, database, "audit", "watched", &change).await
+    };
+    let before = listed("watched").await;
+    let [old, cut] = &before[..] else { panic!("{before:?}") };
+    assert_eq!(
+        (old.name.as_str(), old.timing.as_str(), old.event.as_str()),
+        ("Watch it", "BEFORE", "INSERT OR UPDATE")
+    );
+    assert_eq!((cut.timing.as_str(), cut.event.as_str()), ("AFTER", "TRUNCATE"));
+    // `audit.note` hides `public.note` in a session that works in `audit`.
+    assert!(old.source.contains("public.note('x')"), "{}", old.source);
+
+    let edited = TableTrigger { source: old.source.replace("'x'", "'y'"), ..old.clone() };
+    apply(Some(old), Some(edited.clone())).await.expect("changed");
+    assert_eq!(listed("watched").await, [edited.clone(), cut.clone()], "state and comment are as before");
+
+    for (source, why) in [
+        (edited.source.replace("public.note", "public.missing"), "a function that does not exist"),
+        (
+            edited.source.replace("audit.watched", "audit.other").replace(" OF a", "").replace("new.a", "new.id"),
+            "another table",
+        ),
+        (edited.source.replace("\"Watch it\"", "cut"), "a name that is taken"),
+    ] {
+        let broken = TableTrigger { source, ..edited.clone() };
+        apply(Some(&edited), Some(broken)).await.expect_err(why);
+        assert_eq!(listed("watched").await, [edited.clone(), cut.clone()], "{why}");
+        assert!(listed("other").await.is_empty(), "{why}");
+    }
+    apply(Some(old), Some(edited.clone())).await.expect_err("it changed since it was loaded");
+
+    let off = TableTrigger { enabled: Some(false), ..cut.clone() };
+    apply(Some(cut), Some(off)).await.expect("disabled");
+    let now = listed("watched").await;
+    assert_eq!((now[1].enabled, now[1].firing.as_deref()), (Some(false), Some("D")));
+    apply(Some(&now[1]), None).await.expect("dropped");
+    let new = "CREATE CONSTRAINT TRIGGER late AFTER INSERT ON audit.watched DEFERRABLE INITIALLY DEFERRED \
+               FOR EACH ROW EXECUTE FUNCTION audit.note();";
+    apply(None, Some(TableTrigger { source: new.into(), ..Default::default() })).await.expect("added");
+    let now = listed("watched").await;
+    assert!(now.iter().any(|t| t.name == "late" && t.source.contains("INITIALLY DEFERRED")), "{now:?}");
+
+    // The copy on a partition is part of the parent's trigger.
+    run("CREATE TABLE audit.parted (id int) PARTITION BY LIST (id); \
+         CREATE TABLE audit.part PARTITION OF audit.parted FOR VALUES IN (1); \
+         CREATE TRIGGER whole AFTER INSERT ON audit.parted FOR EACH ROW EXECUTE FUNCTION audit.note()")
+    .await;
+    assert_eq!(listed("parted").await[0].fixed, None);
+    assert!(listed("part").await.iter().all(|copy| copy.fixed.is_some()));
+    run("ALTER TABLE audit.part DISABLE TRIGGER whole").await;
+    assert!(listed("parted").await[0].fixed.is_some(), "a partition has its own state");
+    run("DROP SCHEMA audit CASCADE; DROP FUNCTION public.note()").await;
 }
 
 /// Several objects chosen in the tree are dropped together, although they refer to each other. The names

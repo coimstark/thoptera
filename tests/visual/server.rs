@@ -102,6 +102,7 @@ pub fn operate(folder: &Path) {
     app.click("Constraints");
     app.wait_for("price_ok");
     checks(&mut app, &server);
+    triggers(&mut app, &server);
     app.double_click("tents");
     app.wait_for("Tarp");
     rows(&mut app, &server);
@@ -173,6 +174,53 @@ fn checks(app: &mut Screen, server: &Server) {
         assert!(Instant::now() < end, "the check was not dropped: {}", stored());
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Adds a trigger as text, and changes it into one that the server refuses.
+fn triggers(app: &mut Screen, server: &Server) {
+    server.ask("CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'");
+    let stored =
+        || server.ask("SELECT string_agg(pg_get_triggerdef(oid), '; ') FROM pg_trigger WHERE NOT tgisinternal");
+    let write = |app: &mut Screen, label: &str, sql: &str| {
+        let row = app.wait_for(label);
+        app.click_at(row + point(px(200.), px(80.)));
+        app.press("cmd-a");
+        app.type_text(sql);
+    };
+    let definition = |function: &str| {
+        format!("CREATE TRIGGER noted BEFORE UPDATE OF price ON public.tents FOR EACH ROW EXECUTE FUNCTION {function}")
+    };
+    let expected = definition("note()");
+
+    while app.messages() > 0 {}
+    app.click("Triggers");
+    app.click("Add Trigger");
+    write(app, "New trigger", &expected);
+    app.click("Save (2)");
+    app.wait_for("BEFORE UPDATE");
+    assert_eq!(stored(), expected);
+
+    while app.messages() > 0 {}
+    let row = app.wait_for("noted");
+    app.click_at(point(px(EDIT), row.y));
+    write(app, "noted", &definition("missing()"));
+    app.click("Save (3)");
+    app.click("Apply DDL");
+    wait_for_message(app);
+    app.save("trigger-refused");
+    assert_eq!(stored(), expected, "the old trigger must stay");
+
+    while app.messages() > 0 {}
+    let row = app.wait_for("noted");
+    app.click_at(point(px(DROP), row.y)); // Undo the draft, then drop the trigger.
+    let row = app.wait_for("BEFORE UPDATE");
+    app.click_at(point(px(DROP), row.y));
+    app.click("Save (1)");
+    app.click("Apply DDL");
+    app.wait_for("No triggers");
+    assert_eq!(stored(), "");
+    server.ask("DROP FUNCTION note()");
+    while app.messages() > 0 {}
 }
 
 #[track_caller]

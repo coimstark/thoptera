@@ -4,7 +4,7 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 
 - Page, sort, filter and edit tables. Edits wait until you commit them together. Foreign keys lead to their row.
 - Write queries with completion, plans, manual transactions and cancelling on the server, or build them by dragging tables.
-- Change columns, indexes, foreign keys and checks, with the statements shown first. Compare schemas and data. Draw diagrams.
+- Change columns, indexes, foreign keys, checks and triggers, with the statements shown first. Compare schemas and data. Draw diagrams.
 - Copy tables between databases with column mapping. Import CSV, JSON and XLSX. Back up and restore, also on a schedule.
 - Manage users, privileges and sessions. Connect through SSH, TLS and proxies.
 
@@ -24,7 +24,7 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 - It is a 0.x version. Keep backups, and read the SQL before you save.
 - It was used by hand on macOS. On Windows and Linux its tests pass and the packages start, but nobody has worked with it there yet.
 - PostgreSQL, MariaDB and SQLite were checked most, then MySQL 8.4, Redis and MongoDB 8. **Tibero was checked for reading only.** SQL Server, Oracle and the other databases in the list come from the engine and were not tried in this app.
-- The table designer changes triggers of MySQL and MariaDB. For SQL Server and Oracle it writes them too, untried against a server; on PostgreSQL and the others it only shows them. Column privileges, MongoDB aggregation and MongoDB index changes have no screen.
+- The table designer changes triggers of PostgreSQL, MySQL and MariaDB. An existing trigger of SQL Server or Oracle can only be dropped, enabled and disabled there, untried against a server. Column privileges, MongoDB aggregation and MongoDB index changes have no screen.
 - The query builder works on one schema and has no subqueries or unions.
 - Scheduled backups while the app is closed use a login job, which was only tested on Linux.
 - There is no automatic update.

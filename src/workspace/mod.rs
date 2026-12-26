@@ -856,10 +856,10 @@ impl ThopteraWorkspace {
                     }),
                     on_apply_ddl: Rc::new({
                         let this = this.clone();
-                        move |stmts, window, cx| {
+                        move |_, window, cx| {
                             let _ = this.update(cx, |ws, cx| {
                                 if let Some(st_entity) = g_ddl.read(cx).structure_state.clone() {
-                                    ws.apply_structure_ddl(&st_entity, stmts, window, cx);
+                                    ws.apply_structure_ddl(&st_entity, window, cx);
                                 }
                             });
                         }
@@ -903,8 +903,8 @@ impl ThopteraWorkspace {
                     }),
                     on_apply: Rc::new({
                         let this = this.clone();
-                        move |stmts, window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.apply_structure_ddl(&s_app, stmts, window, cx));
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |ws, cx| ws.apply_structure_ddl(&s_app, window, cx));
                         }
                     }),
                 };
@@ -1144,11 +1144,14 @@ impl ThopteraWorkspace {
     fn apply_structure_ddl(
         &mut self,
         s_app: &Entity<TableStructureState>,
-        stmts: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let st = s_app.read(cx);
+        let changes = st.changes.clone();
+        let (schema, table) = (st.schema.clone(), st.table.clone());
+        // A trigger that is replaced comes back, but the old one is gone all the same.
+        let drops = stmts_drop(&changes.statements) + changes.replaced_triggers.len();
         let cid = st.connection_id.clone();
         let db = st.database.clone();
         let conn = self.connections.iter().find(|c| c.id == cid).cloned();
@@ -1164,9 +1167,10 @@ impl ThopteraWorkspace {
             let rt = cx.global::<crate::tasks::DbRuntime>();
             let cid_r = cid.clone();
             let db_r = db.clone();
-            let stmts_r = stmts.clone();
-            let fut = rt
-                .run(CancellationToken::new(), move |_| crate::app::apply_dml_statements(state, cid_r, db_r, stmts_r));
+            let (schema_r, table_r, changes_r) = (schema.clone(), table.clone(), changes.clone());
+            let fut = rt.run(CancellationToken::new(), move |_| {
+                crate::app::apply_structure_changes(state, cid_r, db_r, schema_r, table_r, changes_r)
+            });
             let s_c = s_run.clone();
             let this_c = this.clone();
             window
@@ -1180,7 +1184,6 @@ impl ThopteraWorkspace {
                 })
                 .detach();
         };
-        let drops = stmts_drop(&s_app.read(cx).pending_statements);
         if drops > 0 || self.safety_prefs.requires_confirmation(is_prod, true) {
             let summary = if drops > 0 {
                 format!("Statements that drop a column, index, key, check or trigger: {drops}. This cannot be undone.")
