@@ -61,9 +61,9 @@ pub fn operate(folder: &Path) {
         return;
     };
     server.ask(
-        "CREATE TABLE tents (id int PRIMARY KEY, name text NOT NULL, price numeric(10,2) NOT NULL,
+        "CREATE TABLE tents (id int PRIMARY KEY, name text NOT NULL, price numeric(10,2) NOT NULL, note text,
              CONSTRAINT price_ok CHECK (price > 0));
-         INSERT INTO tents VALUES (1, 'Two-person tent', 249), (2, 'Tarp', 60)",
+         INSERT INTO tents VALUES (1, 'Two-person tent', 249, 'last year'), (2, 'Tarp', 60, NULL)",
     );
     let runtime = thoptera_desktop::tasks::DbRuntime::new().expect("runtime");
     let services = AppServices::open_real(&runtime).expect("the test profile");
@@ -82,6 +82,9 @@ pub fn operate(folder: &Path) {
     app.click("Constraints");
     app.wait_for("price_ok");
     checks(&mut app, &server);
+    app.double_click("tents");
+    app.wait_for("Tarp");
+    rows(&mut app, &server);
 }
 
 /// The window is 1440 wide, and a check's buttons and fields have no text to look for.
@@ -125,11 +128,7 @@ fn checks(app: &mut Screen, server: &Server) {
     write(app, "price > 100");
     app.click("Save (1)");
     app.click("Apply DDL");
-    let end = Instant::now() + Duration::from_secs(20);
-    while app.messages() == 0 {
-        assert!(Instant::now() < end, "the refusal was not shown");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for_message(app);
     app.save("check-refused");
     assert_eq!(stored(), "chk_tents_1 CHECK ((length(name) > 2)); price_ok CHECK ((price >= (10)::numeric))");
 
@@ -147,4 +146,80 @@ fn checks(app: &mut Screen, server: &Server) {
         assert!(Instant::now() < end, "the check was not dropped: {}", stored());
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn wait_for_message(app: &mut Screen) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while app.messages() == 0 {
+        assert!(Instant::now() < end, "no message was shown");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The buttons under the grid have icons only.
+const ADD_ROW: (f32, f32) = (261., 861.);
+const DELETE_ROW: (f32, f32) = (283., 861.);
+const GRID_ROW: f32 = 22.;
+
+/// Edits rows in the grid. The table accepts prices from 10.
+fn rows(app: &mut Screen, server: &Server) {
+    let stored = || server.ask("SELECT string_agg(t::text, ' ' ORDER BY id) FROM tents t");
+    let wait_for_rows = |app: &mut Screen, expected: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while stored() != expected {
+            assert!(Instant::now() < end, "stored: {}, expected: {expected}", stored());
+            app.frame();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        while app.messages() > 0 {}
+    };
+    let edit = |app: &mut Screen, cell: &str, value: &str| {
+        app.double_click(cell);
+        app.press("cmd-a");
+        app.type_text(value);
+        app.press("enter");
+    };
+
+    edit(app, "Tarp", "Big tarp's");
+    assert!(stored().contains("(2,Tarp,60.00,)"), "an edit was written before it was committed");
+    app.click("Commit");
+    wait_for_rows(app, "(1,\"Two-person tent\",249.00,\"last year\") (2,\"Big tarp's\",60.00,)");
+
+    edit(app, "60.00", "5");
+    app.click("Commit");
+    wait_for_message(app);
+    app.save("edit-refused");
+    assert!(stored().contains(",60.00,"));
+    app.wait_for("5"); // What was typed is still there to be corrected.
+    while app.messages() > 0 {}
+    app.click("Discard");
+    app.wait_for("60.00");
+
+    // "Set to NULL", the second item of the menu.
+    let note = app.wait_for("last year");
+    app.press_mouse(note, MouseButton::Right, 1);
+    app.save("cell-menu");
+    app.click_at(note + point(px(40.), px(36.)));
+    app.click("Commit");
+    wait_for_rows(app, "(1,\"Two-person tent\",249.00,) (2,\"Big tarp's\",60.00,)");
+
+    app.click_at(point(px(ADD_ROW.0), px(ADD_ROW.1)));
+    app.wait_for("Commit");
+    for (column, value) in [("# INT", "3"), ("T TEXT", "Hammock"), ("# DEC", "45.5")] {
+        let cell = point(app.wait_for(column).x, app.wait_for("Big tarp's").y + px(GRID_ROW));
+        app.click_at(cell);
+        app.press_mouse(cell, MouseButton::Left, 2);
+        app.press("cmd-a");
+        app.type_text(value);
+        app.press("enter");
+    }
+    app.save("row-added");
+    app.click("Commit");
+    wait_for_rows(app, "(1,\"Two-person tent\",249.00,) (2,\"Big tarp's\",60.00,) (3,Hammock,45.50,)");
+
+    app.click("Two-person tent");
+    app.click_at(point(px(DELETE_ROW.0), px(DELETE_ROW.1)));
+    app.save("row-deleted");
+    app.click("Commit");
+    wait_for_rows(app, "(2,\"Big tarp's\",60.00,) (3,Hammock,45.50,)");
 }

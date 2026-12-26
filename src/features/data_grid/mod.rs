@@ -363,7 +363,7 @@ impl GridTableDelegate {
         let col_name = self.columns.get(col_ix)?.clone();
         let col_type = self.column_types.get(col_ix).cloned().unwrap_or_default();
         let is_primary_key = self.primary_key_cols.contains(&col_name);
-        let raw_value = row.get(col_ix).cloned().unwrap_or(serde_json::Value::Null);
+        let raw_value = self.effective_value(row_ix, col_ix).clone();
         let row_values = self
             .columns
             .iter()
@@ -905,17 +905,7 @@ impl DataGridViewState {
         let sub_table = cx.subscribe_in(&table_state, window, |this, tbl, event, window, cx| match event {
             TableEvent::SelectCell(row, col) | TableEvent::DoubleClickedCell(row, col) => {
                 let actual_col = tbl.read(cx).delegate().data_col_ix(*col).unwrap_or(0);
-                this.selected_row_ix = *row;
-                let inspected = tbl.read(cx).delegate().inspect_cell(*row, actual_col);
-                this.cell_edit_kind = sync_inspector_editors(
-                    inspected.as_ref(),
-                    &this.cell_edit_input,
-                    &this.cell_json_editor,
-                    &this.cell_text_editor,
-                    window,
-                    cx,
-                );
-                this.inspected = inspected;
+                this.select_inspected_cell(*row, actual_col, window, cx);
                 if matches!(event, TableEvent::DoubleClickedCell(..)) {
                     this.begin_cell_edit(*row, actual_col, window, cx);
                 }
@@ -928,18 +918,7 @@ impl DataGridViewState {
                 }
             }
             TableEvent::SelectRow(row) => {
-                this.selected_row_ix = *row;
-                let inspected = tbl.read(cx).delegate().inspect_cell(*row, 0);
-                this.cell_edit_kind = sync_inspector_editors(
-                    inspected.as_ref(),
-                    &this.cell_edit_input,
-                    &this.cell_json_editor,
-                    &this.cell_text_editor,
-                    window,
-                    cx,
-                );
-                this.inspected = inspected;
-                cx.notify();
+                this.select_inspected_cell(*row, 0, window, cx);
             }
             TableEvent::ColumnWidthsChanged(widths) => {
                 tbl.update(cx, |table, _cx| {
@@ -1137,12 +1116,13 @@ impl DataGridViewState {
         });
     }
 
-    pub fn discard_staged(&mut self, cx: &mut Context<Self>) {
+    pub fn discard_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.table_state.update(cx, |tbl, cx| {
             tbl.delegate_mut().discard_staged();
             tbl.refresh(cx);
         });
         self.preview_sql_open = false;
+        self.inspect_again(window, cx);
         cx.notify();
     }
 
@@ -1168,6 +1148,11 @@ impl DataGridViewState {
 
     pub fn select_inspected_cell(&mut self, row_ix: usize, col_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_row_ix = row_ix;
+        self.inspect(row_ix, col_ix, window, cx);
+    }
+
+    /// Shows a cell in the information pane, with its staged value if it has one.
+    fn inspect(&mut self, row_ix: usize, col_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let inspected = self.table_state.read(cx).delegate().inspect_cell(row_ix, col_ix);
         self.cell_edit_kind = sync_inspector_editors(
             inspected.as_ref(),
@@ -1196,7 +1181,7 @@ impl DataGridViewState {
         };
         if is_boolean_sql_type(&col_type) && (value.is_null() || boolean_cell(&col_type, &value).is_some()) {
             let next = boolean_cell(&col_type, &value) != Some(true);
-            self.stage_value(row, col, serde_json::Value::Bool(next), cx);
+            self.stage_value(row, col, serde_json::Value::Bool(next), window, cx);
             return;
         }
         let text = if value.is_null() { String::new() } else { format_cell_edit_value(&value) };
@@ -1214,7 +1199,7 @@ impl DataGridViewState {
         let sub = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                this.stage_value(row, col, staged_text_value(&col_type, text), cx);
+                this.stage_value(row, col, staged_text_value(&col_type, text), window, cx);
             }
             InputEvent::PressEnter { .. } => this.end_cell_edit(CellEditEnd::Keep, window, cx),
             InputEvent::Blur => this.finish_blurred_edit(coord, window, cx),
@@ -1236,12 +1221,28 @@ impl DataGridViewState {
         });
     }
 
-    fn stage_value(&mut self, row: usize, col: usize, value: serde_json::Value, cx: &mut Context<Self>) {
+    fn stage_value(
+        &mut self,
+        row: usize,
+        col: usize,
+        value: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.table_state.update(cx, |tbl, cx| {
             tbl.delegate_mut().stage_cell(row, col, value);
             cx.notify();
         });
+        self.inspect_again(window, cx);
         cx.notify();
+    }
+
+    /// The value in the information pane was staged or discarded elsewhere. An old one there
+    /// would replace the new one with the next click on "Stage".
+    fn inspect_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((row, col)) = self.inspected.as_ref().map(|cell| (cell.row_ix, cell.col_ix)) {
+            self.inspect(row, col, window, cx);
+        }
     }
 
     /// The cell the keyboard acts on: the selected one, or the first of the selected row.
@@ -1278,7 +1279,7 @@ impl DataGridViewState {
 
     /// Stages tab-separated `text` from the selected cell to the right and down, adding
     /// rows below the last one. Either every value is staged or, with an error, none.
-    pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) -> Result<usize, String> {
+    pub fn paste(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<usize, String> {
         if self.read_only {
             return Err("This table can only be read.".into());
         }
@@ -1317,6 +1318,7 @@ impl DataGridViewState {
             }
             table.refresh(cx);
         });
+        self.inspect_again(window, cx);
         cx.notify();
         Ok(count)
     }
@@ -1347,7 +1349,7 @@ impl DataGridViewState {
             }
             "v" => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-                if let Err(problem) = self.paste(&text, cx) {
+                if let Err(problem) = self.paste(&text, window, cx) {
                     toast(window, cx, Status::Warning, "Nothing was pasted", Some(problem.into()));
                 }
             }
@@ -1430,17 +1432,7 @@ impl DataGridViewState {
             tbl.delegate_mut().update_result(&result);
             tbl.refresh(cx);
         });
-        let inspected = self.table_state.read(cx).delegate().inspect_cell(0, 0);
-        self.cell_edit_kind = sync_inspector_editors(
-            inspected.as_ref(),
-            &self.cell_edit_input,
-            &self.cell_json_editor,
-            &self.cell_text_editor,
-            window,
-            cx,
-        );
-        self.inspected = inspected;
-        cx.notify();
+        self.inspect(0, 0, window, cx);
     }
 
     pub fn show_page_number(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1792,9 +1784,9 @@ pub fn render_data_grid_view(
                                 });
                             }
                         }))
-                        .child(Button::new("grid-discard", "Discard").ghost().small().on_click(move |_, _, cx| {
+                        .child(Button::new("grid-discard", "Discard").ghost().small().on_click(move |_, window, cx| {
                             grid_discard.update(cx, |g, cx| {
-                                g.discard_staged(cx);
+                                g.discard_staged(window, cx);
                             });
                         }))
                         .child(
@@ -2070,9 +2062,9 @@ pub fn render_data_grid_view(
                             .small()
                             .variant(ButtonVariant::Ghost)
                             .disabled(staged_count == 0)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 ge_disc.update(cx, |g, cx| {
-                                    g.discard_staged(cx);
+                                    g.discard_staged(window, cx);
                                 });
                             }),
                     ))
@@ -3872,8 +3864,19 @@ mod tests {
             cx.update(|window, cx| grid.update(cx, |g, cx| g.end_cell_edit(end, window, cx)));
         };
 
+        // "Stage" in the information pane writes what its field shows.
+        let in_pane = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| grid.read(cx).cell_edit_input.read(cx).value().to_string())
+        };
+        cx.update(|window, cx| grid.update(cx, |g, cx| g.select_inspected_cell(0, 1, window, cx)));
+
         edit(CellEditEnd::Revert, cx);
         assert_eq!(cx.update(|_, cx| staged(cx, 1)), None, "Escape restores the previous state");
+        assert_eq!(in_pane(cx), "old");
+        edit(CellEditEnd::Keep, cx);
+        assert_eq!(in_pane(cx), "new", "the pane must not hold the value from before the edit");
+        cx.update(|window, cx| grid.update(cx, |g, cx| g.discard_staged(window, cx)));
+        assert_eq!(in_pane(cx), "old");
         assert!(cx.update(|_, cx| editor(cx).is_none()));
         edit(CellEditEnd::Keep, cx);
         assert_eq!(cx.update(|_, cx| staged(cx, 1)), Some(json!("new")));
@@ -3912,16 +3915,16 @@ mod tests {
         ];
         let rows = vec![vec![json!(1), json!("10110"), json!(null)], vec![json!(2), json!("10200"), json!(null)]];
         let grid = grid_with(columns, rows, cx);
-        cx.update(|_, cx| {
+        cx.update(|window, cx| {
             grid.update(cx, |g, cx| {
-                assert!(g.paste("7", cx).is_err(), "nothing is selected");
+                assert!(g.paste("7", window, cx).is_err(), "nothing is selected");
                 // Column 0 of the table shows the row numbers.
                 g.table_state.update(cx, |t, cx| t.set_selected_cell(1, 1, cx));
-                assert!(g.paste("7\t00731\tx", cx).is_err(), "text for a binary column");
-                assert!(g.paste("7\t1\t2\t3", cx).is_err(), "too many columns");
+                assert!(g.paste("7\t00731\tx", window, cx).is_err(), "text for a binary column");
+                assert!(g.paste("7\t1\t2\t3", window, cx).is_err(), "too many columns");
                 assert_eq!(g.staged_count(cx), 0);
 
-                assert_eq!(g.paste("2\t00731\n3\t", cx), Ok(4));
+                assert_eq!(g.paste("2\t00731\n3\t", window, cx), Ok(4));
                 let del = g.table_state.read(cx).delegate();
                 assert_eq!(del.rows.len(), 3, "a row was added for the second line");
                 assert_eq!(del.effective_value(1, 1), &json!("00731"));
@@ -3935,9 +3938,9 @@ mod tests {
                     t.delegate_mut().deleted_rows.push(1);
                     t.set_selected_cell(0, 2, cx);
                 });
-                assert!(g.paste("a\nb", cx).is_err(), "the second row is marked for deletion");
+                assert!(g.paste("a\nb", window, cx).is_err(), "the second row is marked for deletion");
                 g.read_only = true;
-                assert!(g.paste("a", cx).is_err());
+                assert!(g.paste("a", window, cx).is_err());
             });
         });
     }
@@ -3992,7 +3995,7 @@ mod tests {
         let cx = cx.add_empty_window();
         let columns = vec![catalog_column("id", "INTEGER", true), catalog_column("zip", "TEXT", false)];
         let grid = grid_with(columns, vec![vec![json!(1), json!("10110")]], cx);
-        cx.update(|_, cx| {
+        cx.update(|window, cx| {
             grid.update(cx, |g, cx| {
                 g.table_state.update(cx, |t, _| {
                     t.delegate_mut().stage_cell(0, 1, json!("00731"));
@@ -4006,7 +4009,7 @@ mod tests {
             let sql = save.statements.join("\n");
             assert!(sql.contains("'00731'"), "leading zeros must survive: {sql}");
             assert!(sql.contains("'NULL'"), "the text NULL is not SQL NULL: {sql}");
-            grid.update(cx, |g, cx| g.discard_staged(cx));
+            grid.update(cx, |g, cx| g.discard_staged(window, cx));
             assert_eq!(grid.read(cx).staged_count(cx), 0);
             assert_eq!(grid.read(cx).table_state.read(cx).delegate().rows.len(), 1);
         });

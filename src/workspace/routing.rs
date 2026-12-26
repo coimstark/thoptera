@@ -1141,7 +1141,7 @@ impl ThopteraWorkspace {
                             } else {
                                 toast(window, cx, Status::Success, "Changes committed", None);
                             }
-                            grid_in.update(cx, |g, cx| g.discard_staged(cx));
+                            grid_in.update(cx, |g, cx| g.discard_staged(window, cx));
                             let _ = this_in.update(cx, |ws, cx| ws.reload_grid(&grid_in, window, cx));
                         }
                         Err(err) => {

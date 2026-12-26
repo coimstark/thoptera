@@ -153,8 +153,8 @@ impl DataGridViewState {
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))),
             );
             let entity = grid.clone();
-            menu = menu.item(PopupMenuItem::new("Set to NULL").disabled(!can_clear).on_click(move |_, _, cx| {
-                entity.update(cx, |grid, cx| grid.stage_value(row, col, serde_json::Value::Null, cx));
+            menu = menu.item(PopupMenuItem::new("Set to NULL").disabled(!can_clear).on_click(move |_, window, cx| {
+                entity.update(cx, |grid, cx| grid.stage_value(row, col, serde_json::Value::Null, window, cx));
             }));
             menu = menu.separator();
             for (label, condition) in filters {

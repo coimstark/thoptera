@@ -15,6 +15,13 @@ use dbx_sql::data_grid_sql::{DataGridCountSqlOptions, DataGridSavePreparation, b
 use dbx_sql::sql_dialect::{TableDataSelectSqlOptions, build_table_data_select_sql, quote_table_identifier};
 use tokio_util::sync::CancellationToken;
 
+/// DBX ends the errors of statements with advice about a setting that only its own app has.
+fn without_dbx_advice(error: String) -> String {
+    let advice =
+        "SQL text omitted from user-facing error; enable debug SQL diagnostics to inspect the original statement.";
+    error.replace(advice, "").trim_end().to_owned()
+}
+
 pub async fn execute_sql(
     state: Arc<AppState>,
     connection_id: String,
@@ -35,6 +42,7 @@ pub async fn execute_sql(
         options,
     )
     .await
+    .map_err(without_dbx_advice)
 }
 
 pub async fn execute_multi_sql(
@@ -58,7 +66,7 @@ pub async fn execute_multi_sql(
         None,
     ))
     .await
-    .map_err(QueryExecutionError::into_legacy_string)
+    .map_err(|error| without_dbx_advice(QueryExecutionError::into_legacy_string(error)))
 }
 
 /// The first statement of a batch that failed: its position and the server's message.
@@ -68,7 +76,7 @@ pub async fn execute_multi_sql(
 pub fn failed_statement(results: &[ExecuteMultiResult]) -> Option<(usize, String)> {
     let at = results.iter().position(|r| r.execution_error)?;
     let message = results[at].result.rows.first().and_then(|row| row.first()).and_then(|v| v.as_str());
-    Some((at, message.unwrap_or("The statement failed.").to_string()))
+    Some((at, without_dbx_advice(message.unwrap_or("The statement failed.").to_string())))
 }
 
 /// What DBX did to a transaction the script left open. Those changes are lost, so it must be said.
@@ -208,6 +216,7 @@ pub async fn execute_in_manual_tx(
         ManualTransactionExecutionOptions::default(),
     ))
     .await
+    .map_err(without_dbx_advice)
 }
 
 pub async fn commit_manual_tx(state: Arc<AppState>, txn_session_id: String) -> Result<db::QueryResult, String> {
@@ -374,6 +383,7 @@ pub async fn apply_grid_save(
     )
     .await
     .map(|result| result.affected_rows)
+    .map_err(without_dbx_advice)
 }
 
 fn count_value(value: &serde_json::Value) -> Option<u64> {
@@ -395,7 +405,8 @@ pub async fn apply_dml_statements(
     }
     let res =
         dbx_core::query::execute_statements_in_transaction(&state, &connection_id, &database, &statements, None, None)
-            .await?;
+            .await
+            .map_err(without_dbx_advice)?;
     Ok(vec![res])
 }
 

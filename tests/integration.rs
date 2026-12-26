@@ -1497,6 +1497,9 @@ async fn assert_structure_sync_is_complete(state: Arc<AppState>, base: &Connecti
     .await
     .unwrap();
     assert_eq!(failed_statement(&made), None);
+    // DBX adds advice about a setting that only its own app has.
+    let (_, message) = failed_statement(&run("SELECT 1; SELECT * FROM nowhere").await.unwrap()).expect("a failure");
+    assert!(message.contains("nowhere") && !message.contains("diagnostics"), "{message}");
 
     let mut sides = Vec::new();
     for schema in ["sync_a", "sync_b"] {
