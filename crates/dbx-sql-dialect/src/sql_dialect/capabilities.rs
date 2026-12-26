@@ -32,6 +32,7 @@ pub fn is_schema_aware(database_type: DatabaseType) -> bool {
         DatabaseType::Postgres
             | DatabaseType::SqlServer
             | DatabaseType::Oracle
+            | DatabaseType::Tibero
             | DatabaseType::Redshift
             | DatabaseType::Dameng
             | DatabaseType::Gaussdb
@@ -81,7 +82,7 @@ pub fn is_schema_aware(database_type: DatabaseType) -> bool {
 }
 
 pub fn uses_fetch_first(database_type: DatabaseType) -> bool {
-    matches!(database_type, DatabaseType::Oracle | DatabaseType::Dameng | DatabaseType::Db2)
+    matches!(database_type, DatabaseType::Oracle | DatabaseType::Tibero | DatabaseType::Dameng | DatabaseType::Db2)
 }
 
 pub fn uses_oracle_row_id(database_type: Option<DatabaseType>) -> bool {
@@ -109,7 +110,10 @@ pub fn uses_synthetic_row_id(database_type: Option<DatabaseType>) -> bool {
 /// Oracle 系方言和 SAP HANA 不支持 `INSERT ... VALUES (...), (...)` 多行语法，
 /// 复制为 INSERT 与导出 INSERT 都需按行生成单条语句。
 pub fn uses_single_row_insert_statements(database_type: DatabaseType) -> bool {
-    matches!(database_type, DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::SapHana)
+    matches!(
+        database_type,
+        DatabaseType::Oracle | DatabaseType::Tibero | DatabaseType::OceanbaseOracle | DatabaseType::SapHana
+    )
 }
 
 pub fn pagination_strategy(database_type: Option<DatabaseType>, context: PaginationContext) -> TablePaginationStrategy {
@@ -138,7 +142,7 @@ pub fn pagination_strategy(database_type: Option<DatabaseType>, context: Paginat
         // Oracle's row-limiting clause (`FETCH FIRST`/`OFFSET ... FETCH`) was
         // introduced in 12c. ROWNUM remains compatible with the supported 11g
         // baseline while still providing a bounded read and user query pagination (#12789).
-        Some(DatabaseType::Oracle) => TablePaginationStrategy::Rownum,
+        Some(DatabaseType::Oracle) | Some(DatabaseType::Tibero) => TablePaginationStrategy::Rownum,
         // OSCAR (神通) rejects a statement that mixes its ROWNUM pseudo-column
         // with a LIMIT. The JDBC agent caps every table-data statement with
         // `Statement.setMaxRows()`, which the OSCAR driver forwards as a row

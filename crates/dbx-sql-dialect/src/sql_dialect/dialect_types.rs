@@ -34,6 +34,7 @@ fn core_catalog_name(kind: DialectKind) -> &'static str {
         DialectKind::DuckDb => "DuckDB",
         DialectKind::SqlServer => "SQL Server",
         DialectKind::Oracle => "Oracle",
+        DialectKind::Tibero => "Tibero",
         DialectKind::H2 => "H2",
         DialectKind::ClickHouse => "ClickHouse",
         DialectKind::ManticoreSearch => "ManticoreSearch",

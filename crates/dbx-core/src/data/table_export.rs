@@ -1117,6 +1117,18 @@ pub(crate) async fn stream_native_table_rows_on_pool(
             .await?;
             Ok(true)
         }
+        PoolKind::Tibero(client) => {
+            let client = client.clone();
+            let mut on_row = on_row;
+            crate::db::tibero::stream_first_result_set(&client, sql, row_limit, Some(cancel_token), |item| {
+                if let crate::db::tibero::TiberoStreamItem::Row(row) = item {
+                    on_row(&row)?;
+                }
+                Ok(())
+            })
+            .await?;
+            Ok(true)
+        }
         _ => Ok(false),
     }
 }

@@ -418,7 +418,7 @@ async fn plan_table_structure(
     capabilities: &PostgresTransferCatalogCapabilities,
     source_quote: Option<&str>,
 ) -> Result<PlannedTableStructure, String> {
-    let preserves_target_table_name = target_table == table && request.preserves_column_names();
+    let preserves_target_table_name = target_table == table && request.preserves_column_names(table);
     let columns = source_transfer_columns(state, request, table, source_pool_key).await?;
     let table_comment = source_table_comment(state, request, table, source_db_type).await;
 
@@ -483,7 +483,7 @@ async fn plan_table_structure(
     // metadata below. A statement the create pass filters out must never appear here.
     statements.extend(transfer_ddl_statements(&ddl, target_db_type));
 
-    let target_columns = request.target_columns(&columns);
+    let target_columns = request.target_columns(table, &columns);
     let comment_statements = generate_comment_ddl_with_column_quoting(
         &target_columns,
         target_table,
@@ -585,7 +585,7 @@ async fn source_transfer_columns(
     if columns.is_empty() {
         return Err(format!("No columns found for table {table}"));
     }
-    Ok(columns)
+    request.select_columns(table, columns)
 }
 
 /// Source table comment, via the same fallback chain the create pass uses. A metadata read
@@ -812,6 +812,7 @@ mod tests {
         let mysql_foreign_key_sql = generate_mysql_foreign_key_alter_statements(
             std::slice::from_ref(&foreign_key),
             &request,
+            "orders",
             "orders",
             &DatabaseType::Mysql,
         );

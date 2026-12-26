@@ -280,6 +280,11 @@ pub fn estimated_plan_strategy(database_type: Option<DatabaseType>) -> Option<Es
         DatabaseType::Oracle => {
             EstimatedPlanStrategy { sql_generation: Oracle, acquisition: DriverNative, format: Text }
         }
+        // Tibero follows Oracle's `EXPLAIN PLAN FOR` + `PLAN_TABLE` contract; its
+        // native driver reads the rows back on the same connection.
+        DatabaseType::Tibero => {
+            EstimatedPlanStrategy { sql_generation: Oracle, acquisition: DriverNative, format: Text }
+        }
         DatabaseType::OceanbaseOracle => EstimatedPlanStrategy {
             sql_generation: EstimatedPlanSqlGeneration::Json,
             acquisition: GeneratedSql,

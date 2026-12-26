@@ -501,15 +501,17 @@ fn dependent_views_sql(
                 &target_tables.iter().map(String::as_str).collect::<Vec<_>>()
             ),
         )),
-        DatabaseType::Oracle | DatabaseType::Dameng | DatabaseType::OceanbaseOracle => Some(format!(
-            "SELECT DISTINCT owner, name, referenced_name, type \
+        DatabaseType::Oracle | DatabaseType::Dameng | DatabaseType::Tibero | DatabaseType::OceanbaseOracle => {
+            Some(format!(
+                "SELECT DISTINCT owner, name, referenced_name, type \
              FROM all_dependencies \
              WHERE type IN ('VIEW', 'MATERIALIZED VIEW') \
                AND referenced_type = 'TABLE' \
                AND referenced_owner = {schema} \
                AND referenced_name IN ({names})",
-            schema = quote_sql_literal(schema),
-        )),
+                schema = quote_sql_literal(schema),
+            ))
+        }
         DatabaseType::SqlServer => Some(format!(
             "SELECT DISTINCT SCHEMA_NAME(src.schema_id), src.name, tgt.name, 'view' \
              FROM sys.sql_expression_dependencies dep \
@@ -987,16 +989,18 @@ fn external_incoming_foreign_keys_sql(
         )),
         // Oracle family: constraint metadata is owner-qualified and a rename keeps
         // incoming constraints attached, same as the two families above.
-        DatabaseType::Oracle | DatabaseType::Dameng | DatabaseType::OceanbaseOracle => Some(format!(
-            "SELECT DISTINCT c.owner, c.table_name, r.table_name, c.constraint_name \
+        DatabaseType::Oracle | DatabaseType::Dameng | DatabaseType::Tibero | DatabaseType::OceanbaseOracle => {
+            Some(format!(
+                "SELECT DISTINCT c.owner, c.table_name, r.table_name, c.constraint_name \
              FROM all_constraints c \
              JOIN all_constraints r ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name \
              WHERE c.constraint_type = 'R' \
                AND r.owner = {schema} \
                AND r.table_name IN ({name_list}) \
                AND NOT (c.owner = {schema} AND c.table_name IN ({name_list}))",
-            schema = quote_sql_literal(schema),
-        )),
+                schema = quote_sql_literal(schema),
+            ))
+        }
         DatabaseType::SqlServer => Some(format!(
             "SELECT DISTINCT SCHEMA_NAME(src.schema_id), src.name, tgt.name, fk.name \
              FROM sys.foreign_keys fk \

@@ -9,6 +9,7 @@ pub enum DialectKind {
     DuckDb,
     SqlServer,
     Oracle,
+    Tibero,
     H2,
     ClickHouse,
     ManticoreSearch,
@@ -32,6 +33,7 @@ impl DialectKind {
             DialectKind::DuckDb => Some(DatabaseType::DuckDb),
             DialectKind::SqlServer => Some(DatabaseType::SqlServer),
             DialectKind::Oracle => Some(DatabaseType::Oracle),
+            DialectKind::Tibero => Some(DatabaseType::Tibero),
             DialectKind::H2 => Some(DatabaseType::H2),
             DialectKind::ClickHouse => Some(DatabaseType::ClickHouse),
             DialectKind::ManticoreSearch => Some(DatabaseType::ManticoreSearch),
@@ -51,6 +53,7 @@ impl DialectKind {
             DialectKind::DuckDb => "duckdb",
             DialectKind::SqlServer => "sqlserver",
             DialectKind::Oracle => "oracle",
+            DialectKind::Tibero => "tibero",
             DialectKind::H2 => "h2",
             DialectKind::ClickHouse => "clickhouse",
             DialectKind::ManticoreSearch => "manticoresearch",
@@ -79,6 +82,7 @@ impl DialectKind {
             "oracle" | "dameng" | "oceanbaseoracle" | "oceanbase" | "iris" | "yashandb" | "xugu" => {
                 Some(DialectKind::Oracle)
             }
+            "tibero" => Some(DialectKind::Tibero),
             // Others
             "h2" => Some(DialectKind::H2),
             "clickhouse" => Some(DialectKind::ClickHouse),
@@ -467,6 +471,46 @@ impl DialectCapabilityDescriptor {
                 supports_partitioning: true,
                 supports_table_sampling: true,
                 supports_on_update_cascade: true,
+                supports_on_delete_set_null: true,
+                supports_deferrable_constraints: true,
+                supports_json_type: true,
+                supports_identity_columns: true,
+                supports_sequences: true,
+                ..Default::default()
+            },
+            DialectKind::Tibero => Self {
+                dialect: DialectKind::Tibero,
+                flags: CAP_ADD_COLUMN
+                    | CAP_DROP_COLUMN
+                    | CAP_RENAME_COLUMN
+                    | CAP_ALTER_EXISTING_COLUMN
+                    | CAP_COMMENT
+                    | CAP_CREATE_INDEX
+                    | CAP_DROP_INDEX
+                    | CAP_REBUILD_INDEX
+                    | CAP_INDEX_TYPE
+                    | CAP_CREATE_TABLE
+                    | CAP_DROP_TABLE
+                    | CAP_TRUNCATE_TABLE
+                    | CAP_CREATE_TRIGGER
+                    | CAP_DROP_TRIGGER
+                    | CAP_CREATE_FUNCTION
+                    | CAP_DROP_FUNCTION
+                    | CAP_CREATE_SEQUENCE
+                    | CAP_DROP_SEQUENCE
+                    | CAP_GRANT_REVOKE
+                    | CAP_IF_NOT_EXISTS
+                    | CAP_TEMPORARY_TABLE
+                    | CAP_IDENTITY_COLUMNS,
+                max_identifier_length: 128,
+                supports_schemas: true,
+                max_columns_per_table: 1000,
+                max_indexes_per_table: 100,
+                max_query_size_bytes: 64 * 1024,
+                max_foreign_key_name_length: 128,
+                supports_spatial_index: true,
+                supports_partitioning: true,
+                supports_table_sampling: true,
                 supports_on_delete_set_null: true,
                 supports_deferrable_constraints: true,
                 supports_json_type: true,

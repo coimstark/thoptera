@@ -210,6 +210,29 @@ async fn collect_runtime_seeds(state: &AppState) -> Vec<RuntimeSeed> {
                     },
                 );
             }
+            PoolKind::Tibero(client) => {
+                // The client connected, so its library is loaded, here or in the driver process.
+                let mode = if client.is_external() { "external" } else { "native" };
+                seeds.insert(
+                    format!("tibero-{mode}:{pool_key}"),
+                    RuntimeSeed {
+                        id: format!("tibero-{mode}:{pool_key}"),
+                        driver_key: "tibero".to_string(),
+                        label: format!("Tibero ({})", client.dsn_alias),
+                        kind: mode.to_string(),
+                        source: "tibero-rs".to_string(),
+                        status: "running".to_string(),
+                        pid: None,
+                        version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                        last_error: None,
+                        can_stop: false,
+                        can_restart: false,
+                        control_unavailable_reason: Some("connection-owned".to_string()),
+                        protocol_mode: Some("tbcli".to_string()),
+                        active_sessions: None,
+                    },
+                );
+            }
             _ => {}
         }
     }

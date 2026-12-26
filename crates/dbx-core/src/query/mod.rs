@@ -1867,6 +1867,7 @@ pub(crate) fn should_discard_pool_after_query_timeout(db_type: Option<DatabaseTy
                 | DatabaseType::ClickHouse
                 | DatabaseType::SqlServer
                 | DatabaseType::Rqlite
+                | DatabaseType::Tibero
                 | DatabaseType::Turso
                 | DatabaseType::CloudflareD1
                 | DatabaseType::Elasticsearch
@@ -2474,6 +2475,11 @@ async fn do_execute_typed(
                 db::rqlite_driver::execute_query_with_max_rows(&client, sql, max_rows),
             )
             .await
+        }
+        PoolKind::Tibero(client) => {
+            let client = client.clone();
+            let max_rows = options.max_rows;
+            db::tibero::execute_query_with_options(&client, sql, &[], max_rows, query_timeout, cancel_token).await
         }
         PoolKind::Turso(client) => {
             let client = client.clone();
@@ -6520,6 +6526,7 @@ fn pool_kind_has_transactional_path(pool: &PoolKind) -> bool {
         | PoolKind::CloudflareD1(_)
         | PoolKind::ClickHouse(_)
         | PoolKind::Rqlite(_)
+        | PoolKind::Tibero(_)
         | PoolKind::Turso(_)
         | PoolKind::SqlServer(_)
         | PoolKind::Agent(_) => true,
@@ -6864,6 +6871,15 @@ pub async fn execute_statements_in_transaction_on_pool_typed(
             }
             return result.map_err(QueryExecutionError::Agent);
         }
+        Some(BatchTransactionPath::Tibero(client)) => {
+            db::tibero::execute_transaction(&client, statements, operation_budget.query_timeout)
+                .await
+                .map(|affected_rows| db::QueryResult {
+                    affected_rows,
+                    ..empty_query_result(start.elapsed().as_millis())
+                })
+                .map_err(Into::into)
+        }
         Some(BatchTransactionPath::Explicit) => {
             let mysql_dialect = connection_mysql_query_dialect(state, connection_id).await;
             exec_tx_explicit_inner(state, pool_key, mysql_dialect, Some(database), statements, schema, start)
@@ -6910,6 +6926,7 @@ enum BatchTransactionPath {
     Mysql(db::mysql::MySqlPool),
     Sqlite(db::sqlite::SqliteHandle),
     Agent(Arc<crate::db::agent_driver::PooledAgentClient>),
+    Tibero(db::tibero::TiberoClient),
     Explicit,
     Unsupported,
 }
@@ -6921,6 +6938,7 @@ fn batch_transaction_path(pool: &PoolKind) -> BatchTransactionPath {
         PoolKind::Sqlite(pool) => BatchTransactionPath::Sqlite(pool.clone()),
         PoolKind::SqlServer(_) => BatchTransactionPath::Explicit,
         PoolKind::Agent(client) => BatchTransactionPath::Agent(client.clone()),
+        PoolKind::Tibero(client) => BatchTransactionPath::Tibero(client.clone()),
         PoolKind::MessageQueue
         | PoolKind::Nacos
         | PoolKind::PluginConnection(_)
@@ -7693,6 +7711,7 @@ async fn begin_transaction_session(
     enum TxnPoolHandle {
         Postgres(deadpool_postgres::Pool),
         Mysql(db::mysql::MySqlPool),
+        Tibero(db::tibero::TiberoClient),
         Agent,
         ExternalDriver,
     }
@@ -7701,6 +7720,7 @@ async fn begin_transaction_session(
         match &pool {
             PoolKind::Postgres(pg) => TxnPoolHandle::Postgres(pg.clone()),
             PoolKind::Mysql(mp, _) => TxnPoolHandle::Mysql(mp.clone()),
+            PoolKind::Tibero(client) if !consistent_snapshot => TxnPoolHandle::Tibero(client.clone()),
             PoolKind::Agent(_) if !consistent_snapshot => TxnPoolHandle::Agent,
             PoolKind::ExternalDriver { .. } if !consistent_snapshot => TxnPoolHandle::ExternalDriver,
             _ => return Err("Manual transaction is not supported for this database type".to_string()),
@@ -7754,6 +7774,10 @@ async fn begin_transaction_session(
                 return Err(format!("START TRANSACTION failed for all compatible forms: {}", syntax_errors.join("; ")));
             }
             (TxnConnection::Mysql(Some(conn)), probe_pool_key.clone())
+        }
+        TxnPoolHandle::Tibero(client) => {
+            let tx = db::tibero::begin_transaction(&client).await.map_err(|e| format!("BEGIN failed: {e}"))?;
+            (TxnConnection::Tibero(Box::new(tx)), probe_pool_key.clone())
         }
         TxnPoolHandle::Agent => {
             let db_type = connection_database_type(state, connection_id).await;
@@ -8259,6 +8283,7 @@ pub async fn execute_in_manual_transaction_with_options(
                 )
                 .await
             }
+            TxnConnection::Tibero(tx) => tx.execute(statement, row_limit).await,
             TxnConnection::Agent { client, .. } => {
                 if let Some(bound) = options.bound_statements.as_ref() {
                     match client
@@ -8563,6 +8588,7 @@ where
         }
         TxnConnection::Mysql(None) => Err(MANUAL_TRANSACTION_SESSION_NOT_FOUND_ERROR.to_string()),
         TxnConnection::SqlServer { .. } => Err("Streaming SQL Server manual transactions is not supported".to_owned()),
+        TxnConnection::Tibero(_) => Err("Streaming rows inside a Tibero transaction is not supported".to_string()),
         TxnConnection::Agent { .. } => {
             Err("Streaming rows inside an agent manual transaction is not supported".to_string())
         }
@@ -8699,6 +8725,7 @@ async fn rollback_manual_txn_connection_with_postgres_timeout(
             conn.query_drop("ROLLBACK").await.map_err(|e| format!("ROLLBACK failed: {e}"))?;
         }
         TxnConnection::Mysql(None) => return Ok(()),
+        TxnConnection::Tibero(tx) => tx.rollback().await.map_err(|e| format!("ROLLBACK failed: {e}"))?,
         TxnConnection::Agent { client, .. } => {
             let mut locked = client.lock().await;
             match locked.rollback_manual_transaction::<serde_json::Value>().await {
@@ -9067,6 +9094,7 @@ pub async fn commit_manual_transaction(state: &AppState, txn_session_id: &str) -
             conn.query_drop("COMMIT").await.map_err(|e| format!("COMMIT failed: {e}"))?;
         }
         TxnConnection::Mysql(None) => return Err(MANUAL_TRANSACTION_SESSION_NOT_FOUND_ERROR.to_string()),
+        TxnConnection::Tibero(tx) => tx.commit().await.map_err(|e| format!("COMMIT failed: {e}"))?,
         TxnConnection::Agent { client, .. } => {
             let mut locked = client.lock().await;
             locked

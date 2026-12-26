@@ -12,8 +12,6 @@ node_modules
 openspec/
 .zcode/
 .mcp.json
-AGENTS.md
-CLAUDE.md
 
 # Build output
 dist/
@@ -60,6 +58,7 @@ Thumbs.db
 # GitHub (keep workflows)
 .github/*
 !.github/CODEOWNERS
+!.github/README.md
 !.github/FUNDING.yml
 !.github/workflows/
 !.github/scripts/
@@ -115,3 +114,7 @@ dbx-devtest-connections.json
 # Kylin 兼容构建产物
 dist-kylin/
 spark-paimon-merge.bundle
+
+# Proprietary reference material; keep it local.
+/docs/thoptera/references/
+/docs/thoptera/screenshots/

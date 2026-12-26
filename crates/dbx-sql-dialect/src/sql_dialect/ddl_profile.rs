@@ -874,7 +874,7 @@ pub fn profile_for(db_type: DatabaseType) -> DdlDialectProfile {
         // the Oracle clause spelling everywhere: `ADD (…)` / `MODIFY (….)`, and `DEFAULT`
         // ahead of `NOT NULL`. The remaining family members keep the previous spellings
         // until their own grammar is verified against a real instance.
-        Oracle | OceanbaseOracle => {
+        Oracle | Tibero | OceanbaseOracle => {
             let mut profile = oracle_family(db_type);
             profile.add_column_uses_column_keyword = false;
             profile.parenthesized_alter_column_clause = true;

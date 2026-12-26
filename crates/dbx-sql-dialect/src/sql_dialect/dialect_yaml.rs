@@ -844,6 +844,33 @@ impl DialectYaml {
                     ..Default::default()
                 },
             ),
+            DialectKind::Tibero => (
+                vec![
+                    DialectVersion { version: "7".to_string(), status: "RECOMMENDED".to_string() },
+                    DialectVersion { version: "6".to_string(), status: "COMPATIBLE".to_string() },
+                ],
+                DdlCapabilitiesYaml {
+                    rename_column: true,
+                    alter_column_type: true,
+                    comment: true,
+                    create_index: true,
+                    drop_index: true,
+                    rebuild_index: true,
+                    index_type: true,
+                    truncate_table: true,
+                    create_trigger: true,
+                    drop_trigger: true,
+                    create_function: true,
+                    drop_function: true,
+                    create_sequence: true,
+                    drop_sequence: true,
+                    grant_revoke: true,
+                    if_not_exists: true,
+                    temporary_table: true,
+                    identity_columns: true,
+                    ..Default::default()
+                },
+            ),
             DialectKind::H2 => (
                 vec![DialectVersion { version: "2".to_string(), status: "RECOMMENDED".to_string() }],
                 DdlCapabilitiesYaml {
@@ -913,6 +940,11 @@ impl DialectYaml {
                 case_sensitive: true,
                 max_length: desc.max_identifier_length,
             },
+            DialectKind::Tibero => IdentifierRules {
+                quote_char: "\"".to_string(),
+                case_sensitive: false,
+                max_length: desc.max_identifier_length,
+            },
             _ => IdentifierRules { quote_char: "\"".to_string(), case_sensitive: false, max_length: 128 },
         };
 
@@ -954,6 +986,7 @@ fn kind_name(kind: DialectKind) -> String {
         DialectKind::DuckDb => "DuckDB",
         DialectKind::SqlServer => "SQL Server",
         DialectKind::Oracle => "Oracle",
+        DialectKind::Tibero => "Tibero",
         DialectKind::H2 => "H2",
         DialectKind::ClickHouse => "ClickHouse",
         DialectKind::ManticoreSearch => "ManticoreSearch",

@@ -30,9 +30,9 @@ use crate::sql::{
 use crate::types::{
     is_opaque_aggregate_state_type, ColumnInfo, ColumnMetadataCapabilities, CompletionAssistantCandidate,
     CompletionAssistantCandidateKind, CompletionAssistantMatchMode, CompletionAssistantObjectKind,
-    CompletionAssistantRequest, CompletionAssistantResponse, DatabaseInfo, DatabaseStorageInfo, ForeignKeyInfo,
-    IndexInfo, LargeValueCell, ObjectInfo, ObjectStatistics, OriginalKeyCell, PartitionInfo, QueryMessage, QueryResult,
-    SpatialColumnBuilder, TableInfo, TriggerInfo,
+    CompletionAssistantRequest, CompletionAssistantResponse, ConstraintInfo, DatabaseInfo, DatabaseStorageInfo,
+    ForeignKeyInfo, IndexInfo, LargeValueCell, ObjectInfo, ObjectStatistics, OriginalKeyCell, PartitionInfo,
+    QueryMessage, QueryResult, SpatialColumnBuilder, TableInfo, TriggerInfo,
 };
 use dbx_types::metadata_filter::{table_name_filter_matches, TableNameFilter};
 
@@ -6002,6 +6002,66 @@ async fn query_routine_rows(
         }
     }
     Err(last_error.unwrap_or_else(|| "Routine metadata returned no result".to_string()))
+}
+
+/// Checks of a table. MariaDB names the table of a check, MySQL keeps check names unique in
+/// a database and says whether a check is enforced.
+fn list_check_constraints_sql(database: &str, table: &str, mariadb: bool, no_backslash_escapes: bool) -> String {
+    let quote = |value| quote_value_for_sql_mode(value, no_backslash_escapes);
+    let (db, table) = (quote(database), quote(table));
+    if mariadb {
+        // A check written with a column has the column's name and changes with the column.
+        return format!(
+            "SELECT CONSTRAINT_NAME, CHECK_CLAUSE, 'YES' AS ENFORCED FROM information_schema.CHECK_CONSTRAINTS \
+             WHERE CONSTRAINT_SCHEMA = {db} AND TABLE_NAME = {table} AND LEVEL = 'Table' ORDER BY CONSTRAINT_NAME"
+        );
+    }
+    format!(
+        "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE, t.ENFORCED FROM information_schema.TABLE_CONSTRAINTS t \
+         JOIN information_schema.CHECK_CONSTRAINTS c \
+         ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
+         WHERE t.TABLE_SCHEMA = {db} AND t.TABLE_NAME = {table} AND t.CONSTRAINT_TYPE = 'CHECK' \
+         ORDER BY c.CONSTRAINT_NAME"
+    )
+}
+
+/// The checks of a table; empty for a server that has none yet (before MySQL 8.0.16 and
+/// MariaDB 10.2.22).
+pub async fn list_check_constraints(
+    pool: &MySqlPool,
+    database: &str,
+    table: &str,
+) -> Result<Vec<ConstraintInfo>, String> {
+    let mut conn = get_conn_with_health_check(pool).await?;
+    let version: Option<String> = conn.query_first("SELECT VERSION()").await.map_err(|error| error.to_string())?;
+    let mariadb = version.is_some_and(|version| parse_mariadb_version(&version).is_some());
+    let sql = list_check_constraints_sql(database, table, mariadb, conn_uses_no_backslash_escapes(&conn));
+    let rows: Vec<mysql_async::Row> = match conn.query(sql).await {
+        Ok(rows) => rows,
+        // ER_UNKNOWN_TABLE and ER_BAD_FIELD_ERROR: the server is older than the view or its columns.
+        Err(mysql_async::Error::Server(error)) if matches!(error.code, 1109 | 1054) => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(rows
+        .iter()
+        .map(|row| ConstraintInfo {
+            name: get_str_by_name(row, "CONSTRAINT_NAME"),
+            constraint_type: "CHECK".to_string(),
+            definition: get_str_by_name(row, "CHECK_CLAUSE"),
+            columns: Vec::new(),
+            ref_schema: None,
+            ref_table: None,
+            ref_columns: Vec::new(),
+            match_type: None,
+            on_update: None,
+            on_delete: None,
+            deferrable: None,
+            initially_deferred: None,
+            enabled: Some(get_str_by_name(row, "ENFORCED") != "NO"),
+            valid: None,
+            oracle_metadata: None,
+        })
+        .collect())
 }
 
 fn list_completion_triggers_sql(database: &str) -> String {

@@ -98,6 +98,7 @@ pub async fn get_agent_explain_info_core_with_execution_id(
     }
 
     enum ExplainTarget {
+        Tibero(crate::db::tibero::TiberoClient),
         Agent(std::sync::Arc<crate::db::agent_driver::PooledAgentClient>),
         External {
             config: std::sync::Arc<ConnectionConfig>,
@@ -110,6 +111,7 @@ pub async fn get_agent_explain_info_core_with_execution_id(
         let pool = pool_handle.as_ref().ok_or_else(|| "Connection not found".to_string())?;
         match pool {
             PoolKind::Agent(client) => ExplainTarget::Agent(client.clone()),
+            PoolKind::Tibero(client) => ExplainTarget::Tibero(client.clone()),
             PoolKind::ExternalDriver { config, session, .. } => {
                 ExplainTarget::External { config: config.clone(), session: session.clone() }
             }
@@ -125,6 +127,10 @@ pub async fn get_agent_explain_info_core_with_execution_id(
         "mode": mode,
     });
     let result: Value = match target {
+        ExplainTarget::Tibero(client) => {
+            let timeout = (timeout_secs > 0).then(|| Duration::from_secs(timeout_secs));
+            return crate::db::tibero::explain_query(&client, sql, timeout).await;
+        }
         ExplainTarget::Agent(client) => {
             let mut client = match cancel_token.as_ref() {
                 Some(token) => tokio::select! {

@@ -55,6 +55,7 @@ COPY crates/dbx-driver-mysql/Cargo.toml crates/dbx-driver-mysql/
 COPY crates/dbx-driver-postgres/Cargo.toml crates/dbx-driver-postgres/
 COPY crates/dbx-driver-redis/Cargo.toml crates/dbx-driver-redis/
 COPY crates/dbx-driver-sqlserver/Cargo.toml crates/dbx-driver-sqlserver/
+COPY crates/dbx-driver-tibero/Cargo.toml crates/dbx-driver-tibero/
 COPY crates/dbx-drivers/Cargo.toml crates/dbx-drivers/
 COPY crates/dbx-sqlite-worker/Cargo.toml crates/dbx-sqlite-worker/
 COPY crates/dbx-web/Cargo.toml crates/dbx-web/
@@ -63,13 +64,14 @@ COPY crates/dbx-cli/Cargo.toml crates/dbx-cli/
 COPY crates/dbx-tauri-consul/Cargo.toml crates/dbx-tauri-consul/
 COPY crates/dbx-tauri-schema/Cargo.toml crates/dbx-tauri-schema/
 COPY src-tauri/Cargo.toml src-tauri/
+COPY apps/native-desktop/Cargo.toml apps/native-desktop/
 # Copy every vendored crate: root Cargo.toml [patch.crates-io] points at
 # vendor/{ctor,rumqttc,dirs-sys,pageant,wry}; omitting any breaks the offline build.
 COPY vendor/ vendor/
 RUN for crate in dbx-platform dbx-types dbx-sql dbx-sql-core dbx-sql-data dbx-sql-dialect dbx-sql-schema \
       dbx-formats dbx-ai-provider dbx-plugin-runtime dbx-driver-agent dbx-driver-support \
       dbx-driver-elasticsearch dbx-driver-mongodb dbx-driver-mysql dbx-driver-postgres \
-      dbx-driver-redis dbx-driver-sqlserver dbx-drivers dbx-sqlite-worker dbx-tauri-consul dbx-tauri-schema; do \
+      dbx-driver-redis dbx-driver-sqlserver dbx-driver-tibero dbx-drivers dbx-sqlite-worker dbx-tauri-consul dbx-tauri-schema; do \
       mkdir -p "crates/$crate/src" && printf "" > "crates/$crate/src/lib.rs"; \
     done \
     && echo 'fn main() {}' > crates/dbx-sqlite-worker/src/main.rs
@@ -77,7 +79,8 @@ RUN mkdir -p crates/dbx-core/src && echo '' > crates/dbx-core/src/lib.rs \
     && mkdir -p crates/dbx-web/src && echo 'fn main() {}' > crates/dbx-web/src/main.rs \
     && mkdir -p crates/dbx-mcp/src && echo '' > crates/dbx-mcp/src/lib.rs && echo 'fn main() {}' > crates/dbx-mcp/src/main.rs \
     && mkdir -p crates/dbx-cli/src && echo 'fn main() {}' > crates/dbx-cli/src/main.rs \
-    && mkdir -p src-tauri/src && echo 'fn main() {}' > src-tauri/src/main.rs && echo 'pub fn run() {}' > src-tauri/src/lib.rs
+    && mkdir -p src-tauri/src && echo 'fn main() {}' > src-tauri/src/main.rs && echo 'pub fn run() {}' > src-tauri/src/lib.rs \
+    && mkdir -p apps/native-desktop/src apps/native-desktop/tests && echo 'fn main() {}' > apps/native-desktop/src/main.rs && echo 'fn main() {}' > apps/native-desktop/tests/visual.rs
 
 COPY src-tauri/build.rs src-tauri/
 COPY src-tauri/tauri.conf.json src-tauri/

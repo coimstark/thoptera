@@ -1491,6 +1491,7 @@ impl ConnectionConfig {
                 format!("{scheme}://{host}:{port}")
             }
             DatabaseType::Oracle => format!("oracle://{host}:{port}{db_part}"),
+            DatabaseType::Tibero => format!("tibero://{host}:{port}{db_part}"),
             DatabaseType::Elasticsearch
             | DatabaseType::Easysearch
             | DatabaseType::Solr
@@ -1682,6 +1683,9 @@ impl ConnectionConfig {
             }
             DatabaseType::Oracle => {
                 format!("oracle://{}:{}@{host}:{port}{db_part}", username, password)
+            }
+            DatabaseType::Tibero => {
+                format!("tibero://{}:{}@{host}:{port}{db_part}", username, password)
             }
             DatabaseType::Elasticsearch
             | DatabaseType::Easysearch
@@ -1910,6 +1914,86 @@ impl ConnectionConfig {
             format!("spanner://{host}:{port}/{path}")
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TiberoConnectionSettings {
+    #[serde(default, alias = "dsn_alias", skip_serializing_if = "Option::is_none")]
+    pub dsn_alias: Option<String>,
+    #[serde(default, alias = "dsn_file", skip_serializing_if = "Option::is_none")]
+    pub dsn_file: Option<String>,
+    #[serde(default, alias = "native_lib_dir", skip_serializing_if = "Option::is_none")]
+    pub native_lib_dir: Option<String>,
+    /// SSH destination of the computer that runs the external Tibero driver. Only from the
+    /// saved settings, never from URL parameters.
+    #[serde(default, alias = "driver_host", skip_serializing_if = "Option::is_none")]
+    pub driver_host: Option<String>,
+}
+
+fn trim_non_empty(value: Option<&str>) -> Option<String> {
+    value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn extract_url_param(url_params: Option<&str>, keys: &[&str]) -> Option<String> {
+    let raw = url_params?.trim().trim_start_matches('?');
+    for pair in raw.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if keys.iter().any(|candidate| candidate.eq_ignore_ascii_case(k.trim())) {
+            let decoded = percent_decode_str(v).decode_utf8_lossy();
+            let trimmed = decoded.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+impl ConnectionConfig {
+    /// Extracts Tibero native connection settings from `external_config` with
+    /// query-parameter fallback (`url_params`) so existing `ConnectionConfig`
+    /// struct literals remain unchanged.
+    pub fn tibero_settings(&self) -> TiberoConnectionSettings {
+        let mut settings = self
+            .external_config
+            .as_ref()
+            .and_then(|value| {
+                value
+                    .get("tibero")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<TiberoConnectionSettings>(v).ok())
+                    .or_else(|| serde_json::from_value::<TiberoConnectionSettings>(value.clone()).ok())
+            })
+            .unwrap_or_default();
+        settings.dsn_alias = trim_non_empty(settings.dsn_alias.as_deref())
+            .or_else(|| extract_url_param(self.url_params.as_deref(), &["dsnAlias", "dsn_alias", "alias"]));
+        settings.dsn_file = trim_non_empty(settings.dsn_file.as_deref())
+            .or_else(|| extract_url_param(self.url_params.as_deref(), &["dsnFile", "dsn_file", "tbDsnFile"]));
+        settings.native_lib_dir = trim_non_empty(settings.native_lib_dir.as_deref())
+            .or_else(|| extract_url_param(self.url_params.as_deref(), &["nativeLibDir", "native_lib_dir"]));
+        settings.driver_host = trim_non_empty(settings.driver_host.as_deref());
+        settings
+    }
+
+    /// Merges typed Tibero settings into `external_config` without clobbering unrelated keys.
+    pub fn set_tibero_settings(&mut self, settings: &TiberoConnectionSettings) {
+        let cleaned = TiberoConnectionSettings {
+            dsn_alias: trim_non_empty(settings.dsn_alias.as_deref()),
+            dsn_file: trim_non_empty(settings.dsn_file.as_deref()),
+            native_lib_dir: trim_non_empty(settings.native_lib_dir.as_deref()),
+            driver_host: trim_non_empty(settings.driver_host.as_deref()),
+        };
+        let mut ext = self.external_config.as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
+        if cleaned == TiberoConnectionSettings::default() {
+            ext.remove("tibero");
+        } else if let Ok(val) = serde_json::to_value(&cleaned) {
+            ext.insert("tibero".to_string(), val);
+        }
+        self.external_config = if ext.is_empty() { None } else { Some(Value::Object(ext)) };
+    }
 
     pub fn sqlserver_port_explicit(&self) -> bool {
         if self.db_type != DatabaseType::SqlServer {
@@ -2058,7 +2142,8 @@ fn redis_url_params_enable_insecure(params: Option<&str>) -> bool {
     })
 }
 
-fn sqlserver_url_param_parts(params: Option<&str>) -> Vec<(Option<char>, &str)> {
+/// The parameters with the separator in front of each. Braces may contain separators.
+pub fn sqlserver_url_param_parts(params: Option<&str>) -> Vec<(Option<char>, &str)> {
     let source = params.unwrap_or("").trim().trim_start_matches('?');
     let mut parts = Vec::new();
     let mut separator = None;
@@ -2330,6 +2415,18 @@ fn mysql_url_param_value_is_true(value: &str) -> bool {
     matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
 }
 
+/// `Some(true)` when an `ssl-mode` also checks the host name, `Some(false)` when it only checks
+/// the authority, `None` for any other parameter or mode.
+fn mysql_verified_tls_mode(part: &str) -> Option<bool> {
+    let (_, mode) =
+        part.split_once('=').filter(|_| url_param_key_is(part, "ssl-mode") || url_param_key_is(part, "sslmode"))?;
+    match mode.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "verify_ca" => Some(false),
+        "verify_identity" | "verify_full" => Some(true),
+        _ => None,
+    }
+}
+
 fn normalize_mysql_url_params(value: &str, force_tls: bool, accept_invalid_certs: bool) -> String {
     let value = value.trim_start_matches('?');
     let mut parts: Vec<String> = value.split('&').filter(|part| !part.is_empty()).map(str::to_string).collect();
@@ -2370,6 +2467,8 @@ fn normalize_mysql_url_params(value: &str, force_tls: bool, accept_invalid_certs
     }
 
     if force_tls {
+        // The mode names both the encryption and the certificate check. The check must survive.
+        let verify = parts.iter().find_map(|part| mysql_verified_tls_mode(part));
         parts.retain(|part| {
             !url_param_key_is(part, "ssl-mode")
                 && !url_param_key_is(part, "sslmode")
@@ -2381,6 +2480,10 @@ fn normalize_mysql_url_params(value: &str, force_tls: bool, accept_invalid_certs
             parts.retain(|part| !url_param_key_is(part, "verify_ca") && !url_param_key_is(part, "verify_identity"));
             parts.push("verify_ca=true".to_string());
             parts.push("verify_identity=true".to_string());
+        } else if let Some(identity) = verify {
+            parts.retain(|part| !url_param_key_is(part, "verify_ca") && !url_param_key_is(part, "verify_identity"));
+            parts.push("verify_ca=true".to_string());
+            parts.push(format!("verify_identity={identity}"));
         } else {
             if accept_invalid_certs && !parts.iter().any(|part| url_param_key_is(part, "verify_ca")) {
                 parts.push("verify_ca=false".to_string());
@@ -4885,6 +4988,26 @@ mod tests {
             config.connection_url(),
             "mysql://root:secret@10.1.2.3:2883/test?require_ssl=true&verify_ca=false&verify_identity=false&charset=utf8mb4"
         );
+    }
+
+    #[test]
+    fn mysql_tls_switch_keeps_the_requested_certificate_check() {
+        for (mode, identity) in [("verify_ca", false), ("verify_identity", true), ("VERIFY-FULL", true)] {
+            for ssl in [true, false] {
+                let mut config = mysql_config("root", "secret", Some("test"));
+                config.ssl = ssl;
+                config.url_params = Some(format!("verify_identity=false&ssl-mode={mode}"));
+                if !ssl && mode == "VERIFY-FULL" {
+                    continue; // Not a MySQL mode, so it does not switch TLS on by itself.
+                }
+                assert_eq!(
+                    config.connection_url(),
+                    format!(
+                        "mysql://root:secret@10.1.2.3:2883/test?require_ssl=true&verify_ca=true&verify_identity={identity}&charset=utf8mb4"
+                    )
+                );
+            }
+        }
     }
 
     #[test]

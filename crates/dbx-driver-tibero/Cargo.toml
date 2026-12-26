@@ -1,0 +1,25 @@
+[package]
+name = "dbx-driver-tibero"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+dbx-driver-agent = { path = "../dbx-driver-agent" }
+dbx-driver-support = { path = "../dbx-driver-support" }
+dbx-sql-core = { path = "../dbx-sql-core" }
+dbx-types = { path = "../dbx-types", default-features = false }
+futures-util = "0.3"
+hex = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_order"] }
+# The owner's SDK. It is an ordinary crate; the path is dropped once 0.4 is on crates.io.
+tibero = { version = "0.4.0", git = "https://github.com/coimstark/tibero-rs" }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7" }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -19,6 +19,7 @@ pub(in crate::schema) async fn list_databases(
         PoolKind::Postgres(p) => db::postgres::list_databases(p).await,
         PoolKind::Sqlite(p) => db::sqlite::list_databases(p).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::list_databases(client).await,
+        PoolKind::Tibero(client) => db::tibero::list_databases(client).await,
         PoolKind::HBase(client) => db::hbase_driver::list_namespaces(client).await,
         PoolKind::Turso(client) => db::turso_driver::list_databases(client).await,
         _ => Ok(vec![]),
@@ -29,6 +30,7 @@ pub(in crate::schema) async fn list_schemas(pool: &PoolKind) -> Result<Vec<Strin
     match pool {
         PoolKind::Mysql(p, mode) if *mode == MysqlMode::OceanBaseOracle => db::ob_oracle::list_schemas(p).await,
         PoolKind::Postgres(p) => db::postgres::list_schemas(p).await,
+        PoolKind::Tibero(client) => db::tibero::list_schemas(client).await,
         _ => Ok(vec![]),
     }
 }
@@ -60,6 +62,7 @@ pub(in crate::schema) async fn list_tables(
         PoolKind::Postgres(p) => db::postgres::list_tables(p, schema).await,
         PoolKind::Sqlite(p) => db::sqlite::list_tables(p, schema).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::list_tables(client, schema).await,
+        PoolKind::Tibero(client) => db::tibero::list_tables(client, schema, None).await,
         PoolKind::Turso(client) => db::turso_driver::list_tables(client, schema).await,
         PoolKind::MongoDb(client) => db::mongo_driver::list_collections(client, database)
             .await
@@ -113,6 +116,7 @@ pub(in crate::schema) async fn list_objects(
             db::cloudberry::list_objects(p, schema).await.map(Some)
         }
         PoolKind::Postgres(p) => db::postgres::list_objects(p, schema, true, true, false).await.map(Some),
+        PoolKind::Tibero(client) => db::tibero::list_objects(client, schema).await.map(Some),
         _ => Ok(None),
     }
 }
@@ -137,6 +141,7 @@ pub(in crate::schema) async fn list_completion_objects(
             db::cloudberry::list_objects(p, schema).await.map(Some)
         }
         PoolKind::Postgres(p) => db::postgres::list_objects(p, schema, true, true, false).await.map(Some),
+        PoolKind::Tibero(client) => db::tibero::list_objects(client, schema).await.map(Some),
         _ => Ok(None),
     }
 }
@@ -167,6 +172,7 @@ pub(in crate::schema) async fn get_columns(
         PoolKind::Postgres(p) => db::postgres::get_columns(p, schema, table).await,
         PoolKind::Sqlite(p) => db::sqlite::get_columns(p, schema, table).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::get_columns(client, schema, table).await,
+        PoolKind::Tibero(client) => db::tibero::get_columns(client, schema, table).await,
         PoolKind::Turso(client) => db::turso_driver::get_columns(client, schema, table).await,
         PoolKind::Elasticsearch(client) => db::elasticsearch_driver::get_columns(client, table).await,
         PoolKind::Easysearch(client) => db::easysearch_driver::get_columns(client, table).await,
@@ -206,6 +212,7 @@ pub(in crate::schema) async fn list_indexes(
         PoolKind::Postgres(p) => db::postgres::list_indexes(p, schema, table).await,
         PoolKind::Sqlite(p) => db::sqlite::list_indexes(p, schema, table).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::list_indexes(client, schema, table).await,
+        PoolKind::Tibero(client) => db::tibero::list_indexes(client, schema, table).await,
         PoolKind::Turso(client) => db::turso_driver::list_indexes(client, schema, table).await,
         PoolKind::MongoDb(client) => db::mongo_driver::list_indexes(client, database, table).await,
         PoolKind::ClickHouse(client) => {
@@ -228,6 +235,7 @@ pub(in crate::schema) async fn list_foreign_keys(
         PoolKind::Postgres(p) => db::postgres::list_foreign_keys(p, schema, table).await,
         PoolKind::Sqlite(p) => db::sqlite::list_foreign_keys(p, schema, table).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::list_foreign_keys(client, schema, table).await,
+        PoolKind::Tibero(client) => db::tibero::list_foreign_keys(client, schema, table).await,
         PoolKind::Turso(client) => db::turso_driver::list_foreign_keys(client, schema, table).await,
         _ => Ok(vec![]),
     }
@@ -246,6 +254,7 @@ pub(in crate::schema) async fn list_triggers(
         PoolKind::Postgres(p) => db::postgres::list_triggers(p, schema, table).await,
         PoolKind::Sqlite(p) => db::sqlite::list_triggers(p, schema, table).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::list_triggers(client, schema, table).await,
+        PoolKind::Tibero(client) => db::tibero::list_triggers(client, schema, table).await,
         PoolKind::Turso(client) => db::turso_driver::list_triggers(client, schema, table).await,
         _ => Ok(vec![]),
     }
@@ -280,6 +289,7 @@ pub(in crate::schema) async fn table_ddl(
         PoolKind::Postgres(p) => super::super::pg_ddl(p, schema, table).await,
         PoolKind::Sqlite(p) => super::super::sqlite_ddl(p, schema, table).await,
         PoolKind::Rqlite(client) => db::rqlite_driver::table_ddl(client, table).await,
+        PoolKind::Tibero(client) => db::tibero::get_object_source(client, schema, table, "TABLE").await,
         PoolKind::Turso(client) => db::turso_driver::table_ddl(client, table).await,
         _ => Err("DDL not supported for this database type".to_string()),
     }
@@ -316,6 +326,24 @@ pub(in crate::schema) async fn object_source(
         }
         PoolKind::Rqlite(client) => {
             db::rqlite_driver::object_source(client, name, object_type).await.map(|source| Some(source.source))
+        }
+        PoolKind::Tibero(client) => {
+            let kind = match object_type {
+                db::ObjectSourceKind::View => "VIEW",
+                db::ObjectSourceKind::MaterializedView => "MATERIALIZED VIEW",
+                db::ObjectSourceKind::Procedure => "PROCEDURE",
+                db::ObjectSourceKind::Function => "FUNCTION",
+                db::ObjectSourceKind::Trigger => "TRIGGER",
+                db::ObjectSourceKind::Event => "EVENT",
+                db::ObjectSourceKind::Sequence => "SEQUENCE",
+                db::ObjectSourceKind::Synonym => "SYNONYM",
+                db::ObjectSourceKind::Job => "JOB",
+                db::ObjectSourceKind::Package => "PACKAGE",
+                db::ObjectSourceKind::PackageBody => "PACKAGE BODY",
+                db::ObjectSourceKind::Type => "TYPE",
+                db::ObjectSourceKind::TypeBody => "TYPE BODY",
+            };
+            db::tibero::get_object_source(client, schema, name, kind).await.map(Some)
         }
         PoolKind::Turso(client) => {
             db::turso_driver::object_source(client, name, object_type).await.map(|source| Some(source.source))

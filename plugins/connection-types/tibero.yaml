@@ -1,0 +1,39 @@
+schemaVersion: 1
+order: 810
+dbType: tibero
+compareModes: [schema, data]
+transferSupportLevel: family-compatible
+transferObjectFamily: oracle
+rustVariant: Tibero
+label: Tibero
+dialect: Tibero
+runtimeMode: native
+mcpMode: direct
+singleConnectionPool: false
+metadataConnectionScoped: false
+skipTcpProbe: true
+defaultPort: 8629
+traits:
+  schemaAware: true
+  singleDatabase: true
+  clearableQuerySchema: true
+  fetchFirst: true
+  diagramSql: true
+supportLevel: operate
+capabilities:
+  queryExecution: true
+  metadataBrowse: true
+  objectBrowser: true
+  objectSource: true
+  schemaSearch: true
+  diagram: true
+  tableDataEdit: true
+  tableStructureEdit: true
+  tableImport: true
+  dataTransfer: true
+  sqlFileExecution: true
+  databaseCreate: false
+  fieldLineage: true
+  sqlExplain: true
+  userAdmin: false
+  driverManagement: false

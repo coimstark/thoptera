@@ -26,6 +26,7 @@ dbx-driver-mysql = { path = "../dbx-driver-mysql" }
 dbx-driver-postgres = { path = "../dbx-driver-postgres" }
 dbx-driver-redis = { path = "../dbx-driver-redis" }
 dbx-driver-sqlserver = { path = "../dbx-driver-sqlserver" }
+dbx-driver-tibero = { path = "../dbx-driver-tibero" }
 dbx-types = { path = "../dbx-types", default-features = false }
 dbx-sql-core = { path = "../dbx-sql-core" }
 dbx-sql-data = { path = "../dbx-sql-data" }

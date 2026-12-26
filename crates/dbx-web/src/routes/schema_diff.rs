@@ -36,6 +36,7 @@ pub async fn generate_schema_sync_plan(
             || !matches!(
                 req.database_type,
                 dbx_core::models::connection::DatabaseType::Oracle
+                    | dbx_core::models::connection::DatabaseType::Tibero
                     | dbx_core::models::connection::DatabaseType::OceanbaseOracle
             )
         {

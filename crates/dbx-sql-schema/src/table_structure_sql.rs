@@ -1,5 +1,10 @@
 mod alter_dialect;
 pub use alter_dialect::StarRocksAlterOptions;
+mod check_constraints;
+pub use check_constraints::{
+    build_check_constraint_change_sql, check_constraint_replacement_is_two_steps, parse_check_condition,
+    supports_check_constraint_changes, CheckCondition, CheckConstraintChange, CheckConstraintDraft,
+};
 mod column_alter;
 mod column_format;
 mod columns;

@@ -68,7 +68,7 @@ pub(super) async fn prepare_table_ddl(
     };
     let rebuild = request.drop_target_before_create;
     // Every column reference below (CREATE TABLE, keys) uses the target-side names.
-    let target_columns = request.target_columns(columns);
+    let target_columns = request.target_columns(table, columns);
     let columns = target_columns.as_slice();
 
     let foreign_keys = if let Some(foreign_keys) = known_foreign_keys.get(table) {
@@ -120,7 +120,7 @@ pub(super) async fn prepare_table_ddl(
         target_db_type,
         source_driver_profile.as_deref(),
         target_driver_profile.as_deref(),
-        target_table == table && request.preserves_column_names(),
+        target_table == table && request.preserves_column_names(table),
     ) && (request.quote_target_column_names
         || !matches!(target_db_type, DatabaseType::Gaussdb | DatabaseType::OpenGauss));
     let effective_strip_not_null = request.strip_not_null
@@ -356,7 +356,7 @@ pub(super) async fn prepare_table_ddl(
             .map(|(name, _)| name.to_string())
             .collect();
         deferred_fk_alters =
-            generate_mysql_foreign_key_alter_statements(&foreign_keys, request, target_table, target_db_type);
+            generate_mysql_foreign_key_alter_statements(&foreign_keys, request, table, target_table, target_db_type);
     }
 
     let source_evidence = source_columns.map(|columns| {

@@ -1,0 +1,22 @@
+pub type UiFn = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+pub type UiFn1<A> = std::rc::Rc<dyn Fn(A, &mut gpui_kit::Window, &mut gpui_kit::App)>;
+pub type UiFn2<A, B> = std::rc::Rc<dyn Fn(A, B, &mut gpui_kit::Window, &mut gpui_kit::App)>;
+pub type UiFn3<A, B, C> = std::rc::Rc<dyn Fn(A, B, C, &mut gpui_kit::Window, &mut gpui_kit::App)>;
+
+pub mod administration;
+pub mod assistant;
+pub mod backup;
+pub mod connections;
+pub mod data_grid;
+pub mod diagrams;
+pub mod explorer;
+pub mod info_pane;
+pub mod messaging;
+pub mod monitoring;
+pub mod nosql;
+pub mod objects;
+pub mod plugins;
+pub mod query;
+pub mod schema;
+pub mod settings;
+pub mod transfer;

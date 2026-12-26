@@ -552,6 +552,7 @@ fn wrap_conditional_check(sql: &str, db_type: DatabaseType) -> String {
             }
             DatabaseType::Oracle
             | DatabaseType::Dameng
+            | DatabaseType::Tibero
             | DatabaseType::OceanbaseOracle
             | DatabaseType::Yashandb
             | DatabaseType::Xugu

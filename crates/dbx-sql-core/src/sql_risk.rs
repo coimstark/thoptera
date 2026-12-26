@@ -1234,7 +1234,7 @@ pub fn prove_read_only_for_database(sql: &str, database_type: DatabaseType) -> R
         DatabaseType::Postgres | DatabaseType::Gaussdb | DatabaseType::OpenGauss | DatabaseType::Kingbase => {
             prove_read_only_statement(sql, "postgres", POSTGRES_PROOF_SAFE_FUNCTIONS)
         }
-        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng => {
+        DatabaseType::Oracle | DatabaseType::Tibero | DatabaseType::OceanbaseOracle | DatabaseType::Dameng => {
             prove_oracle_like_read_only_statement(sql, database_type)
         }
         _ => ReadProof::Unproven,
@@ -1381,7 +1381,7 @@ fn prove_oracle_like_read_only_statement(sql: &str, database_type: DatabaseType)
         // Dameng has no such history — this proof is its first read-only
         // classifier — so an unparseable Dameng statement stays Unproven (fail
         // closed) instead of inheriting Oracle's legacy fallback.
-        return if database_type == DatabaseType::Dameng || lower.contains('(') {
+        return if matches!(database_type, DatabaseType::Dameng | DatabaseType::Tibero) || lower.contains('(') {
             ReadProof::Unproven
         } else {
             ReadProof::ProvenReadOnly

@@ -1907,7 +1907,10 @@ impl Default for DegradationChain {
 }
 
 fn uses_oracle_rownum_sampling(database_type: DatabaseType) -> bool {
-    matches!(database_type, DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng)
+    matches!(
+        database_type,
+        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng | DatabaseType::Tibero
+    )
 }
 
 fn build_limited_sampling_select_sql(

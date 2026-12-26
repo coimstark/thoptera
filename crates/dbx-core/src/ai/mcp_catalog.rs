@@ -117,6 +117,7 @@ const EXPLAIN_QUERY: McpCoverage = McpCoverage::Types(&[
     DatabaseType::Db2,
     DatabaseType::Xugu,
     DatabaseType::Questdb,
+    DatabaseType::Tibero,
 ]);
 
 // Both MCP backends implement these reads through MongoDB collection listing and field sampling.

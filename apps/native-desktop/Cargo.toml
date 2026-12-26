@@ -1,0 +1,83 @@
+[package]
+name = "thoptera-desktop"
+version = "0.1.0"
+description = "Thoptera — Native cross-platform database management workspace powered by DBX, GPUI, and PRISM UI"
+authors = ["COIM"]
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[[bin]]
+name = "thoptera"
+path = "src/main.rs"
+
+[[test]]
+name = "visual"
+harness = false
+
+[features]
+default = [
+    "duckdb-sidecar",
+    "dynamodb",
+    "mq-admin",
+    "sqlite-multiple-ciphers",
+    "system-fonts",
+    "os-keyring",
+    "sqlserver-native-attention",
+]
+duckdb-sidecar = ["dbx-core/duckdb-sidecar"]
+dynamodb = ["dbx-core/dynamodb"]
+mq-admin = ["dbx-core/mq-admin"]
+sqlite-sqlcipher = ["dbx-core/sqlite-sqlcipher"]
+sqlite-multiple-ciphers = ["dbx-core/sqlite-multiple-ciphers"]
+sqlite-bundled = ["dbx-core/sqlite-bundled"]
+system-fonts = ["dbx-core/system-fonts"]
+os-keyring = ["dbx-core/os-keyring"]
+sqlserver-native-attention = ["dbx-core/sqlserver-native-attention"]
+
+[dependencies]
+prism-ui = "0.4"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "tree-sitter-sql", "tree-sitter-markdown", "tree-sitter-yaml", "tree-sitter-diff"] }
+
+dbx-core = { path = "../../crates/dbx-core", default-features = false }
+dbx-types = { path = "../../crates/dbx-types", default-features = false }
+dbx-sql = { path = "../../crates/dbx-sql", default-features = false }
+dbx-drivers = { path = "../../crates/dbx-drivers", default-features = false }
+dbx-formats = { path = "../../crates/dbx-formats" }
+dbx-platform = { path = "../../crates/dbx-platform", default-features = false, features = ["host-prompts", "downloads"] }
+dbx-plugin-runtime = { path = "../../crates/dbx-plugin-runtime" }
+dbx-ai-provider = { path = "../../crates/dbx-ai-provider" }
+
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+futures = "0.3"
+rustls = { version = "0.23", features = ["aws-lc-rs"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_order"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "6"
+iana-time-zone = "0.1"
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rust-embed = "8"
+lsp-types = { version = "0.97", features = ["proposed"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+prism-visual = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+dbx-core = { path = "../../crates/dbx-core", default-features = false, features = ["test-support"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

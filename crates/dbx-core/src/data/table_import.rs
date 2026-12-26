@@ -1924,6 +1924,7 @@ fn sql_import_dialect_family(db_type: DatabaseType) -> SqlImportDialectFamily {
         db_type,
         DatabaseType::Oracle
             | DatabaseType::Dameng
+            | DatabaseType::Tibero
             | DatabaseType::OceanbaseOracle
             | DatabaseType::Yashandb
             | DatabaseType::Oscar
@@ -5918,6 +5919,7 @@ fn text_data_type(db_type: &DatabaseType) -> &'static str {
         DatabaseType::Oracle
         | DatabaseType::OceanbaseOracle
         | DatabaseType::Dameng
+        | DatabaseType::Tibero
         | DatabaseType::Db2
         | DatabaseType::Oscar => "CLOB",
         DatabaseType::ClickHouse => "String",
@@ -5934,7 +5936,9 @@ fn text_data_type(db_type: &DatabaseType) -> &'static str {
 fn integer_data_type(db_type: &DatabaseType) -> &'static str {
     match db_type {
         DatabaseType::Sqlite | DatabaseType::Rqlite | DatabaseType::Turso | DatabaseType::CloudflareD1 => "INTEGER",
-        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng => "NUMBER(19)",
+        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng | DatabaseType::Tibero => {
+            "NUMBER(19)"
+        }
         DatabaseType::ClickHouse => "Int64",
         _ => "BIGINT",
     }
@@ -5953,7 +5957,9 @@ fn decimal_data_type(db_type: &DatabaseType) -> &'static str {
         | DatabaseType::Vastbase => "DOUBLE PRECISION",
         DatabaseType::SqlServer => "FLOAT",
         DatabaseType::Sqlite | DatabaseType::Rqlite | DatabaseType::Turso | DatabaseType::CloudflareD1 => "REAL",
-        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng => "BINARY_DOUBLE",
+        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng | DatabaseType::Tibero => {
+            "BINARY_DOUBLE"
+        }
         DatabaseType::ClickHouse => "Float64",
         _ => "DOUBLE",
     }
@@ -5969,7 +5975,9 @@ fn boolean_data_type(db_type: &DatabaseType) -> &'static str {
         | DatabaseType::Databend => "TINYINT(1)",
         DatabaseType::SqlServer => "BIT",
         DatabaseType::Sqlite | DatabaseType::Rqlite | DatabaseType::Turso | DatabaseType::CloudflareD1 => "INTEGER",
-        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng => "NUMBER(1)",
+        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng | DatabaseType::Tibero => {
+            "NUMBER(1)"
+        }
         DatabaseType::ClickHouse => "UInt8",
         _ => "BOOLEAN",
     }

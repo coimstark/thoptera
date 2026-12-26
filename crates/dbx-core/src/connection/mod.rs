@@ -130,6 +130,7 @@ pub enum PoolKind {
     Postgres(deadpool_postgres::Pool),
     Sqlite(db::sqlite::SqliteHandle),
     Rqlite(db::rqlite_driver::RqliteClient),
+    Tibero(db::tibero::TiberoClient),
     Turso(db::turso_driver::TursoClient),
     CloudflareD1(db::cloudflare_d1_driver::CloudflareD1Client),
     Redis(Arc<db::redis_driver::RedisConnection>),
@@ -452,6 +453,8 @@ pub enum TxnConnection {
     /// A dedicated MySQL connection. Cancellation may consume and discard this
     /// connection instead of trying to reuse it after an interrupted result set.
     Mysql(Option<mysql_async::Conn>),
+    /// Owns its physical connection; dropping it rolls back.
+    Tibero(Box<db::tibero::TiberoTransaction>),
     /// Dedicated agent multi_session workload client with an open sticky TX.
     Agent {
         client: Arc<db::agent_driver::PooledAgentClient>,
@@ -4229,6 +4232,10 @@ impl AppState {
                 db::rqlite_driver::test_connection(&client, connect_timeout).await?;
                 PoolKind::Rqlite(client)
             }
+            DatabaseType::Tibero => {
+                let client = db::tibero::connect(&db_config, &host, port).await?;
+                PoolKind::Tibero(client)
+            }
             DatabaseType::Turso => {
                 let auth_token = if !db_config.password.is_empty() {
                     db_config.password.clone()
@@ -6569,6 +6576,16 @@ impl AppState {
                         }
                     }
                 }
+                PoolKind::Tibero(client) => {
+                    let client = client.clone();
+                    match db::tibero::test_connection(&client).await {
+                        Ok(()) => false,
+                        Err(err) => {
+                            log::warn!("Tibero connection pool '{pool_key}' is stale: {err}");
+                            true
+                        }
+                    }
+                }
                 PoolKind::Turso(client) => {
                     let client = client.clone();
                     let timeout = crate::db::connection_timeout();
@@ -8232,6 +8249,13 @@ impl AppState {
                         false
                     }
                 },
+                PoolKind::Tibero(client) => match db::tibero::test_connection(client).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("Tibero connection pool '{key}' is unhealthy: {e}");
+                        false
+                    }
+                },
                 PoolKind::Turso(client) => match db::turso_driver::test_connection(client, timeout).await {
                     Ok(()) => true,
                     Err(e) => {
@@ -8763,6 +8787,7 @@ enum KeepaliveTarget {
     Mysql(db::mysql::MySqlPool),
     Postgres(deadpool_postgres::Pool),
     Rqlite(db::rqlite_driver::RqliteClient),
+    Tibero(db::tibero::TiberoClient),
     Turso(db::turso_driver::TursoClient),
     MongoDb {
         client: mongodb::Client,
@@ -8934,6 +8959,7 @@ fn keepalive_target_from_pool(pool: &PoolKind, config: &ConnectionConfig) -> Opt
         PoolKind::Mysql(pool, _) => Some(KeepaliveTarget::Mysql(pool.clone())),
         PoolKind::Postgres(pool) => Some(KeepaliveTarget::Postgres(pool.clone())),
         PoolKind::Rqlite(client) => Some(KeepaliveTarget::Rqlite(client.clone())),
+        PoolKind::Tibero(client) => Some(KeepaliveTarget::Tibero(client.clone())),
         PoolKind::Turso(client) => Some(KeepaliveTarget::Turso(client.clone())),
         PoolKind::MongoDb(client) => Some(KeepaliveTarget::MongoDb {
             client: client.clone(),
@@ -8980,6 +9006,7 @@ async fn ping_keepalive_target(target: &mut KeepaliveTarget, timeout: Duration) 
         KeepaliveTarget::Rqlite(client) => {
             db::rqlite_driver::test_connection(client, timeout).await.map_err(Into::into)
         }
+        KeepaliveTarget::Tibero(client) => db::tibero::test_connection(client).await.map_err(Into::into),
         KeepaliveTarget::Turso(client) => db::turso_driver::test_connection(client, timeout).await.map_err(Into::into),
         KeepaliveTarget::MongoDb { client, database } => {
             db::mongo_driver::test_connection(client, timeout, database.as_deref()).await.map_err(Into::into)
@@ -9638,6 +9665,7 @@ fn clone_pool_kind(pool: &PoolKind) -> PoolKind {
         PoolKind::Postgres(p) => PoolKind::Postgres(p.clone()),
         PoolKind::Sqlite(p) => PoolKind::Sqlite(p.clone()),
         PoolKind::Rqlite(client) => PoolKind::Rqlite(client.clone()),
+        PoolKind::Tibero(client) => PoolKind::Tibero(client.clone()),
         PoolKind::Turso(client) => PoolKind::Turso(client.clone()),
         PoolKind::CloudflareD1(client) => PoolKind::CloudflareD1(client.clone()),
         #[cfg(feature = "duckdb-sidecar")]
@@ -9694,6 +9722,12 @@ async fn close_pool_kind_inner(pool: PoolKind, report_completion: bool) -> Resul
             pool.shutdown().await;
         }
         PoolKind::Rqlite(_) => {}
+        PoolKind::Tibero(client) => {
+            let result = db::tibero::close(&client).await;
+            if report_completion {
+                result?;
+            }
+        }
         PoolKind::Turso(_) => {}
         PoolKind::CloudflareD1(_) => {}
         PoolKind::Redis(conn) => {

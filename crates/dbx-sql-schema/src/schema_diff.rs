@@ -15942,6 +15942,7 @@ mod tests {
             DialectKind::Sqlite => Some(DatabaseType::Sqlite),
             DialectKind::SqlServer => Some(DatabaseType::SqlServer),
             DialectKind::Oracle => Some(DatabaseType::Oracle),
+            DialectKind::Tibero => Some(DatabaseType::Tibero),
             DialectKind::H2 => Some(DatabaseType::H2),
             DialectKind::ClickHouse => Some(DatabaseType::ClickHouse),
             DialectKind::DuckDb => Some(DatabaseType::DuckDb),

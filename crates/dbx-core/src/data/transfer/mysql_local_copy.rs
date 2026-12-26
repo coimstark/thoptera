@@ -30,7 +30,7 @@ pub(super) fn is_candidate(
         && !target_preexisting
         && !has_filter
         && !columns.is_empty()
-        && request.preserves_column_names()
+        && request.tables.iter().all(|table| request.preserves_column_names(table))
         && request.quote_target_column_names
 }
 

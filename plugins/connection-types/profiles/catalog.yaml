@@ -130,6 +130,13 @@ profiles:
     port: 1521
     user: system
     category: sql
+  - id: tibero
+    dbType: tibero
+    label: Tibero
+    icon: tibero
+    port: 8629
+    user: tibero
+    category: sql
   - id: elasticsearch
     dbType: elasticsearch
     label: Elasticsearch

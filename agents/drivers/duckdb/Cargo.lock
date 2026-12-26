@@ -1519,6 +1519,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbx-driver-tibero"
+version = "0.1.0"
+dependencies = [
+ "dbx-driver-agent",
+ "dbx-driver-support",
+ "dbx-sql-core",
+ "dbx-types",
+ "futures-util",
+ "hex",
+ "serde",
+ "serde_json",
+ "tibero",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "dbx-drivers"
 version = "0.1.0"
 dependencies = [
@@ -1535,6 +1554,7 @@ dependencies = [
  "dbx-driver-redis",
  "dbx-driver-sqlserver",
  "dbx-driver-support",
+ "dbx-driver-tibero",
  "dbx-platform",
  "dbx-sql-core",
  "dbx-sql-data",
@@ -3304,6 +3324,16 @@ dependencies = [
  "ureq",
  "vcpkg",
  "zip 9.10.1",
+]
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
 ]
 
 [[package]]
@@ -6115,6 +6145,26 @@ dependencies = [
  "tracing",
  "uuid",
  "winauth",
+]
+
+[[package]]
+name = "tibero"
+version = "0.4.0"
+source = "git+https://github.com/coimstark/tibero-rs#87b8a42db2344dfe70aa2cfafb415ef18c7f14f3"
+dependencies = [
+ "futures-core",
+ "tibero-sys",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "tibero-sys"
+version = "0.4.0"
+source = "git+https://github.com/coimstark/tibero-rs#87b8a42db2344dfe70aa2cfafb415ef18c7f14f3"
+dependencies = [
+ "libloading",
 ]
 
 [[package]]

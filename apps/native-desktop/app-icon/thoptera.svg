@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f7a6c"/><stop offset="1" stop-color="#0d3b45"/></linearGradient>
+    <linearGradient id="upper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#f08a3c"/></linearGradient>
+    <linearGradient id="lower" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bff3e3"/><stop offset="1" stop-color="#58c4ad"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe4e4"/></linearGradient>
+    <clipPath id="barrel"><path d="M430 372v304c0 34 37 62 82 62s82-28 82-62V372z"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#field)"/>
+  <g id="wing">
+    <path d="M548 452C600 300 742 214 838 238c18 118-74 262-290 286z" fill="url(#upper)"/>
+    <path d="M548 548c168-26 268 40 274 142-92 62-226 28-274-70z" fill="url(#lower)"/>
+  </g>
+  <use href="#wing" transform="matrix(-1 0 0 1 1024 0)"/>
+  <path d="M430 372v304c0 34 37 62 82 62s82-28 82-62V372z" fill="url(#body)"/>
+  <path d="M430 474c0 34 37 60 82 60s82-26 82-60M430 578c0 34 37 60 82 60s82-26 82-60" fill="none" stroke="#1b6a62" stroke-width="20" clip-path="url(#barrel)"/>
+  <ellipse cx="512" cy="372" rx="82" ry="42" fill="#ffffff" stroke="#1b6a62" stroke-width="14"/>
+</svg>

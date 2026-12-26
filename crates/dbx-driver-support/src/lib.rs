@@ -18,3 +18,12 @@ pub mod sqlyog_mysql_tunnel;
 pub mod ssh_config;
 pub mod ssh_host_key;
 pub mod wkb;
+
+/// A free port for a local tunnel. `portpicker` only accepts ports that are also free on
+/// IPv6, so it finds none on a computer without IPv6; the system then picks an IPv4 port.
+pub fn pick_local_port() -> Option<u16> {
+    portpicker::pick_unused_port().or_else(|| {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        listener.local_addr().ok().map(|address| address.port())
+    })
+}
