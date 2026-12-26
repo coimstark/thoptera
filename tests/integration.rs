@@ -2463,20 +2463,25 @@ fn start_mariadb(dir: &Path, require: &str, options: &[String]) -> (ServerGuard,
     let install = find_server(&["mariadb-install-db", "../scripts/mariadb-install-db"]).expect("mariadb-install-db");
     let base = format!("--basedir={}", server.ancestors().nth(2).expect("installation directory").display());
     let data = format!("--datadir={}", dir.join("mariadb").display());
+    // A server that starts deletes the temporary tables it finds in this folder. In the shared
+    // one they belong to the servers of the tests that run at the same time.
+    let tmp = dir.join("mariadb-tmp");
+    std::fs::create_dir_all(&tmp).expect("temporary folder");
+    let tmp = format!("--tmpdir={}", tmp.display());
     let init_file = dir.join("init.sql");
     let sql = format!(
         "CREATE DATABASE shop;\nCREATE USER 'app'@'localhost' IDENTIFIED BY 'synthetic'{require};\nGRANT ALL ON *.* TO 'app'@'localhost' WITH GRANT OPTION;\n"
     );
     std::fs::write(&init_file, sql).expect("write init file");
     let installed = Command::new(install)
-        .args(["--no-defaults", "--auth-root-authentication-method=normal", &base, &data])
+        .args(["--no-defaults", "--auth-root-authentication-method=normal", &base, &data, &tmp])
         .output()
         .expect("run mariadb-install-db");
     let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    assert!(installed.status.success(), "mariadb-install-db: {}{}", said(&installed.stdout), said(&installed.stderr));
+    assert!(installed.status.success(), "mariadb-install-db: {}{}", said(&installed.stderr), said(&installed.stdout));
     let port = reserve_free_port();
     let child = Command::new(server)
-        .args(["--no-defaults", &base, &data, "--bind-address=127.0.0.1", "--character-set-server=utf8mb4"])
+        .args(["--no-defaults", &base, &data, &tmp, "--bind-address=127.0.0.1", "--character-set-server=utf8mb4"])
         .arg(format!("--port={port}"))
         .arg(format!("--socket={}", dir.join("m.sock").display()))
         .arg(format!("--init-file={}", init_file.display()))
