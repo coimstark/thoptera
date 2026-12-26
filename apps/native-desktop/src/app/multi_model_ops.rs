@@ -4,7 +4,8 @@ use dbx_core::agent_kv::{KvDeleteOptions, KvPutOptions, KvValue, KvValueEncoding
 use dbx_core::connection::AppState;
 use dbx_core::consul::{consul_delete_core, consul_get_core, consul_list_prefix_core, consul_put_core};
 use dbx_core::document_ops::{
-    CollectionInfo, delete_document_core, find_documents_core, insert_document_core, list_collections_core,
+    CollectionInfo, DocumentDeleteId, delete_document_core_with_type, find_documents_core,
+    find_documents_core_with_total, insert_document_core, list_collections_core, update_document_core,
 };
 use dbx_core::mongo_ops::{mongo_collection_stats_core, mongo_list_index_specs_core};
 use dbx_core::mq::service::{mq_list_topics_core, mq_test_connection_core};
@@ -347,29 +348,39 @@ pub async fn doc_list_collections(
     list_collections_core(&state, &conn_id, &db).await
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Which documents of a collection to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentQuery {
+    pub collection: String,
+    pub filter: String,
+    pub sort: String,
+}
+
+pub const DOCUMENT_PAGE: u64 = 100;
+
+/// `cursor` is what the previous page returned, for stores that cannot skip.
 pub async fn doc_find(
     state: Arc<AppState>,
     conn_id: String,
     db: String,
-    collection: String,
+    query: DocumentQuery,
     skip: u64,
-    limit: i64,
-    filter: Option<String>,
-    sort: Option<String>,
+    cursor: Option<String>,
 ) -> Result<DocumentQueryResult, String> {
+    let text = |text: &str| (!text.trim().is_empty()).then(|| text.to_string());
+    let (filter, sort) = (text(&query.filter), text(&query.sort));
     find_documents_core(
         &state,
         &conn_id,
         &db,
-        &collection,
+        &query.collection,
         skip,
-        limit,
+        DOCUMENT_PAGE as i64,
         filter.as_deref(),
         None,
         sort.as_deref(),
         None,
-        None,
+        cursor.as_deref(),
         false,
     )
     .await
@@ -386,34 +397,108 @@ pub async fn doc_insert(
     insert_document_core(&state, &conn_id, &db, &collection, &doc_json, None).await
 }
 
-pub async fn doc_delete(
+const DOCUMENT_GONE: &str = "The document no longer exists on the server. Nothing was changed.";
+
+/// The `_id` in the form DBX's MongoDB driver takes as text. A string is marked, because it
+/// would otherwise also match an ObjectId or a number that is written the same.
+fn mongo_id_text(id: &serde_json::Value) -> Result<String, String> {
+    match id {
+        serde_json::Value::String(text) => {
+            Ok(format!("__dbx_mongo_string_id__{}", serde_json::Value::String(text.clone())))
+        }
+        serde_json::Value::Object(wrapper) if wrapper.keys().all(|key| key.starts_with('$')) => Ok(id.to_string()),
+        _ => Err("A document with this kind of _id cannot be changed here.".into()),
+    }
+}
+
+/// Replaces a MongoDB document. Both sides are canonical Extended JSON, in which every value has
+/// its type. Refused if the document on the server is no longer `original`.
+pub async fn mongo_replace(
     state: Arc<AppState>,
     conn_id: String,
     db: String,
     collection: String,
-    id: String,
-) -> Result<u64, String> {
-    ensure_writable(&state, &conn_id, "delete document").await?;
-    delete_document_core(&state, &conn_id, &db, &collection, &id, None).await
+    original: serde_json::Value,
+    edited: String,
+) -> Result<(), String> {
+    ensure_writable(&state, &conn_id, "replace document").await?;
+    let value: serde_json::Value = serde_json::from_str(&edited).map_err(|e| format!("Invalid JSON: {e}"))?;
+    let id = original.get("_id").ok_or("The document has no _id.")?;
+    if value.get("_id") != Some(id) {
+        return Err("The _id of a document cannot be changed. Insert a new document instead.".into());
+    }
+    let id_text = mongo_id_text(id)?;
+    // MongoDB has no condition for "still the same document", so a change in the moment between
+    // the two calls is not noticed.
+    let filter = serde_json::json!({ "_id": id }).to_string();
+    let found = find_documents_core_with_total(
+        &state,
+        &conn_id,
+        &db,
+        &collection,
+        0,
+        2,
+        Some(&filter),
+        None,
+        None,
+        None,
+        None,
+        false,
+        false,
+    )
+    .await?;
+    let current = found.extended_documents.unwrap_or_default().into_iter().find(|doc| doc.get("_id") == Some(id));
+    match current {
+        None => return Err(DOCUMENT_GONE.into()),
+        Some(current) if current != original => {
+            return Err("The document was changed on the server since it was loaded. Nothing was saved.".into());
+        }
+        Some(_) => {}
+    }
+    update_document_core(&state, &conn_id, &db, &collection, &id_text, &edited, None).await.map(|_| ())
 }
 
+/// Deletes the MongoDB document with this `_id`, in canonical Extended JSON.
+pub async fn mongo_delete(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: String,
+    collection: String,
+    id: serde_json::Value,
+) -> Result<(), String> {
+    ensure_writable(&state, &conn_id, "delete document").await?;
+    let id = match id {
+        serde_json::Value::Object(bson_document) if !bson_document.keys().any(|key| key.starts_with('$')) => {
+            DocumentDeleteId::MongoDocument { bson_document }
+        }
+        id => DocumentDeleteId::Text(mongo_id_text(&id)?),
+    };
+    match delete_document_core_with_type(&state, &conn_id, &db, &collection, id, None, None).await? {
+        0 => Err(DOCUMENT_GONE.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Statistics and indexes. One can be refused without the other, which is then told.
 pub async fn mongo_stats_and_indexes(
     state: Arc<AppState>,
     conn_id: String,
     db: String,
     collection: String,
-) -> Result<(serde_json::Value, Vec<serde_json::Value>), String> {
-    let stats = mongo_collection_stats_core(&state, &conn_id, &db, &collection, None)
-        .await
-        .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string()))
-        .unwrap_or(serde_json::Value::Null);
-    let idx = mongo_list_index_specs_core(&state, &conn_id, &db, &collection)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| serde_json::to_value(i).ok())
-        .collect();
-    Ok((stats, idx))
+) -> Result<(serde_json::Value, Vec<serde_json::Value>, Option<String>), String> {
+    let json = |value: Result<serde_json::Value, serde_json::Error>| value.map_err(|e| e.to_string());
+    let stats = mongo_collection_stats_core(&state, &conn_id, &db, &collection, None).await;
+    let stats = stats.and_then(|stats| json(serde_json::to_value(stats)));
+    let indexes = mongo_list_index_specs_core(&state, &conn_id, &db, &collection).await;
+    let indexes = indexes.and_then(|specs| specs.into_iter().map(|spec| json(serde_json::to_value(spec))).collect());
+    match (stats, indexes) {
+        (Err(error), Err(_)) => Err(error),
+        (Ok(stats), Err(error)) => Ok((stats, Vec::new(), Some(format!("The indexes could not be read: {error}")))),
+        (stats, Ok(indexes)) => {
+            let problem = stats.as_ref().err().map(|error| format!("The statistics could not be read: {error}"));
+            Ok((stats.unwrap_or_default(), indexes, problem))
+        }
+    }
 }
 
 pub async fn vector_list_collections(

@@ -19,18 +19,20 @@ use dbx_sql::table_structure_sql::{
     CheckCondition, CheckConstraintChange, CheckConstraintDraft, build_check_constraint_change_sql,
     parse_check_condition,
 };
+use serde_json::json;
 use tempfile::TempDir;
 use thoptera_desktop::app::{
-    Account, AccountChange, AdminTab, ObjectStatement, SessionAction, TablePageQuery, TransferEndpoint, account_sql,
-    apply_dml_statements, apply_grid_save, backup_sqlite_connection, begin_manual_tx, build_table_page_sql,
-    change_objects, commit_manual_tx, compare_schemas, connect_connection, default_connection_config,
-    deploy_schema_diff, duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql,
-    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config,
-    get_all_columns, get_columns, get_table_ddl, grants_sql, has_default_roles, import_sql_file, list_constraints,
-    list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables,
-    load_table_structure, load_transfer_columns, plan_import, redis_delete_key, redis_exec, redis_get, redis_scan,
-    redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
-    run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
+    Account, AccountChange, AdminTab, DocumentQuery, ObjectStatement, SessionAction, TablePageQuery, TransferEndpoint,
+    account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection, begin_manual_tx,
+    build_table_page_sql, change_objects, commit_manual_tx, compare_schemas, connect_connection,
+    default_connection_config, deploy_schema_diff, doc_find, doc_insert, duplicate_table, ensure_dialects_registered,
+    execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql, export_table_csv, failed_statement,
+    fetch_table_page, full_backup_config, get_all_columns, get_columns, get_table_ddl, grants_sql, has_default_roles,
+    import_sql_file, list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas,
+    list_sql, list_tables, load_table_structure, load_transfer_columns, mongo_delete, mongo_replace,
+    mongo_stats_and_indexes, plan_import, redis_delete_key, redis_exec, redis_get, redis_scan, redis_set_string,
+    redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now, run_database_transfer, run_import,
+    save_connection, session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
@@ -2628,6 +2630,110 @@ fn container_mongodb_certificates_are_checked() {
         assert_certificates_are_checked(&state.await, &trusted, &misnamed, &dir).await;
     });
     rt.block_on(task).expect("task");
+}
+
+#[test]
+#[ignore = "needs Docker"]
+fn container_mongodb_documents_are_paged_changed_and_deleted() {
+    ensure_dialects_registered();
+    let tmp = TempDir::new().expect("temp dir");
+    let (_guard, port) = start_container("mongo:8.0", 27017, &[], &["--bind_ip_all"], "Waiting for connections");
+    let state = open_test_state(tmp.path());
+    let rt = DbRuntime::new().expect("DbRuntime");
+    let task = rt.handle().spawn(async move {
+        let state = state.await;
+        let mut cfg = default_connection_config(DatabaseType::MongoDb, "MongoDB 8.0");
+        (cfg.host, cfg.port) = ("127.0.0.1".into(), port);
+        try_connect(&state, cfg.clone()).await.expect("connect");
+        assert_documents_can_be_changed(&state, &cfg.id).await;
+    });
+    rt.block_on(task).expect("task");
+}
+
+async fn assert_documents_can_be_changed(state: &Arc<AppState>, id: &str) {
+    let find = async |collection: &str, filter: &str, sort: &str, skip| {
+        let query = DocumentQuery { collection: collection.into(), filter: filter.into(), sort: sort.into() };
+        doc_find(state.clone(), id.into(), "shop".into(), query, skip, None).await.expect("find")
+    };
+    let insert = async |collection: &str, doc: serde_json::Value| {
+        let insert = doc_insert(state.clone(), id.into(), "shop".into(), collection.into(), doc.to_string());
+        insert.await.unwrap_or_else(|e| panic!("{doc}: {e}"));
+    };
+    let replace = async |original: &serde_json::Value, edited: &serde_json::Value| {
+        let (original, edited) = (original.clone(), edited.to_string());
+        mongo_replace(state.clone(), id.into(), "shop".into(), "kinds".into(), original, edited).await
+    };
+    let delete = async |doc: &serde_json::Value| {
+        mongo_delete(state.clone(), id.into(), "shop".into(), "kinds".into(), doc["_id"].clone()).await
+    };
+    let kinds = async || find("kinds", "", "", 0).await.extended_documents.expect("typed documents");
+
+    for n in 0..150 {
+        insert("many", json!({ "_id": n, "odd": n % 2 == 1 })).await;
+    }
+    let first = find("many", "{}", "{\"_id\": 1}", 0).await;
+    assert_eq!((first.documents.len(), first.total), (100, 150));
+    let second = find("many", "{}", "{\"_id\": 1}", 100).await;
+    assert_eq!((second.documents.len(), second.total), (50, 150));
+    let typed = second.extended_documents.expect("typed documents");
+    assert_eq!(typed[0]["_id"], json!({ "$numberLong": "100" }));
+    assert_eq!(find("many", "{\"odd\": true}", "", 0).await.total, 75);
+
+    // The same 24 characters as an ObjectId and as a string are two documents.
+    let hex = "65f0a1b2c3d4e5f601234567";
+    let values = json!({
+        "int": { "$numberInt": "5" },
+        "long": { "$numberLong": "9007199254740993" },
+        "double": { "$numberDouble": "2.0" },
+        "decimal": { "$numberDecimal": "0.10" },
+        "at": { "$date": { "$numberLong": "1767225600123" } },
+        "raw": { "$binary": { "base64": "AP8n", "subType": "00" } },
+        "nested": { "list": [{ "$numberLong": "1" }, null, "こんにちは"] },
+        "word": "before",
+    });
+    let ids = [
+        json!({ "$oid": hex }),
+        json!(hex),
+        json!({ "$numberInt": "7" }),
+        json!("7"),
+        json!({ "region": "north", "no": { "$numberInt": "1" } }),
+    ];
+    for id in &ids {
+        let mut doc = values.clone();
+        doc["_id"] = id.clone();
+        insert("kinds", doc).await;
+    }
+    let before = kinds().await;
+    assert_eq!(before.iter().map(|doc| doc["_id"].clone()).collect::<Vec<_>>(), ids);
+    for (key, value) in values.as_object().expect("object") {
+        assert_eq!(&before[0][key], value, "{key} is stored as it was written");
+    }
+
+    // Changing one value leaves the types of the others, and the other documents, as they were.
+    let mut expected = before.clone();
+    for n in 0..4 {
+        expected[n]["word"] = json!(format!("after {n}"));
+        replace(&before[n], &expected[n]).await.unwrap_or_else(|e| panic!("{}: {e}", ids[n]));
+        assert_eq!(kinds().await, expected);
+    }
+    let error = replace(&before[0], &before[0]).await.expect_err("changed since it was loaded");
+    assert!(error.contains("changed on the server"), "{error}");
+    let error = replace(&expected[0], &expected[1]).await.expect_err("another _id");
+    assert!(error.contains("_id"), "{error}");
+    replace(&expected[4], &expected[4]).await.expect_err("an _id made of several values");
+    assert_eq!(kinds().await, expected);
+
+    for doc in &before {
+        delete(doc).await.unwrap_or_else(|e| panic!("{}: {e}", doc["_id"]));
+        expected.remove(0);
+        assert_eq!(kinds().await, expected);
+        let error = delete(doc).await.expect_err("already deleted");
+        assert!(error.contains("no longer exists"), "{error}");
+    }
+
+    let meta = mongo_stats_and_indexes(state.clone(), id.into(), "shop".into(), "many".into()).await;
+    let (stats, indexes, problem) = meta.expect("statistics");
+    assert!(stats.is_object() && indexes.len() == 1 && problem.is_none(), "{stats} {indexes:?} {problem:?}");
 }
 
 /// Backs up a database with a view, a trigger, a foreign key and awkward values, and restores
