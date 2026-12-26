@@ -445,7 +445,7 @@ pub fn render_query_workspace(
     let query_top_toolbar = div()
         .id("navicat-query-top-toolbar")
         .w_full()
-        .h(px(32.0))
+        .min_h(px(32.0))
         .px(px(8.0))
         .flex()
         .flex_shrink_0()
@@ -460,7 +460,8 @@ pub fn render_query_workspace(
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
+                // Another line in a narrow window, so that Commit and Rollback are never out of reach.
+                .flex_wrap()
                 .items_center()
                 .gap(px(4.0))
                 .child(
