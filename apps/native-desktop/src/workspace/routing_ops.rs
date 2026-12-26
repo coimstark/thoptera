@@ -144,6 +144,40 @@ impl ThopteraWorkspace {
         }
     }
 
+    pub fn active_is_connected(&self, cx: &App) -> bool {
+        self.active_document_connection_id(cx).is_some_and(|id| self.connected_ids.contains(&id))
+    }
+
+    /// Accounts or backups of the active connection, in the tab that already shows them if there is one.
+    pub fn show_tool_tab(&mut self, category: ToolbarCategory, window: &mut Window, cx: &mut Context<Self>) {
+        let connection = self.active_document_connection_id(cx);
+        let database = self.active_document_database(cx).unwrap_or_default();
+        let users = category == ToolbarCategory::User;
+        let open = self.tabs.iter().position(|tab| match tab {
+            DocumentTab::Administration(adm) => users && Some(&adm.read(cx).connection_id) == connection.as_ref(),
+            DocumentTab::Backup(backup) => {
+                let backup = backup.read(cx);
+                !users && backup.connection_id == connection && backup.database == database
+            }
+            _ => false,
+        });
+        let Some(open) = open else {
+            return if users {
+                self.open_admin_tab(AdminTab::Users, window, cx);
+            } else {
+                self.open_backup_tab(window, cx);
+            };
+        };
+        self.active_tab = open;
+        self.objects_tab_active = false;
+        if let DocumentTab::Administration(adm) = self.tabs[open].clone()
+            && adm.read(cx).active_tab != AdminTab::Users
+        {
+            self.load_admin_tab(&adm, AdminTab::Users, window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn open_admin_tab(&mut self, tab: AdminTab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cfg) = self.active_document_connection(cx).cloned() else {
             return;

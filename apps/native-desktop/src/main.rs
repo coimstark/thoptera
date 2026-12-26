@@ -62,6 +62,8 @@ fn parse_cli_args() -> (Option<FixtureKind>, Option<String>, Option<String>, Opt
                 "grid" => Some(FixtureKind::DataGridInspector),
                 "er" => Some(FixtureKind::ErDiagram),
                 "redis" => Some(FixtureKind::RedisWorkbench),
+                "accounts" => Some(FixtureKind::Accounts),
+                "documents" => Some(FixtureKind::Documents),
                 "assistant" => Some(FixtureKind::Assistant),
                 "plugins" => Some(FixtureKind::Plugins),
                 "settings" => Some(FixtureKind::Settings),

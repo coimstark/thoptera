@@ -19,6 +19,8 @@ fn main() {
         ("data_grid_inspector", FixtureKind::DataGridInspector),
         ("er_diagram", FixtureKind::ErDiagram),
         ("redis_workbench", FixtureKind::RedisWorkbench),
+        ("accounts", FixtureKind::Accounts),
+        ("documents", FixtureKind::Documents),
         ("assistant", FixtureKind::Assistant),
         ("plugins", FixtureKind::Plugins),
         ("settings", FixtureKind::Settings),

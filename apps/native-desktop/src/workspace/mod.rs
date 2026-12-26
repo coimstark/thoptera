@@ -2377,6 +2377,9 @@ impl ThopteraWorkspace {
                                         ws.show_objects(None, cx);
                                     }
                                 }
+                                ToolbarCategory::User | ToolbarCategory::Backup if ws.active_is_connected(cx) => {
+                                    ws.show_tool_tab(cat, window, cx)
+                                }
                                 _ => ws.show_objects(None, cx),
                             }
                             cx.notify();
@@ -2644,6 +2647,22 @@ mod tests {
                 ws.select_connection(other.clone(), window, cx);
                 assert!(ws.objects_tab_active);
                 assert_eq!(ws.active_document_connection_id(cx).as_deref(), Some(other.as_str()));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_user_button_returns_to_the_accounts_that_are_open(cx: &mut gpui_kit::TestAppContext) {
+        use crate::components::ToolbarCategory;
+        use gpui_kit::AppContext as _;
+
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        cx.add_empty_window().update(|window, cx| {
+            let ws = cx.new(|cx| ThopteraWorkspace::with_fixture(FixtureKind::Accounts, window, cx));
+            ws.update(cx, |ws, cx| {
+                ws.objects_tab_active = true;
+                ws.show_tool_tab(ToolbarCategory::User, window, cx);
+                assert_eq!((ws.objects_tab_active, ws.active_tab, ws.tabs.len()), (false, 0, 1));
             });
         });
     }
