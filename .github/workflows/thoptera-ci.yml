@@ -1,0 +1,158 @@
+name: Thoptera CI
+
+# Verification only: nothing is packaged here, so no release build is made twice.
+# Standard runners only; they are free for public repositories.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, thoptera/main]
+    paths: &code
+      - "apps/native-desktop/**"
+      - "crates/**"
+      - "vendor/**"
+      - "plugins/connection-types/**"
+      - "plugins/dialects/**"
+      - "plugins/mappings/**"
+      - ".cargo/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/thoptera-ci.yml"
+  pull_request:
+    paths: *code
+
+# A newer push to the same branch or pull request replaces the older run. Runs on the
+# default branch finish, because they are the ones that save the caches.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Neither is useful on a machine that is thrown away; both make caches several times larger.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_TOOLCHAIN: "1.100.0"
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - run: cargo fmt -p thoptera-desktop -p dbx-driver-tibero -- --check
+
+  # Type checking produces other artifacts than testing, so it runs beside the tests
+  # instead of lengthening them.
+  clippy:
+    name: Clippy
+    needs: format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install the libraries GPUI links to
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: clippy
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      - run: cargo clippy --locked -p thoptera-desktop -p dbx-driver-tibero --all-targets --no-deps -- -D warnings
+
+  test:
+    name: Test (${{ matrix.name }})
+    needs: format
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The engine is tested once: it is large, and only Linux jobs have the time for it.
+          - { name: Linux x64, os: ubuntu-24.04, servers: true, engine: -p dbx-core }
+          - { name: macOS arm64, os: macos-15 }
+          - { name: Windows x64, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install the libraries GPUI links to, and test servers
+        if: matrix.servers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config \
+            postgresql redis-server mariadb-server openssh-server
+          sudo mkdir -p /run/sshd
+      # Upstream's pinned linker. It wraps the command instead of changing RUSTFLAGS,
+      # which would invalidate every cached artifact.
+      - name: Install the mold linker
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/ci-install-mold.sh
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # Dependencies only. The crates of this repository change with every commit and are the
+      # largest part of the target directory, so caching them would cost more than it saves.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: cache
+        with:
+          shared-key: test
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      # One build command for all test programs, so features are unified once.
+      - name: Build
+        shell: bash
+        run: |
+          start=$SECONDS
+          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --timings \
+            -p thoptera-desktop -p dbx-types -p dbx-driver-tibero ${{ matrix.engine }} --lib --test integration
+          {
+            echo "| ${{ matrix.name }} | cache hit: ${{ steps.cache.outputs.cache-hit || 'false' }} |"
+            echo "|---|---|"
+            echo "| Build | $((SECONDS - start)) s |"
+            echo "| Target directory | $(du -sh target | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Unit tests
+        shell: bash
+        env:
+          # Unoptimized futures of the engine need more than the default 2 MB.
+          RUST_MIN_STACK: "33554432"
+        run: |
+          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked \
+            -p thoptera-desktop -p dbx-types -p dbx-driver-tibero ${{ matrix.engine }} --lib
+      - name: Integration tests against real servers
+        if: matrix.servers
+        env:
+          THOPTERA_TEST_MYSQL_BIN: /usr/sbin
+        run: |
+          mold -run cargo test --locked -p thoptera-desktop -p dbx-types -p dbx-driver-tibero ${{ matrix.engine }} \
+            --test integration -- --include-ignored
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: timings-${{ matrix.os }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+          if-no-files-found: ignore
