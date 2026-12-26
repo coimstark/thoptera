@@ -58,7 +58,7 @@ The engine is **[DBX](https://github.com/t8y2/dbx)**, an open-source database to
 There are no downloads yet. You need [Rust](https://rustup.rs) 1.100 or newer.
 
 ```bash
-git clone https://github.com/coimstark/thoptera
+git clone --single-branch https://github.com/coimstark/thoptera
 cd thoptera
 cargo run --release --locked
 ```

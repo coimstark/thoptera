@@ -1,3 +1,5 @@
+#[path = "visual/server.rs"]
+mod server;
 #[path = "visual/shop.rs"]
 mod shop;
 
@@ -8,7 +10,16 @@ use thoptera_desktop::workspace::{FixtureKind, ThopteraWorkspace};
 fn main() {
     // First: it must not start with the shared state that the invented screens below leave.
     if cfg!(target_os = "macos") {
-        shop::capture();
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let key = folder.path().join("key");
+        std::fs::write(&key, "invented-key-for-an-invented-shop-0000000000").expect("write the key");
+        // SAFETY: nothing else runs yet. The app must never open the profile of whoever runs this.
+        unsafe {
+            std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile"));
+            std::env::set_var("DBX_SECRET_KEY_FILE", &key);
+        }
+        shop::capture(folder.path());
+        server::operate(folder.path());
     }
 
     // The JSON column is the last one, and at 1440 the grid shows all but 3 px of it: the table is

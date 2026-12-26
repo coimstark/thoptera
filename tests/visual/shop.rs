@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
@@ -21,13 +22,21 @@ const SCHEMA: &str = include_str!("shop.sql");
 const QUERY: &str = "select p.category, count(*) as lines, round(sum(i.quantity * p.price), 2) as total \
     from order_items i join products p on p.id = i.product_id group by p.category order by total desc";
 
-struct Screen {
+pub struct Screen {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
 }
 
 impl Screen {
     fn open(database: &Path, table: Option<&str>, mode: ColorMode) -> Self {
+        let (path, table) = (database.to_string_lossy().into_owned(), table.map(str::to_owned));
+        Self::show(mode, move |window, cx| ThopteraWorkspace::open_sqlite_path(path, table, window, cx))
+    }
+
+    pub fn show(
+        mode: ColorMode,
+        workspace: impl FnOnce(&mut Window, &mut Context<ThopteraWorkspace>) -> ThopteraWorkspace + 'static,
+    ) -> Self {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(ThopteraAssets),
@@ -36,7 +45,6 @@ impl Screen {
         // A scene's settings have solid surfaces: there is no desktop behind this window.
         let settings = Scene::new(VisualLanguage::Professional, mode).with(|s| s.density = Density::Compact).settings;
         cx.allow_parking();
-        let (path, table) = (database.to_string_lossy().into_owned(), table.map(str::to_owned));
         cx.update(|cx| {
             gpui_kit::init(cx);
             Prism::init(settings, cx);
@@ -51,9 +59,7 @@ impl Screen {
                 show: false,
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| ThopteraWorkspace::open_sqlite_path(path, table, window, cx))
-            })
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| workspace(window, cx)))
         });
         cx.run_until_parked();
         let window = futures::executor::block_on(opening).expect("open the window").0;
@@ -61,7 +67,9 @@ impl Screen {
         Self { cx, window }
     }
 
-    fn frame(&mut self) -> Vec<prism_visual::TextFact> {
+    pub fn frame(&mut self) -> Vec<prism_visual::TextFact> {
+        // Dialogs and messages move and fade by the test's clock.
+        self.cx.advance_clock(Duration::from_millis(20));
         self.cx.run_until_parked();
         prism_components::probe::take_text_facts();
         self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).expect("draw");
@@ -69,7 +77,7 @@ impl Screen {
     }
 
     /// The database answers on its own threads, so this waits in real time.
-    fn wait_for(&mut self, text: &str) -> Point<Pixels> {
+    pub fn wait_for(&mut self, text: &str) -> Point<Pixels> {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let facts = self.frame();
@@ -88,25 +96,46 @@ impl Screen {
         self.cx.update_window(self.window, |_, window, cx| window.dispatch_event(input, cx)).expect("input");
     }
 
-    fn click(&mut self, text: &str) {
-        let position = self.wait_for(text);
+    /// Waits until the button stands still, as someone with a mouse does.
+    pub fn click(&mut self, text: &str) {
+        let mut position = self.wait_for(text);
+        loop {
+            for _ in 0..5 {
+                self.frame();
+            }
+            let now = self.wait_for(text);
+            if now == position {
+                break;
+            }
+            position = now;
+        }
         self.click_at(position);
     }
 
-    fn click_at(&mut self, position: Point<Pixels>) {
-        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    pub fn double_click(&mut self, text: &str) {
+        let position = self.wait_for(text);
+        self.click_at(position);
+        self.press_mouse(position, MouseButton::Left, 2);
+    }
+
+    pub fn click_at(&mut self, position: Point<Pixels>) {
+        self.press_mouse(position, MouseButton::Left, 1);
+    }
+
+    pub fn press_mouse(&mut self, position: Point<Pixels>, button: MouseButton, click_count: usize) {
+        let modifiers = Modifiers::default();
         self.input(PlatformInput::MouseDown(MouseDownEvent {
             button,
             position,
             modifiers,
-            click_count: 1,
+            click_count,
             first_mouse: false,
         }));
-        self.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }));
         self.frame();
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub fn type_text(&mut self, text: &str) {
         for character in text.chars() {
             let key =
                 Keystroke { key: character.to_string(), key_char: Some(character.to_string()), ..Default::default() };
@@ -115,13 +144,19 @@ impl Screen {
         self.frame();
     }
 
-    fn press(&mut self, key: &'static str) {
+    pub fn press(&mut self, key: &'static str) {
         let key = Keystroke::parse(key).expect("a key");
         self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).expect("press");
         self.frame();
     }
 
-    fn save(&mut self, name: &str) {
+    /// The messages in the corner of the window.
+    pub fn messages(&mut self) -> usize {
+        self.frame();
+        self.cx.update_window(self.window, |_, window, cx| window.notifications(cx).len()).expect("messages")
+    }
+
+    pub fn save(&mut self, name: &str) {
         // Icons are decoded in the background after the first frame that asks for them.
         for _ in 0..5 {
             self.frame();
@@ -134,16 +169,8 @@ impl Screen {
     }
 }
 
-pub fn capture() {
-    let folder = tempfile::tempdir().expect("temporary folder");
-    let key = folder.path().join("key");
-    std::fs::write(&key, "invented-key-for-an-invented-shop-0000000000").expect("write the key");
-    // SAFETY: nothing else runs yet. The app must never open the profile of whoever runs this.
-    unsafe {
-        std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile"));
-        std::env::set_var("DBX_SECRET_KEY_FILE", &key);
-    }
-    let database = folder.path().join("outdoor-shop.db");
+pub fn capture(folder: &Path) {
+    let database = folder.join("outdoor-shop.db");
     let runtime = thoptera_desktop::tasks::DbRuntime::new().expect("runtime");
     runtime.block_on(async {
         let shop = dbx_drivers::db::sqlite::connect_path_create_if_missing(&database.to_string_lossy()).await;

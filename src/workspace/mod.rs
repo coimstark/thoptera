@@ -1183,7 +1183,7 @@ impl ThopteraWorkspace {
         let drops = stmts_drop(&s_app.read(cx).pending_statements);
         if drops > 0 || self.safety_prefs.requires_confirmation(is_prod, true) {
             let summary = if drops > 0 {
-                format!("{drops} of the changes remove a column, index or key. This cannot be undone.")
+                format!("Statements that drop a column, index, key or check: {drops}. This cannot be undone.")
             } else {
                 "Apply pending DDL alterations to this table?".to_string()
             };
