@@ -6,6 +6,7 @@ packaging needs no graphics tools. Requires macOS for `iconutil`, `pip install p
 which fetches resvg.
 """
 import io
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -60,6 +61,11 @@ def main() -> None:
             picture.save(path.with_suffix(".png"), optimize=True)
     # Windows asks for no picture above 256 pixels.
     frames = [images[size] for size in sizes[:-1]]
+    # GitHub Pages publishes only the folder docs.
+    shutil.copy(ICONS / "thoptera-small.svg", ROOT / "docs/favicon.svg")
+    images[32].save(ROOT / "docs/favicon.ico", sizes=[(16, 16), (32, 32)], append_images=[images[16]])
+    for name in ("thoptera-logo.svg", "thoptera-logo-dark.svg"):
+        shutil.copy(BRAND / name, ROOT / "docs/images" / name)
     frames[-1].save(ICONS / "thoptera.ico", sizes=[(size, size) for size in sizes[:-1]], append_images=frames)
 
 

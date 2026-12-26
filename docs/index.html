@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thoptera, a native database manager</title>
+<meta name="description" content="Browse, query and edit databases on macOS, Linux and Windows. Native, open source, built on the DBX engine.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Thoptera">
+<meta property="og:description" content="A native database manager for macOS, Linux and Windows.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://coimstark.github.io/thoptera/">
+<meta property="og:image" content="https://coimstark.github.io/thoptera/images/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://coimstark.github.io/thoptera/">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root { --page: #fff; --ink: #111e2b; --soft: #4d5b67; --line: #d9dfe3; --link: #1f5f7a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #0c151b; --ink: #eef1f4; --soft: #a9b5be; --line: #26373f; --link: #a6ff4d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.6 system-ui, sans-serif; }
+  body > * { max-width: 1120px; margin-inline: auto; padding-inline: 24px; }
+  a { color: var(--link); text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; padding-block: 22px; }
+  header picture { margin-right: auto; }
+  header img { display: block; height: 40px; width: auto; }
+  h1 { margin: 56px 0 14px; max-width: 17ch; font-size: clamp(2.2rem, 5.6vw, 3.9rem); line-height: 1.06; letter-spacing: -.025em; text-wrap: balance; }
+  h2 { margin: 0 0 10px; font-size: 1.5rem; line-height: 1.25; letter-spacing: -.01em; }
+  p { margin: 0 0 14px; max-width: 62ch; color: var(--soft); }
+  .lead { font-size: 1.2rem; }
+  .shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .first { margin-block: 34px 0; }
+  .pair { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 24px 48px; align-items: center; margin-block: 84px; }
+  .pair.turned > :first-child { order: 2; }
+  .pair.turned { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; padding-block: 56px; border-top: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; }
+  td { color: var(--soft); }
+  pre { margin: 0 0 14px; padding: 16px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; font: 14px/1.6 ui-monospace, monospace; }
+  footer { padding-block: 28px 48px; border-top: 1px solid var(--line); font-size: .92rem; }
+  @media (max-width: 760px) {
+    .pair, .pair.turned, .facts { grid-template-columns: minmax(0, 1fr); margin-block: 56px; }
+    .pair.turned > :first-child { order: 0; }
+  }
+</style>
+<header>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="images/thoptera-logo-dark.svg"><img src="images/thoptera-logo.svg" alt="Thoptera" width="147" height="40"></picture>
+  <a href="https://github.com/coimstark/thoptera">Source</a>
+  <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a>
+  <a href="#build">Build it</a>
+</header>
+<main>
+  <h1>A database manager that is a native program</h1>
+  <p class="lead">Browse and edit tables, write queries, design structure and move data between databases, on macOS, Linux and Windows. Written in Rust, drawn by the graphics card. No browser inside.</p>
+  <picture class="first"><source media="(prefers-color-scheme: dark)" srcset="images/table-dark.png"><img class="shot" src="images/table-light.png" width="2000" height="1250" alt="A table of an invented shop, with the fields of one row beside it"></picture>
+
+  <section class="pair">
+    <div>
+      <h2>Changes wait until you commit them</h2>
+      <p>Edit cells, add and delete rows, then look at everything together before it is written. Filter by a value, or follow a foreign key to the row it points to.</p>
+      <p>Structure works the same way: the designer shows the statements first, and asks before it drops something.</p>
+    </div>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="images/model-dark.png"><img class="shot" src="images/model-light.png" width="2000" height="1250" loading="lazy" alt="The tables of the shop as a diagram"></picture>
+  </section>
+
+  <section class="pair turned">
+    <div>
+      <h2>Write a query, or draw it</h2>
+      <p>The editor completes names, shows plans as a tree, runs manual transactions and cancels on the server. The builder writes the joins when you drag tables together.</p>
+    </div>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="images/query-dark.png"><img class="shot" src="images/query-light.png" width="2000" height="1250" loading="lazy" alt="A query and its result"></picture>
+  </section>
+
+  <section class="facts">
+    <div>
+      <h2>Databases</h2>
+      <table>
+        <tr><th scope="row">PostgreSQL, MariaDB, SQLite<td>Reading, editing, structure, transfer and backup checked on real servers
+        <tr><th scope="row">MySQL, Redis, MongoDB<td>Main functions checked on real servers
+        <tr><th scope="row">Tibero<td>Reading checked, through <a href="https://github.com/coimstark/tibero-rs">tibero-rs</a>
+        <tr><th scope="row">Others in the list<td>Offered by the engine, not tried in this app
+      </table>
+    </div>
+    <div>
+      <h2>Systems</h2>
+      <table>
+        <tr><th scope="row">macOS 14 or newer<td>Apple silicon and Intel
+        <tr><th scope="row">Linux with glibc 2.35<td>x86-64 and ARM64, X11 or Wayland, Vulkan
+        <tr><th scope="row">Windows 10 or newer<td>x64
+      </table>
+      <p style="margin-top:14px">The <a href="https://github.com/coimstark/thoptera/blob/main/docs/feature-parity.md">feature list</a> says how each function was checked and what is missing.</p>
+    </div>
+  </section>
+
+  <section class="facts" id="build">
+    <div>
+      <h2>Build it</h2>
+      <p>There is no release yet. With <a href="https://rustup.rs">Rust</a> 1.100 or newer:</p>
+      <pre>git clone --single-branch https://github.com/coimstark/thoptera
+cd thoptera
+cargo run --release --locked</pre>
+      <p>Linux needs a few libraries first; the <a href="https://github.com/coimstark/thoptera#build-and-run">README</a> lists them.</p>
+    </div>
+    <div>
+      <h2>Built on DBX</h2>
+      <p><a href="https://github.com/t8y2/dbx">DBX</a>, an open-source database tool by its own authors, connects to the databases and writes the SQL. Thoptera is a separate project that puts a native interface on it.</p>
+      <p><a href="https://github.com/coimstark/thoptera/blob/main/CONTRIBUTING.md">Contributions</a> are welcome. Report security problems <a href="https://github.com/coimstark/thoptera/security/advisories/new">privately</a>.</p>
+    </div>
+  </section>
+</main>
+<footer><p>Apache-2.0. The pictures show the app on an SQLite file with invented data.</p></footer>
+</html>

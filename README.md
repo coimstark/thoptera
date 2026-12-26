@@ -1,6 +1,11 @@
-<p align="center"><img src="app-icon/thoptera-256.png" width="96" alt=""></p>
-<h1 align="center">Thoptera</h1>
-<p align="center">A native database manager for macOS, Linux and Windows.</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/thoptera-logo-dark.svg">
+    <img src="brand/thoptera-logo.svg" width="380" alt="Thoptera">
+  </picture>
+</p>
+<p align="center">A native database manager for macOS, Linux and Windows.<br>
+<a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
 <p align="center">
   <a href="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml"><img src="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
@@ -53,6 +58,16 @@ The engine is **[DBX](https://github.com/t8y2/dbx)**, an open-source database to
 
 [`docs/feature-parity.md`](docs/feature-parity.md) says for each function how it was checked and what is missing.
 
+## Systems
+
+| System | Versions | Packages |
+|---|---|---|
+| macOS | 14 or newer, Apple silicon and Intel | `.dmg` |
+| Linux | glibc 2.35 or newer, x86-64 and ARM64, X11 or Wayland, Vulkan | `.deb`, `.tar.gz` |
+| Windows | 10 or newer, x64 | installer, `.zip` |
+
+GitHub's runners build the five packages and start each one. The app was used by hand on macOS only. Nothing is signed with a paid certificate, so macOS and Windows ask before the first start: [what they say and why](docs/public/INSTALL.md).
+
 ## Build and run
 
 There are no downloads yet. You need [Rust](https://rustup.rs) 1.100 or newer.
@@ -91,6 +106,16 @@ Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https:
 | [coimstark/tibero-rs](https://github.com/coimstark/tibero-rs) | The Tibero client, on [crates.io](https://crates.io/crates/tibero) |
 
 [`docs/architecture.md`](docs/architecture.md) goes into the code.
+
+## What is next
+
+- The first release, from the packages above.
+- Tibero: writes, once there is a database to test them on.
+- SQL Server and Oracle: checks against real servers.
+- Triggers and column privileges can be read today, not changed.
+- The query builder joins tables of one schema, without subqueries.
+
+[`docs/feature-parity.md`](docs/feature-parity.md) has the details. Wishes are welcome in [Discussions](https://github.com/coimstark/thoptera/discussions).
 
 ## Contributing
 
