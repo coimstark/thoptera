@@ -14,8 +14,8 @@ futures-util = "0.3"
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_order"] }
-# The owner's SDK. It is an ordinary crate; the path is dropped once 0.4 is on crates.io.
-tibero = { version = "0.4.0", git = "https://github.com/coimstark/tibero-rs" }
+# The native Tibero SDK: https://github.com/coimstark/tibero-rs
+tibero = "0.4.0"
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7" }
 tracing = "0.1"

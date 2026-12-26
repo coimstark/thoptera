@@ -14277,7 +14277,8 @@ dependencies = [
 [[package]]
 name = "tibero"
 version = "0.4.0"
-source = "git+https://github.com/coimstark/tibero-rs#87b8a42db2344dfe70aa2cfafb415ef18c7f14f3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b639ace3c743fa0c238af39276f4f106d6ab2e233c545e03bbbd59742a8d479c"
 dependencies = [
  "futures-core",
  "tibero-sys",
@@ -14289,7 +14290,8 @@ dependencies = [
 [[package]]
 name = "tibero-sys"
 version = "0.4.0"
-source = "git+https://github.com/coimstark/tibero-rs#87b8a42db2344dfe70aa2cfafb415ef18c7f14f3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fd367ea970db2fa79b5e745097b3aedbc0825a89016cdaaf25dfe4d1aff8504"
 dependencies = [
  "libloading 0.8.9",
 ]

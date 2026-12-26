@@ -1,6 +1,6 @@
 # Tibero 7
 
-`crates/dbx-driver-tibero` uses [`tibero-rs`](https://github.com/coimstark/tibero-rs), our own Rust SDK. It loads the vendor's client library (`libtbcli`) at run time, so every build of Thoptera, `dbx-cli`, `dbx-mcp` and `dbx-web` contains the driver and none needs the library to build. There is no JDBC, JVM, ODBC or own wire protocol.
+`crates/dbx-driver-tibero` uses [`tibero-rs`](https://github.com/coimstark/tibero-rs), our own Rust SDK, from crates.io (`tibero`). It loads the vendor's client library (`libtbcli`) at run time, so every build of Thoptera, `dbx-cli`, `dbx-mcp` and `dbx-web` contains the driver and none needs the library to build. There is no JDBC, JVM, ODBC or own wire protocol.
 
 ## Two ways to connect
 
