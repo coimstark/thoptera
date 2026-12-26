@@ -793,7 +793,7 @@ mod tests {
                 let field = tr.read(cx).column_map.as_ref().expect("a mapping").fields[table][row].clone();
                 field.update(cx, |field, cx| field.focus(window, cx));
             });
-            cx.simulate_keystrokes("cmd-a backspace");
+            cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace" } else { "ctrl-a backspace" });
             if !text.is_empty() {
                 cx.simulate_input(text);
             }
