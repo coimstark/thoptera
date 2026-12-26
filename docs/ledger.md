@@ -21,6 +21,7 @@ The durable state of the takeover. Update it when something is finished, decided
 - Commits carry no AI attribution.
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
 - Verified engine changes that suit DBX are offered in small pull requests, without asking the owner for each one (instruction of 2026-12-26). They are never merged by us, and this application does not wait for them. A security defect is reported privately.
+- The mark and wordmark follow the brand board the owner approved on 2026-12-26. The board itself stays on the owner's Mac and is ignored by Git. `app-icon/*.svg` and `brand/*.svg` are the sources; `scripts/build-app-icons.py` renders the rest. The interface keeps its own colours and icons.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
 ## Defects fixed at their source
@@ -190,7 +191,7 @@ In the window, on a throwaway PostgreSQL: a role was created, granted `SELECT` a
 
 | Check, macOS, after these changes | Result |
 |---|---|
-| `--lib` and `--test integration` | 81 and 10 passed, 3 need Docker. `mariadb_certificates_are_checked` failed once, when `mariadb-install-db` failed while the visual suite ran beside it. It passed in the two runs after that; the cause is not known |
+| `--lib` and `--test integration` | 81 and 10 passed, 3 need Docker. `mariadb_certificates_are_checked` failed once, when `mariadb-install-db` failed while the visual suite ran beside it. The cause was found later: every server used the same temporary folder, and a MariaDB server that starts deletes the files it finds there. Each has its own since `e500005b9` |
 | `--test visual` | 104 captures, now with accounts and documents, no findings |
 | Clippy `-D warnings --no-deps`, app, all targets | Clean |
 
@@ -242,10 +243,10 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 ## Not verified
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
-- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list. Keychain access.
+- **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list. Keychain access.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Dragging** tables and columns, tested in a headless window only, and editing MongoDB documents, tested in the engine only: neither was done in the whole app.
-- TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
+- TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
 - Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
 - The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
 
@@ -255,9 +256,22 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
+## State of the release candidate
+
+What is open, sorted on 2026-12-27. Nothing in the first row is known.
+
+| Class | Items |
+|---|---|
+| Defects that block a release | None known |
+| Required, not finished | Changing triggers in the designer; column privileges; MongoDB aggregation and index changes; query builder over several schemas, subqueries and unions. SQL written by hand does the first, second and last |
+| Implemented, not verified enough | The list under "Not verified" |
+| Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to); the Tibero client on Windows (needs the vendor's file) |
+| Later, not required | The DBX commands without a screen, listed at the end of [`feature-parity.md`](feature-parity.md); automatic updates; a paid signature |
+
 ## Next work
 
-1. Operate in the window what is listed above as tested without it.
-2. TLS, roles, accounts and locks against a SQL Server.
-3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
-4. Oracle accounts and roles against a server.
+1. The owner decides about the release: [`packaging.md`](packaging.md) says how a tag becomes a draft.
+2. Trigger editing, then column privileges.
+3. Operate in the window what is listed above as tested without it.
+4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
+5. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.

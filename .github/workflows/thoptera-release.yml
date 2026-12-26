@@ -2,7 +2,8 @@ name: Thoptera Release
 
 # Builds every package once and collects them in a draft release, which a person publishes.
 # Tests are not repeated: the commit must already have passed "Thoptera CI".
-# A manual run builds the same packages and releases nothing.
+# A manual run builds, starts, checksums and attests the same packages as a release candidate,
+# which stays an artifact of the run. It releases nothing.
 
 on:
   workflow_dispatch:
@@ -122,7 +123,7 @@ jobs:
             dist/*.deb
             dist/*.zip
             dist/*.exe
-          retention-days: 7
+          retention-days: 30
           compression-level: 0
           if-no-files-found: error
 
@@ -170,10 +171,12 @@ jobs:
           if-no-files-found: ignore
 
   draft:
-    name: Draft release
+    name: Collect${{ github.ref_type == 'tag' && ' and draft the release' || '' }}
     needs: [check, package, start]
-    # Without this, a manual run would also reach it: `check` is skipped there, not failed.
-    if: ${{ github.ref_type == 'tag' && needs.check.result == 'success' && needs.package.result == 'success' && needs.start.result == 'success' }}
+    # `check` is skipped in a manual run.
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' && needs.start.result == 'success'
+      && needs.check.result == (github.ref_type == 'tag' && 'success' || 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -181,6 +184,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/public
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           pattern: package-*
@@ -195,11 +202,19 @@ jobs:
         id: attest
         with:
           subject-path: dist/*
+      - name: Add the provenance
+        run: cp "${{ steps.attest.outputs.bundle-path }}" dist/provenance.sigstore.json
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: checksums
+          path: |
+            dist/SHA256SUMS
+            dist/provenance.sigstore.json
+          retention-days: 30
       - name: Create the draft
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          cp "$BUNDLE" dist/provenance.sigstore.json
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Thoptera ${GITHUB_REF_NAME#v}" --generate-notes
+            --title "Thoptera ${GITHUB_REF_NAME#v}" --notes-file docs/public/RELEASE_NOTES.md
