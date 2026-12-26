@@ -1773,6 +1773,54 @@ async fn start_http_proxy(credentials: &'static str) -> (u16, Arc<std::sync::ato
     (port, opened)
 }
 
+/// A SOCKS5 proxy (RFC 1928) that lets nobody in without `credentials` (RFC 1929).
+async fn start_socks_proxy(credentials: (&'static str, &'static str)) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = opened.clone();
+    async fn field(client: &mut tokio::net::TcpStream) -> std::io::Result<Vec<u8>> {
+        let mut bytes = vec![0; client.read_u8().await?.into()];
+        client.read_exact(&mut bytes).await?;
+        Ok(bytes)
+    }
+    let serve = move |mut client: tokio::net::TcpStream, count: Arc<std::sync::atomic::AtomicUsize>| async move {
+        const REFUSED: std::io::ErrorKind = std::io::ErrorKind::PermissionDenied;
+        if client.read_u8().await? != 5 || !field(&mut client).await?.contains(&2) {
+            client.write_all(&[5, 0xff]).await?;
+            return Err(REFUSED.into());
+        }
+        client.write_all(&[5, 2]).await?;
+        client.read_u8().await?;
+        let (user, password) = (field(&mut client).await?, field(&mut client).await?);
+        if (user.as_slice(), password.as_slice()) != (credentials.0.as_bytes(), credentials.1.as_bytes()) {
+            client.write_all(&[1, 1]).await?;
+            return Err(REFUSED.into());
+        }
+        client.write_all(&[1, 0]).await?;
+        let mut request = [0; 4];
+        client.read_exact(&mut request).await?;
+        assert_eq!(request[..2], [5, 1], "a CONNECT request");
+        let host = match request[3] {
+            1 => std::net::Ipv4Addr::from(client.read_u32().await?).to_string(),
+            3 => String::from_utf8(field(&mut client).await?).expect("a host name"),
+            kind => panic!("address type {kind}"),
+        };
+        let target = client.read_u16().await?;
+        let mut server = tokio::net::TcpStream::connect((host, target)).await?;
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        tokio::io::copy_bidirectional(&mut client, &mut server).await.map(drop)
+    };
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            tokio::spawn(serve(client, count.clone()));
+        }
+    });
+    (port, opened)
+}
+
 /// PostgreSQL behind an SSH server and with TLS, both real. An unknown server key needs the
 /// user's consent, is remembered, and a changed one is refused; a certificate from another
 /// authority is refused.
@@ -1877,19 +1925,22 @@ fn postgres_through_ssh_and_tls() {
         assert_eq!(scalar(&state, &tls, "postgres", encrypted).await, serde_json::json!(true));
         connect(wrong_ca).await.expect_err("a certificate from another authority");
 
-        let (proxy_port, tunnels) = start_http_proxy("Basic b3BzOnByMHh5").await;
-        let through_proxy = |password: &str| {
-            let mut layer: ProxyTunnelConfig = serde_json::from_value(serde_json::json!({})).expect("defaults");
-            (layer.enabled, layer.proxy_type) = (true, ProxyType::Http);
-            (layer.host, layer.port) = ("127.0.0.1".into(), proxy_port);
-            (layer.username, layer.password) = ("ops".into(), password.into());
-            let layers = vec![TransportLayerConfig::Proxy(layer)];
-            ConnectionConfig { id: format!("proxy-{password}"), transport_layers: layers, ..cfg.clone() }
-        };
-        connect(through_proxy("wrong")).await.expect_err("the proxy refuses this password");
-        assert_eq!(tunnels.load(Ordering::SeqCst), 0);
-        connect(through_proxy("pr0xy")).await.expect("through the proxy");
-        assert!(tunnels.load(Ordering::SeqCst) > 0, "the traffic went through the proxy");
+        let http = start_http_proxy("Basic b3BzOnByMHh5").await;
+        let socks = start_socks_proxy(("ops", "pr0xy")).await;
+        for (kind, (proxy_port, tunnels)) in [(ProxyType::Http, http), (ProxyType::Socks5, socks)] {
+            let through_proxy = |password: &str| {
+                let mut layer: ProxyTunnelConfig = serde_json::from_value(serde_json::json!({})).expect("defaults");
+                (layer.enabled, layer.proxy_type) = (true, kind);
+                (layer.host, layer.port) = ("127.0.0.1".into(), proxy_port);
+                (layer.username, layer.password) = ("ops".into(), password.into());
+                let layers = vec![TransportLayerConfig::Proxy(layer)];
+                ConnectionConfig { id: format!("{kind:?}-{password}"), transport_layers: layers, ..cfg.clone() }
+            };
+            connect(through_proxy("wrong")).await.expect_err("the proxy refuses this password");
+            assert_eq!(tunnels.load(Ordering::SeqCst), 0, "{kind:?}");
+            connect(through_proxy("pr0xy")).await.expect("through the proxy");
+            assert!(tunnels.load(Ordering::SeqCst) > 0, "the traffic did not go through the {kind:?} proxy");
+        }
 
         clear_ssh_prompt_gateway();
         connect(cfg.clone()).await.expect_err("nobody confirmed the server key");
