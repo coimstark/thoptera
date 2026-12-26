@@ -24,6 +24,9 @@ env:
   # the 7 GB of the arm64 macOS runners is sure to give.
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  # Windows only: the C runtime goes into the program, so that it starts on a computer without
+  # the Visual C++ redistributable. The stack size repeats .cargo/config.toml.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/STACK:8388608
 
 jobs:
   check:
@@ -88,6 +91,10 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       # No cache: releases are rare, a cache would push out those of the CI runs, and what is
       # released should come from its sources alone.
+      # Git's Bash puts its own Perl first, which lacks modules that OpenSSL's build needs.
+      - name: Build OpenSSL with the full Perl
+        if: runner.os == 'Windows'
+        run: Add-Content $env:GITHUB_ENV "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe"
       - name: Build
         shell: bash
         run: |

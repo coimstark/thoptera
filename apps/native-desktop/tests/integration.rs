@@ -2284,6 +2284,8 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
             let shown = format!("{:?}", run_all(state, cfg, database, &grants).await[0].result.rows);
             assert_eq!(shown.contains("team"), member, "{shown}");
         }
+        let accounts = run_all(state, cfg, database, list_sql(cfg.db_type, AdminTab::Users).expect("users")).await;
+        let is_mariadb = accounts[0].result.columns.iter().any(|name| name == "is_role");
         if has_default_roles(cfg.db_type) {
             for change in [
                 AccountChange::Join { role: team.name.clone() },
@@ -2291,14 +2293,16 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
             ] {
                 assert_eq!(apply(change).await, None);
             }
-            let shown = format!("{:?}", run_all(state, cfg, database, &grants).await[0].result.rows);
-            assert!(shown.contains("SET DEFAULT ROLE"), "{shown}");
+            // MariaDB shows it with the grants, MySQL only in a table of its own.
+            let mysql = "SELECT DEFAULT_ROLE_USER FROM mysql.default_roles";
+            let defaults = if is_mariadb { grants.as_str() } else { mysql };
+            let shown = format!("{:?}", run_all(state, cfg, database, defaults).await[0].result.rows);
+            assert!(shown.contains(if is_mariadb { "SET DEFAULT ROLE" } else { "team" }), "{shown}");
         }
-        let accounts = run_all(state, cfg, database, list_sql(cfg.db_type, AdminTab::Users).expect("users")).await;
         let listed = accounts[0].result.rows.iter().filter_map(|row| Account::from_row(cfg.db_type, row));
         let listed = listed.filter(|other| other.name == team.name).collect::<Vec<_>>();
         assert_eq!(listed.len(), 1, "{listed:?}");
-        assert_eq!(listed[0].is_role, cfg.db_type == DatabaseType::Mysql, "{listed:?}");
+        assert_eq!(listed[0].is_role, is_mariadb, "{listed:?}");
         let drop = account_sql(cfg.db_type, &team, &AccountChange::Drop).expect("sql");
         assert_eq!(failed_statement(&run_all(state, cfg, database, &drop).await), None);
     }
@@ -2415,6 +2419,109 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
+    });
+    rt.block_on(task).expect("task");
+}
+
+/// A container that is removed when the test ends.
+struct Container(String);
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = Command::new("docker").args(["rm", "--force", "--volumes", &self.0]).output();
+    }
+}
+
+/// Starts `image` with `port` published on a free local port, and waits until its log says `ready`.
+fn start_container(image: &str, port: u16, options: &[String], arguments: &[&str], ready: &str) -> (Container, u16) {
+    let local = reserve_free_port();
+    let started = Command::new("docker")
+        .args(["run", "--detach", "--publish", &format!("127.0.0.1:{local}:{port}")])
+        .args(options)
+        .arg(image)
+        .args(arguments)
+        .output()
+        .expect("run docker");
+    assert!(started.status.success(), "{image}: {}", String::from_utf8_lossy(&started.stderr));
+    let container = Container(String::from_utf8_lossy(&started.stdout).trim().to_string());
+    for _ in 0..180 {
+        let log = Command::new("docker").args(["logs", &container.0]).output().expect("docker logs");
+        if [log.stdout, log.stderr].iter().any(|text| String::from_utf8_lossy(text).contains(ready)) {
+            return (container, local);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    panic!("{image} did not become ready");
+}
+
+/// The certificates of `name` as `server.*`, readable for the user of a container.
+fn certificates_for_container(dir: &Path, name: &str) -> String {
+    let target = dir.join(format!("container-{name}"));
+    std::fs::create_dir(&target).expect("directory");
+    let read = |file: String| std::fs::read_to_string(dir.join(file)).expect("certificate");
+    let (cert, key) = (read(format!("{name}.pem")), read(format!("{name}.key")));
+    for (file, text) in [
+        ("server.pem", cert.clone()),
+        ("server.key", key.clone()),
+        ("both.pem", format!("{cert}{key}")),
+        ("ca.pem", read("ca.pem".into())),
+    ] {
+        std::fs::write(target.join(file), text).expect("write");
+    }
+    format!("--volume={}:/certs:ro", target.display())
+}
+
+#[test]
+#[ignore = "needs Docker"]
+fn container_mysql_values_saves_and_structure_round_trip() {
+    ensure_dialects_registered();
+    let tmp = TempDir::new().expect("temp dir");
+    let tmp_path = tmp.path().to_path_buf();
+    let options = ["--env=MYSQL_ROOT_PASSWORD=synthetic", "--env=MYSQL_DATABASE=shop"].map(String::from);
+    let (_guard, port) = start_container("mysql:8.4", 3306, &options, &[], "port: 3306  MySQL");
+    let state = open_test_state(tmp.path());
+    let rt = DbRuntime::new().expect("DbRuntime");
+    let task = rt.handle().spawn(async move {
+        let state = state.await;
+        let mut cfg = default_connection_config(DatabaseType::Mysql, "MySQL 8.4");
+        (cfg.host, cfg.port) = ("127.0.0.1".into(), port);
+        (cfg.username, cfg.password) = ("root".into(), "synthetic".into());
+        cfg.database = Some("shop".into());
+        try_connect(&state, cfg.clone()).await.expect("connect");
+        assert_fidelity_and_guarded_saves(&state, &cfg, "shop", "", "BLOB").await;
+        assert_columns_can_be_moved(&state, &cfg, "shop").await;
+        assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
+        assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
+        assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
+        assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
+    });
+    rt.block_on(task).expect("task");
+}
+
+#[test]
+#[ignore = "needs Docker"]
+fn container_mongodb_certificates_are_checked() {
+    ensure_dialects_registered();
+    let tmp = TempDir::new().expect("temp dir");
+    make_certificates(tmp.path());
+    // This driver wants the client's certificate and key in one file.
+    let client = ["client.pem", "client.key"].map(|name| std::fs::read_to_string(tmp.path().join(name)).expect("read"));
+    std::fs::write(tmp.path().join("client.pem"), client.concat()).expect("write");
+    let start = |name: &str| {
+        let volume = certificates_for_container(tmp.path(), name);
+        let arguments = ["--bind_ip_all", "--tlsMode=requireTLS", "--tlsCertificateKeyFile=/certs/both.pem"];
+        let arguments = [&arguments[..], &["--tlsCAFile=/certs/ca.pem"]].concat();
+        let (guard, port) = start_container("mongo:8.0", 27017, &[volume], &arguments, "Waiting for connections");
+        let mut cfg = default_connection_config(DatabaseType::MongoDb, name);
+        (cfg.host, cfg.port) = ("127.0.0.1".into(), port);
+        (guard, cfg)
+    };
+    let ((_trusted, trusted), (_misnamed, misnamed)) = (start("db"), start("misnamed"));
+    let state = open_test_state(tmp.path());
+    let dir = tmp.path().to_path_buf();
+    let rt = DbRuntime::new().expect("DbRuntime");
+    let task = rt.handle().spawn(async move {
+        assert_certificates_are_checked(&state.await, &trusted, &misnamed, &dir).await;
     });
     rt.block_on(task).expect("task");
 }
