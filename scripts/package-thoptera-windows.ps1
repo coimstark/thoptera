@@ -67,5 +67,16 @@ if (Test-Path $ZipPath) {
 }
 Compress-Archive -Path $StageDir -DestinationPath $ZipPath -CompressionLevel Optimal
 
+# The same files as an installer. Inno Setup is part of GitHub's Windows runners.
+$InnoSetup = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+if (Test-Path $InnoSetup) {
+    & $InnoSetup /Qp "/DVersion=$Version" "/DStage=$StageDir" "/DOutput=$DistDir" "/DName=$StageName-setup" (Join-Path $PSScriptRoot "thoptera.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "building the installer failed with exit code $LASTEXITCODE"
+    }
+} else {
+    Write-Host "Inno Setup 6 is not installed: no installer"
+}
+
 Write-Host "Packaged Windows archive: $ZipPath"
 Get-Item $ZipPath | Select-Object Name, Length

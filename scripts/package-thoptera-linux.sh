@@ -91,6 +91,33 @@ python3 "${ROOT_DIR}/scripts/third-party-licenses.py" --target "${TARGET_TRIPLE:
 ARCHIVE_PATH="${DIST_DIR}/${STAGE_NAME}.tar.gz"
 tar -C "$(dirname "${STAGE_DIR}")" -czf "${ARCHIVE_PATH}" "${STAGE_NAME}"
 
+# The same files as a Debian package, whose dependencies the system installs.
+if command -v dpkg-deb >/dev/null 2>&1; then
+  DEB_ARCH="$(case "${ARCH}" in x86_64) echo amd64 ;; aarch64) echo arm64 ;; *) echo "${ARCH}" ;; esac)"
+  DEB_DIR="$(mktemp -d)"
+  mkdir -p "${DEB_DIR}/DEBIAN" "${DEB_DIR}/usr/share/doc"
+  cp -R "${STAGE_DIR}/bin" "${DEB_DIR}/usr/"
+  cp -R "${STAGE_DIR}/share/." "${DEB_DIR}/usr/share/"
+  cp -R "${STAGE_DIR}/notices" "${DEB_DIR}/usr/share/doc/${BIN_NAME}"
+  cp "${ROOT_DIR}/LICENSE" "${DEB_DIR}/usr/share/doc/${BIN_NAME}/copyright"
+  cat > "${DEB_DIR}/DEBIAN/control" <<CONTROL
+Package: ${BIN_NAME}
+Version: ${VERSION}
+Architecture: ${DEB_ARCH}
+Maintainer: COIM <https://github.com/coimstark/thoptera/issues>
+Homepage: https://github.com/coimstark/thoptera
+Section: database
+Priority: optional
+Installed-Size: $(du -sk "${DEB_DIR}/usr" | cut -f1)
+Depends: libc6 (>= 2.35), libstdc++6, libdbus-1-3, libfontconfig1, libvulkan1, libwayland-client0, libxcb-shape0, libxcb-xfixes0, libxkbcommon0, libxkbcommon-x11-0
+Recommends: mesa-vulkan-drivers, ca-certificates
+Description: Native database manager
+ Browses, queries and edits databases, on the engine of DBX.
+CONTROL
+  chmod 755 "${DEB_DIR}"
+  dpkg-deb --root-owner-group --build "${DEB_DIR}" "${DIST_DIR}/${BIN_NAME}_${VERSION}_${DEB_ARCH}.deb"
+fi
+
 # Optional AppImage packaging when appimagetool is available on runner.
 if command -v appimagetool >/dev/null 2>&1; then
   APPDIR="$(mktemp -d)/Thoptera.AppDir"
