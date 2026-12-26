@@ -1,0 +1,151 @@
+name: Thoptera Release
+
+# Builds every package once and collects them in a draft release, which a person publishes.
+# Tests are not repeated: the commit must already have passed "Thoptera CI".
+# A manual run builds the same packages and releases nothing.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.100.0"
+  # The repository's release profile uses fat LTO on one unit, which needs more memory than
+  # the 7 GB of the arm64 macOS runners is sure to give.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  check:
+    name: Check the tag
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: The tag names the version of the app
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' apps/native-desktop/Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but the app is version $version"
+            exit 1
+          fi
+      - name: The commit passed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow thoptera-ci.yml --commit "$GITHUB_SHA" \
+            --json conclusion --jq 'map(select(.conclusion == "success")) | length')
+          if [ "$passed" = 0 ]; then
+            echo "::error::No successful \"Thoptera CI\" run for $GITHUB_SHA"
+            exit 1
+          fi
+
+  package:
+    name: Package (${{ matrix.target }})
+    needs: check
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          # The oldest runners, so that the binaries also start on older distributions.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install the libraries GPUI links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # No cache: releases are rare, a cache would push out those of the CI runs, and what is
+      # released should come from its sources alone.
+      - name: Build
+        shell: bash
+        run: |
+          start=$SECONDS
+          cargo build --release --locked -p thoptera-desktop
+          echo "${{ matrix.target }}: built in $((SECONDS - start)) s, no cache" >> "$GITHUB_STEP_SUMMARY"
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        run: bash scripts/package-thoptera-macos.sh --skip-build --dmg
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: bash scripts/package-thoptera-linux.sh --skip-build
+      # A signing step for Windows belongs here; see CODE_SIGNING.md.
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        run: ./scripts/package-thoptera-windows.ps1 -SkipBuild
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: package-${{ matrix.target }}
+          path: |
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/*.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: [check, package]
+    # Without this, a manual run would also reach it: `check` is skipped there, not failed.
+    if: ${{ github.ref_type == 'tag' && needs.check.result == 'success' && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          [ "$(ls | wc -l)" = 5 ] || { ls; echo "::error::Expected 5 packages"; exit 1; }
+          sha256sum -- * > SHA256SUMS
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        id: attest
+        with:
+          subject-path: dist/*
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/provenance.sigstore.json
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Thoptera ${GITHUB_REF_NAME#v}" --generate-notes
