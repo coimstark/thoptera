@@ -37,6 +37,7 @@ pub enum FixtureKind {
     SqlWorkspace,
     QueryBuilder,
     DataGridInspector,
+    TableTriggers,
     ErDiagram,
     RedisWorkbench,
     Accounts,
@@ -435,6 +436,35 @@ pub fn build_fixture_workspace(
             active_tab = 0;
             right_dock = RightDockMode::Inspector;
             right_dock_width = 276.0;
+        }
+        FixtureKind::TableTriggers => {
+            let st = cx.new(|cx| {
+                let mut st = TableStructureState::new(
+                    pg.id.clone(),
+                    DatabaseType::Mysql,
+                    "billing".into(),
+                    String::new(),
+                    "invoices".into(),
+                    false,
+                    false,
+                    window,
+                    cx,
+                );
+                let body = "BEGIN\n  INSERT INTO invoice_log (invoice_id, at) VALUES (NEW.id, NOW());\nEND";
+                let triggers = ["invoices_added", "invoices_changed"]
+                    .map(|name| crate::features::schema::trigger_info(name, "AFTER", "INSERT", body.to_string()));
+                let columns = vec![fixture_col("id", "int", true)];
+                let structure =
+                    crate::app::TableStructure { columns, triggers: triggers.to_vec(), ..Default::default() };
+                st.load_metadata(structure, window, cx);
+                st.active_subtab = 3;
+                st.edit_trigger("invoices_changed", window, cx);
+                st.new_triggers[0].timing.update(cx, |input, cx| input.set_value("BEFORE", window, cx));
+                st.recompute_preview(window, cx);
+                st
+            });
+            tabs.push(DocumentTab::Structure(st));
+            active_tab = 0;
         }
         FixtureKind::ErDiagram => {
             let er = cx.new(|_| {

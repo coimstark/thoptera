@@ -16,8 +16,8 @@ use dbx_sql::data_grid_sql::{
 };
 use dbx_sql::schema_diff::{SchemaDiffPreparationOptions, TableSchemaDetail, prepare_schema_diff};
 use dbx_sql::table_structure_sql::{
-    CheckCondition, CheckConstraintChange, CheckConstraintDraft, build_check_constraint_change_sql,
-    parse_check_condition,
+    CheckCondition, CheckConstraintChange, CheckConstraintDraft, EditableStructureTrigger,
+    build_check_constraint_change_sql, parse_check_condition,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -39,7 +39,7 @@ use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
 use thoptera_desktop::features::query::builder::{ColumnRef, JoinKind, QueryModel};
 use thoptera_desktop::features::schema::{
     IndexDraft, changed_index, checked_foreign_key, column_draft, foreign_key_groups, plan_column_changes,
-    plan_table_changes, planned_existing, planned_index,
+    plan_table_changes, plan_trigger_change, planned_existing, planned_index, planned_trigger, trigger_info,
 };
 use thoptera_desktop::tasks::DbRuntime;
 use tokio_util::sync::CancellationToken;
@@ -2287,6 +2287,50 @@ async fn assert_checks_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionCon
     assert!(checks().await.is_empty());
 }
 
+/// Triggers as the server lists them survive being read, changed under the same name and dropped.
+async fn assert_triggers_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str) {
+    let setup = "CREATE TABLE watched (id INT PRIMARY KEY); CREATE TABLE seen (what VARCHAR(20))";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, setup).await), None);
+    let listed = || async {
+        let args = (state.clone(), cfg.id.clone(), database.to_string());
+        let structure = load_table_structure(args.0, args.1, args.2, String::new(), "watched".into()).await;
+        structure.expect("structure").triggers
+    };
+    let apply = |trigger| {
+        let sql = plan_trigger_change(cfg.db_type, "", "watched", trigger).expect("complete");
+        assert!(!sql.is_empty());
+        apply_dml_statements(state.clone(), cfg.id.clone(), database.to_string(), sql)
+    };
+    let body = |what: &str| {
+        format!("BEGIN\n  INSERT INTO seen VALUES ('{what}; one');\n  INSERT INTO seen VALUES ('two');\nEND")
+    };
+    let new = planned_trigger(&trigger_info("watch", "AFTER", "INSERT", body("new")));
+    apply(EditableStructureTrigger { original: None, ..new }).await.expect("added");
+    let triggers = listed().await;
+    assert_eq!(triggers.len(), 1, "{triggers:?}");
+    let same = plan_trigger_change(cfg.db_type, "", "watched", planned_trigger(&triggers[0]));
+    assert_eq!(same, Ok(Vec::new()), "a trigger that was only read proposes nothing");
+    assert_eq!(failed_statement(&run_all(state, cfg, database, "INSERT INTO watched VALUES (1)").await), None);
+
+    let changed = EditableStructureTrigger {
+        event: "DELETE".into(),
+        timing: "BEFORE".into(),
+        statement: body("gone"),
+        ..planned_trigger(&triggers[0])
+    };
+    apply(changed).await.expect("changed");
+    let run = "INSERT INTO watched VALUES (2); DELETE FROM watched WHERE id = 1";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, run).await), None);
+    let seen = scalar(state, cfg, database, "SELECT GROUP_CONCAT(what ORDER BY what) FROM seen").await;
+    assert_eq!(seen, serde_json::json!("gone; one,new; one,two,two"));
+
+    let triggers = listed().await;
+    assert_eq!((triggers[0].timing.as_str(), triggers[0].event.as_str()), ("BEFORE", "DELETE"));
+    let dropped = EditableStructureTrigger { marked_for_drop: true, ..planned_trigger(&triggers[0]) };
+    apply(dropped).await.expect("dropped");
+    assert!(listed().await.is_empty());
+}
+
 /// Several objects chosen in the tree are dropped together, although they refer to each other. The names
 /// sort in the order that the server would refuse.
 async fn assert_related_objects_can_be_dropped(
@@ -2578,6 +2622,7 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_columns_can_be_moved(&state, &cfg, "shop").await;
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
+        assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
@@ -2655,6 +2700,7 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_columns_can_be_moved(&state, &cfg, "shop").await;
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
+        assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;

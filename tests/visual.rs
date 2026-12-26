@@ -36,6 +36,7 @@ fn main() {
         ("sql_workspace", FixtureKind::SqlWorkspace),
         ("query_builder", FixtureKind::QueryBuilder),
         ("data_grid_inspector", FixtureKind::DataGridInspector),
+        ("table_triggers", FixtureKind::TableTriggers),
         ("er_diagram", FixtureKind::ErDiagram),
         ("redis_workbench", FixtureKind::RedisWorkbench),
         ("accounts", FixtureKind::Accounts),

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use dbx_core::db::{ConstraintInfo, ForeignKeyInfo, IndexInfo, TriggerInfo};
 use dbx_sql::table_structure_sql::{
     CheckConstraintChange, EditableStructureColumn, EditableStructureForeignKey, EditableStructureIndex,
-    TableStructureSqlOptions, TableStructureSqlPlan, build_check_constraint_change_sql,
+    EditableStructureTrigger, TableStructureSqlOptions, TableStructureSqlPlan, build_check_constraint_change_sql,
     build_table_structure_change_sql_plan, check_constraint_replacement_is_two_steps,
     supports_check_constraint_changes,
 };
@@ -19,6 +19,10 @@ use super::key_drafts::{
     CHECK_EDIT_IS_TWO_STEPS, CheckDraft, ForeignKeyDraft, IndexDraft, KEY_EDIT_IS_TWO_STEPS, LOST_BY_INDEX_EDIT,
     LOST_BY_KEY_EDIT, check_is_editable, foreign_key_groups, foreign_key_is_editable, index_is_editable, is_check,
     or_no_action,
+};
+use super::trigger_drafts::{
+    LOST_BY_TRIGGER_EDIT, TRIGGER_EDIT_IS_TWO_STEPS, TriggerDraft, plan_trigger_change, planned_trigger,
+    supports_trigger_changes,
 };
 use crate::app::TableStructure;
 use crate::components::{NavIcon, NavIconKind, disabled_dim};
@@ -47,14 +51,16 @@ pub struct TableStructureState {
     pub foreign_keys: Vec<ForeignKeyInfo>,
     pub triggers: Vec<TriggerInfo>,
     pub constraints: Vec<ConstraintInfo>,
-    /// Indexes, foreign keys and checks that are being added or changed.
+    /// Indexes, foreign keys, checks and triggers that are being added or changed.
     pub new_indexes: Vec<IndexDraft>,
     pub new_foreign_keys: Vec<ForeignKeyDraft>,
     pub new_checks: Vec<CheckDraft>,
+    pub new_triggers: Vec<TriggerDraft>,
     /// Names of existing ones that will be dropped.
     pub dropped_indexes: HashSet<String>,
     pub dropped_foreign_keys: HashSet<String>,
     pub dropped_checks: HashSet<String>,
+    pub dropped_triggers: HashSet<String>,
     pub current_ddl: String,
     pub preview_editor: Entity<EditorState>,
     pub warnings: Vec<String>,
@@ -101,9 +107,11 @@ impl TableStructureState {
             new_indexes: Vec::new(),
             new_foreign_keys: Vec::new(),
             new_checks: Vec::new(),
+            new_triggers: Vec::new(),
             dropped_indexes: HashSet::new(),
             dropped_foreign_keys: HashSet::new(),
             dropped_checks: HashSet::new(),
+            dropped_triggers: HashSet::new(),
             current_ddl: String::new(),
             preview_editor,
             warnings: Vec::new(),
@@ -127,9 +135,11 @@ impl TableStructureState {
         self.new_indexes.clear();
         self.new_foreign_keys.clear();
         self.new_checks.clear();
+        self.new_triggers.clear();
         self.dropped_indexes.clear();
         self.dropped_foreign_keys.clear();
         self.dropped_checks.clear();
+        self.dropped_triggers.clear();
         self.not_editable = false;
 
         for (ix, col) in structure.columns.into_iter().enumerate() {
@@ -225,6 +235,33 @@ impl TableStructureState {
         self.dropped_checks.remove(name);
         self.new_checks.push(CheckDraft::edit(&check, window, cx));
         self.recompute_preview(window, cx);
+    }
+
+    pub fn add_trigger(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.triggers.len() + self.new_triggers.len() + 1;
+        self.new_triggers.push(TriggerDraft::new(&self.table, number, window, cx));
+        self.recompute_preview(window, cx);
+    }
+
+    pub fn edit_trigger(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(trigger) = self.triggers.iter().find(|trigger| trigger.name == name).cloned() else { return };
+        self.dropped_triggers.remove(name);
+        self.new_triggers.push(TriggerDraft::edit(&trigger, window, cx));
+        self.recompute_preview(window, cx);
+    }
+
+    /// The statements for the triggers; `problems` gets what cannot be planned.
+    fn planned_triggers(&self, problems: &mut Vec<String>, cx: &App) -> Vec<String> {
+        let dropped = self.triggers.iter().filter(|t| self.dropped_triggers.contains(&t.name));
+        let dropped = dropped.map(|t| EditableStructureTrigger { marked_for_drop: true, ..planned_trigger(t) });
+        let mut statements = Vec::new();
+        for trigger in dropped.chain(self.new_triggers.iter().map(|draft| draft.plan(cx))) {
+            match plan_trigger_change(self.db_type, &self.schema, &self.table, trigger) {
+                Ok(sql) => statements.extend(sql),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        statements
     }
 
     /// The statements for the checks; `problems` gets what cannot be planned.
@@ -331,6 +368,14 @@ impl TableStructureState {
         warnings.extend(plan.warnings);
         let checks = self.planned_checks(&mut warnings, cx);
         self.pending_statements.extend(checks);
+        let triggers = self.planned_triggers(&mut warnings, cx);
+        self.pending_statements.extend(triggers);
+        if self.new_triggers.iter().any(|draft| draft.original_name().is_some()) {
+            warnings.push(LOST_BY_TRIGGER_EDIT.into());
+            if self.db_type != DatabaseType::SqlServer {
+                warnings.push(TRIGGER_EDIT_IS_TWO_STEPS.into());
+            }
+        }
         if check_constraint_replacement_is_two_steps(self.db_type)
             && self.new_checks.iter().any(|draft| draft.original_name().is_some())
         {
@@ -392,6 +437,35 @@ fn drop_constraint(name: String) -> EditableStructureForeignKey {
     EditableStructureForeignKey { marked_for_drop: true, ..foreign_key_groups(&[row]).remove(0) }
 }
 
+/// The planner's input for a table that is not changed.
+pub(super) fn structure_options(db_type: DatabaseType, schema: &str, table: &str) -> TableStructureSqlOptions {
+    TableStructureSqlOptions {
+        database_type: Some(db_type),
+        driver_profile: None,
+        schema: (!schema.is_empty()).then(|| schema.to_string()),
+        table_name: table.to_string(),
+        table_type: Some("TABLE".into()),
+        columns: Vec::new(),
+        indexes: Vec::new(),
+        foreign_keys: Vec::new(),
+        triggers: Vec::new(),
+        table_comment: None,
+        original_table_comment: None,
+        mysql_engine: None,
+        mysql_auto_increment_value: None,
+        transwarp_create: None,
+        table_collation: None,
+        partitioned: false,
+        foreign_table: false,
+        is_gaussdb_m_mode: false,
+        identifier_quote: None,
+        primary_key_name: None,
+        primary_key_change: None,
+        oracle_foreign_key_changes: None,
+        oracle_constraint_changes: None,
+    }
+}
+
 /// As [`plan_column_changes`], together with indexes and foreign keys to add or drop.
 pub fn plan_table_changes(
     db_type: DatabaseType,
@@ -410,32 +484,9 @@ pub fn plan_table_changes(
             && index.original.as_ref().is_some_and(|original| original.constraint_backed)
     });
     foreign_keys.extend(constraints.into_iter().map(|index| drop_constraint(index.name)));
-    let opts = TableStructureSqlOptions {
-        database_type: Some(db_type),
-        driver_profile: None,
-        schema: (!schema.is_empty()).then(|| schema.to_string()),
-        table_name: table.to_string(),
-        table_type: Some("TABLE".into()),
-        columns,
-        indexes,
-        foreign_keys,
-        triggers: Vec::new(),
-        table_comment: None,
-        original_table_comment: None,
-        mysql_engine: None,
-        mysql_auto_increment_value: None,
-        transwarp_create: None,
-        table_collation: None,
-        partitioned: false,
-        foreign_table: false,
-        is_gaussdb_m_mode: false,
-        identifier_quote: None,
-        primary_key_name: None,
-        primary_key_change: None,
-        oracle_foreign_key_changes: None,
-        oracle_constraint_changes: None,
-    };
-    build_table_structure_change_sql_plan(opts, None)
+    let options =
+        TableStructureSqlOptions { columns, indexes, foreign_keys, ..structure_options(db_type, schema, table) };
+    build_table_structure_change_sql_plan(options, None)
 }
 
 pub struct TableStructureCallbacks {
@@ -519,6 +570,7 @@ pub fn render_table_structure_view(
                                     st_entity.update(cx, |s, cx| match s.active_subtab {
                                         1 => s.add_index(window, cx),
                                         2 => s.add_foreign_key(window, cx),
+                                        3 if supports_trigger_changes(s.db_type) => s.add_trigger(window, cx),
                                         4 if supports_check_constraint_changes(s.db_type) => s.add_check(window, cx),
                                         _ => s.add_column(window, cx),
                                     });
@@ -529,6 +581,7 @@ pub fn render_table_structure_view(
                         .child(Text::caption(match st.active_subtab {
                             1 => "Add Index",
                             2 => "Add Foreign Key",
+                            3 if supports_trigger_changes(st.db_type) => "Add Trigger",
                             4 if supports_check_constraint_changes(st.db_type) => "Add Check",
                             _ => "Add Field",
                         })),
@@ -696,12 +749,7 @@ pub fn render_table_structure_view(
         }
         1 => render_indexes(st_entity, cx),
         2 => render_foreign_keys(st_entity, cx),
-        3 => render_meta_rows(
-            "struct-triggers",
-            "No triggers",
-            st.triggers.iter().map(|tr| (tr.name.clone(), format!("{} {}", tr.timing, tr.event))),
-            cx,
-        ),
+        3 => render_triggers(st_entity, cx),
         4 => render_constraints(st_entity, cx),
         _ => div().size_full().p(px(space.md)).child(CodeEditor::new(&st.preview_editor)).into_any_element(),
     };
@@ -717,7 +765,7 @@ pub fn render_table_structure_view(
             d.child(div().p(px(space.xs)).child(Banner::new(Status::Warning, unread)))
         })
         .when(!st.warnings.is_empty(), |d| {
-            d.child(div().p(px(space.xs)).child(Banner::new(Status::Warning, st.warnings.join("; "))))
+            d.child(div().p(px(space.xs)).child(Banner::new(Status::Warning, st.warnings.join(" "))))
         })
         .child(div().flex_1().min_h_0().flex().flex_col().child(body))
         .into_any_element()
@@ -1000,20 +1048,74 @@ fn render_constraints(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyE
     list.overflow_y_scrollbar().into_any_element()
 }
 
-fn render_meta_rows(
-    id: &'static str,
-    empty_title: &'static str,
-    items: impl Iterator<Item = (String, String)>,
-    cx: &App,
-) -> AnyElement {
-    let items: Vec<_> = items.collect();
-    if items.is_empty() {
-        return div().flex_1().child(EmptyState::new(IconName::Layers, empty_title)).into_any_element();
+fn render_triggers(st_entity: &Entity<TableStructureState>, cx: &App) -> AnyElement {
+    let st = st_entity.read(cx);
+    let can_change = supports_trigger_changes(st.db_type);
+    if st.triggers.is_empty() && st.new_triggers.is_empty() {
+        return div().flex_1().child(EmptyState::new(IconName::Layers, "No triggers")).into_any_element();
     }
-    let space = cx.prism().tokens().spacing;
-    let mut props = PropertyList::new().label_width(220.0);
-    for (k, v) in items {
-        props = props.row(k, v);
+    let hint = if can_change {
+        "Name, timing and event, then the statement that runs."
+    } else {
+        "Triggers of this database are changed in a query."
+    };
+    let mut list = key_list("struct-triggers", hint, cx);
+    let edited: HashSet<_> = st.new_triggers.iter().filter_map(TriggerDraft::original_name).collect();
+    let locked = st.read_only || !can_change;
+    for (ix, trigger) in st.triggers.iter().enumerate() {
+        if edited.contains(trigger.name.as_str()) {
+            continue;
+        }
+        let dropped = st.dropped_triggers.contains(&trigger.name);
+        let state = if trigger.enabled == Some(false) { " (disabled)" } else { "" };
+        let (on_edit, on_drop) = (st_entity.clone(), st_entity.clone());
+        let (edited_name, name) = (trigger.name.clone(), trigger.name.clone());
+        list = list.child(
+            key_row(("trigger-row", ix), dropped, cx)
+                .child(key_text(trigger.name.clone(), 220.0))
+                .child(key_text(format!("{} {}{state}", trigger.timing, trigger.event), 260.0))
+                .child(edit_button(("trigger-edit", ix), locked || st.not_editable, move |window, cx| {
+                    on_edit.update(cx, |s, cx| s.edit_trigger(&edited_name, window, cx))
+                }))
+                .child(drop_button(("trigger-drop", ix), dropped, locked, move |window, cx| {
+                    on_drop.update(cx, |s, cx| {
+                        if !s.dropped_triggers.remove(&name) {
+                            s.dropped_triggers.insert(name.clone());
+                        }
+                        s.recompute_preview(window, cx);
+                    });
+                })),
+        );
     }
-    div().id(id).flex_1().min_h_0().overflow_y_scrollbar().p(px(space.md)).child(props).into_any_element()
+    for (ix, draft) in st.new_triggers.iter().enumerate() {
+        let (on_enabled, on_remove) = (st_entity.clone(), st_entity.clone());
+        list = list
+            .child(
+                key_row(("new-trigger-row", ix), false, cx)
+                    .child(key_field(&draft.name, 220.0, cx))
+                    .child(key_field(&draft.timing, 130.0, cx))
+                    .child(key_field(&draft.event, 170.0, cx))
+                    .when_some(draft.enabled, |row, enabled| {
+                        let label = if enabled { "Enabled" } else { "Disabled" };
+                        row.child(Button::new(("new-trigger-enabled", ix), label).small().outline().on_click(
+                            move |_, window, cx| {
+                                on_enabled.update(cx, |s, cx| {
+                                    if let Some(draft) = s.new_triggers.get_mut(ix) {
+                                        draft.enabled = Some(!enabled);
+                                    }
+                                    s.recompute_preview(window, cx);
+                                });
+                            },
+                        ))
+                    })
+                    .child(drop_button(("new-trigger-remove", ix), false, false, move |window, cx| {
+                        on_remove.update(cx, |s, cx| {
+                            s.new_triggers.remove(ix);
+                            s.recompute_preview(window, cx);
+                        });
+                    })),
+            )
+            .child(div().h(px(160.0)).flex_shrink_0().child(CodeEditor::new(&draft.body)));
+    }
+    list.overflow_y_scrollbar().into_any_element()
 }

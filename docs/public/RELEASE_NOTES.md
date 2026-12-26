@@ -24,7 +24,7 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 - It is a 0.x version. Keep backups, and read the SQL before you save.
 - It was used by hand on macOS. On Windows and Linux its tests pass and the packages start, but nobody has worked with it there yet.
 - PostgreSQL, MariaDB and SQLite were checked most, then MySQL 8.4, Redis and MongoDB 8. **Tibero was checked for reading only.** SQL Server, Oracle and the other databases in the list come from the engine and were not tried in this app.
-- Triggers can be read, not changed, in the table designer. Column privileges, MongoDB aggregation and MongoDB index changes have no screen.
+- The table designer changes triggers of MySQL and MariaDB. For SQL Server and Oracle it writes them too, untried against a server; on PostgreSQL and the others it only shows them. Column privileges, MongoDB aggregation and MongoDB index changes have no screen.
 - The query builder works on one schema and has no subqueries or unions.
 - Scheduled backups while the app is closed use a login job, which was only tested on Linux.
 - There is no automatic update.

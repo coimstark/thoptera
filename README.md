@@ -112,7 +112,7 @@ Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https:
 - The first release, from the packages above.
 - Tibero: writes, once there is a database to test them on.
 - SQL Server and Oracle: checks against real servers.
-- Triggers and column privileges can be read today, not changed.
+- PostgreSQL triggers and column privileges can be read today, not changed in a form.
 - The query builder joins tables of one schema, without subqueries.
 
 [`docs/feature-parity.md`](docs/feature-parity.md) has the details. Wishes are welcome in [Discussions](https://github.com/coimstark/thoptera/discussions).

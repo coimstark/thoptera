@@ -35,7 +35,7 @@ pub fn or_no_action(action: &str) -> &str {
     if action.is_empty() { "NO ACTION" } else { action }
 }
 
-fn field(
+pub(super) fn field(
     value: String,
     placeholder: &'static str,
     window: &mut Window,
@@ -50,7 +50,7 @@ fn field(
     (input, sub)
 }
 
-fn text(input: &Entity<InputState>, cx: &App) -> String {
+pub(super) fn text(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_string()
 }
 
