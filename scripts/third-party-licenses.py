@@ -43,7 +43,7 @@ def main():
 
     tree = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", args.target],
-        cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout  # bytes: JSON is UTF-8, whatever the console uses
     meta = json.loads(tree)
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
@@ -70,7 +70,7 @@ def main():
         found = sorted(f for f in folder.iterdir() if f.is_file() and FILES.match(f.name))
         if not found:
             bare.append(label)
-        texts.setdefault("\n\n".join(f.read_text(errors="replace").strip() for f in found), []).append(
+        texts.setdefault("\n\n".join(f.read_text(encoding="utf-8", errors="replace").strip() for f in found), []).append(
             f"{label} ({licence}) {package['repository'] or ''}".rstrip())
 
     with args.out.open("w", encoding="utf-8") as out:

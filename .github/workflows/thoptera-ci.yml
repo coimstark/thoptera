@@ -17,6 +17,7 @@ on:
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "scripts/third-party-licenses.py"
       - ".github/workflows/thoptera-ci.yml"
   pull_request:
     paths: *code
@@ -142,6 +143,12 @@ jobs:
             echo "| Build | $((SECONDS - start)) s |"
             echo "| Target directory | $(du -sh target | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
+      # Takes seconds here. In a package it would fail after the release build.
+      - name: Licences of the linked crates
+        shell: bash
+        run: |
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          "$(command -v python || command -v python3)" scripts/third-party-licenses.py --target "$target" "$RUNNER_TEMP/licences.txt"
       - name: Unit tests
         shell: bash
         env:
