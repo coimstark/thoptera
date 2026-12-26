@@ -19,6 +19,7 @@ use super::builder::{AGGREGATES, BuilderTable, ColumnRef, Field, JoinKind, Query
 use crate::components::{NavIcon, NavIconKind};
 use crate::features::UiFn;
 use crate::features::data_grid::FILTER_OPERATORS;
+use crate::features::explorer::{DraggedTables, drag_label};
 use crate::theme::NavicatPalette;
 
 const CARD_W: f32 = 210.0;
@@ -176,15 +177,7 @@ struct DraggedColumn {
 
 impl Render for DraggedColumn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = *cx.prism().colors();
-        div()
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
-            .bg(c.surface.hsla())
-            .border_1()
-            .border_color(c.separator.hsla())
-            .child(Text::caption(self.label.clone()))
+        drag_label(self.label.clone(), cx)
     }
 }
 
@@ -196,7 +189,21 @@ pub fn render_query_builder(
 ) -> AnyElement {
     let error = builder.read(cx).error.clone();
     let tables = render_table_list(builder, on_load, cx);
-    let canvas = render_canvas(builder, cx);
+    let (from, schema) = (query.clone(), builder.clone());
+    let add_to = builder.clone();
+    let canvas = div()
+        .id("qb-drop")
+        .debug_selector(|| "qb-drop".into())
+        .size_full()
+        .can_drop(move |dragged, _, cx| {
+            dragged.downcast_ref::<DraggedTables>().is_some_and(|dragged| {
+                from.read(cx).is_place_of(dragged) && schema.read(cx).model.schema == dragged.schema
+            })
+        })
+        .on_drop::<DraggedTables>(move |dragged, _, cx| {
+            add_to.update(cx, |st, cx| dragged.tables.iter().for_each(|table| st.add_table(table, cx)));
+        })
+        .child(render_canvas(builder, cx));
     let criteria = render_criteria(builder, cx);
     let statement = render_statement(query, builder, cx);
     div()
@@ -803,7 +810,7 @@ fn render_statement(query: &Entity<QueryTabState>, builder: &Entity<QueryBuilder
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui_kit::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
     use std::{cell::RefCell, rc::Rc};
@@ -817,7 +824,7 @@ mod tests {
         }
     }
 
-    fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
         let none = Modifiers::default();
         cx.simulate_mouse_move(from, None, none);
         cx.simulate_mouse_down(from, MouseButton::Left, none);
