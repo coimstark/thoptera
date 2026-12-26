@@ -26,9 +26,9 @@ use thoptera_desktop::app::{
     commit_manual_tx, compare_schemas, connect_connection, default_connection_config, deploy_schema_diff,
     duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql,
     export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_columns, get_table_ddl, grants_sql,
-    import_sql_file, list_constraints, list_foreign_keys, list_indexes, list_schemas, list_sql, list_tables,
-    load_table_structure, load_transfer_columns, plan_import, redis_delete_key, redis_exec, redis_get, redis_scan,
-    redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
+    has_default_roles, import_sql_file, list_constraints, list_foreign_keys, list_indexes, list_schemas, list_sql,
+    list_tables, load_table_structure, load_transfer_columns, plan_import, redis_delete_key, redis_exec, redis_get,
+    redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
     run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
@@ -2256,7 +2256,7 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
     stop.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(5), sleeper).await.expect("stops promptly");
 
-    let account = Account { name: "clerk's".into(), host: "localhost".into() };
+    let account = Account { name: "clerk's".into(), host: "localhost".into(), is_role: false };
     let scope = if schema.is_empty() { database } else { schema }.to_string();
     let apply = |change: AccountChange| {
         let sql = account_sql(cfg.db_type, &account, &change).expect("sql");
@@ -2272,9 +2272,9 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
     assert!(shown.contains("SELECT") && shown.contains("UPDATE") && shown.contains("child"), "{shown}");
     let (privileges, database_name, table) = grant("select, update");
     assert_eq!(apply(AccountChange::Revoke { privileges, database: database_name, table }).await, None);
-    if cfg.db_type == DatabaseType::Postgres {
-        let team = Account { name: "the \"team\"".into(), host: String::new() };
-        let create = account_sql(cfg.db_type, &team, &AccountChange::Create { password: "x".into() }).expect("sql");
+    {
+        let team = Account { name: "the \"team\"".into(), is_role: true, ..Account::default() };
+        let create = account_sql(cfg.db_type, &team, &AccountChange::CreateRole).expect("sql");
         assert_eq!(failed_statement(&run_all(state, cfg, database, &create).await), None);
         for (change, member) in [
             (AccountChange::Join { role: team.name.clone() }, true),
@@ -2282,8 +2282,23 @@ async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionCon
         ] {
             assert_eq!(apply(change).await, None);
             let shown = format!("{:?}", run_all(state, cfg, database, &grants).await[0].result.rows);
-            assert_eq!(shown.contains("member of"), member, "{shown}");
+            assert_eq!(shown.contains("team"), member, "{shown}");
         }
+        if has_default_roles(cfg.db_type) {
+            for change in [
+                AccountChange::Join { role: team.name.clone() },
+                AccountChange::DefaultRole { role: team.name.clone() },
+            ] {
+                assert_eq!(apply(change).await, None);
+            }
+            let shown = format!("{:?}", run_all(state, cfg, database, &grants).await[0].result.rows);
+            assert!(shown.contains("SET DEFAULT ROLE"), "{shown}");
+        }
+        let accounts = run_all(state, cfg, database, list_sql(cfg.db_type, AdminTab::Users).expect("users")).await;
+        let listed = accounts[0].result.rows.iter().filter_map(|row| Account::from_row(cfg.db_type, row));
+        let listed = listed.filter(|other| other.name == team.name).collect::<Vec<_>>();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].is_role, cfg.db_type == DatabaseType::Mysql, "{listed:?}");
         let drop = account_sql(cfg.db_type, &team, &AccountChange::Drop).expect("sql");
         assert_eq!(failed_statement(&run_all(state, cfg, database, &drop).await), None);
     }

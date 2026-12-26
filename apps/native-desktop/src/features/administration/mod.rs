@@ -4,7 +4,10 @@ use gpui_kit::component::table::{DataTable, TableEvent, TableState};
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 
-use crate::app::{Account, AdminTab, SessionAction, can_manage_accounts, has_role_membership, list_sql, session_sql};
+use crate::app::{
+    Account, AdminTab, SessionAction, can_grant_privileges, can_manage_accounts, has_default_roles, list_sql,
+    session_sql,
+};
 use crate::components::ProviderIcon;
 use crate::features::data_grid::GridTableDelegate;
 use crate::theme::NavicatPalette;
@@ -74,12 +77,14 @@ impl AdministrationState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountCommand {
     New,
+    NewRole,
     Password,
     Grants,
     Grant,
     Revoke,
     Join,
     Leave,
+    DefaultRole,
     Drop,
 }
 
@@ -140,23 +145,33 @@ pub fn render_administration_view(
         }
     }
     if cur_tab == AdminTab::Users && can_manage_accounts(st.db_type) {
-        let selected = st.selected_account().is_some();
+        let account = st.selected_account();
+        let selected = account.is_some();
+        let is_role = account.is_some_and(|account| account.is_role);
         let detail = st.grants_of.is_some();
         for (id, label, command) in [
             ("adm-new", "New User…", AccountCommand::New),
+            ("adm-new-role", "New Role…", AccountCommand::NewRole),
             ("adm-pass", "Set Password…", AccountCommand::Password),
             ("adm-grants", "Privileges", AccountCommand::Grants),
             ("adm-grant", "Grant…", AccountCommand::Grant),
             ("adm-revoke", "Revoke…", AccountCommand::Revoke),
             ("adm-join", "Add to Role…", AccountCommand::Join),
             ("adm-leave", "Remove from Role…", AccountCommand::Leave),
-            ("adm-drop", "Delete User…", AccountCommand::Drop),
+            ("adm-default-role", "Default Role…", AccountCommand::DefaultRole),
+            ("adm-drop", "Delete…", AccountCommand::Drop),
         ] {
-            if matches!(command, AccountCommand::Join | AccountCommand::Leave) && !has_role_membership(st.db_type) {
+            let known = match command {
+                AccountCommand::Grant | AccountCommand::Revoke => can_grant_privileges(st.db_type),
+                AccountCommand::DefaultRole => has_default_roles(st.db_type),
+                _ => true,
+            };
+            if !known {
                 continue;
             }
             let usable = match command {
-                AccountCommand::New => !st.read_only,
+                AccountCommand::New | AccountCommand::NewRole => !st.read_only,
+                AccountCommand::Password | AccountCommand::DefaultRole if is_role => false,
                 AccountCommand::Grants => selected && !detail,
                 _ => selected && !st.read_only,
             };

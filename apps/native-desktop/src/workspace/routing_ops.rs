@@ -305,16 +305,38 @@ impl ThopteraWorkspace {
             let message = "The new account can log in, and has no privileges until you grant them.";
             field_dialog(window, cx, "New User", message, fields, "Create", move |values, window, cx| {
                 let value = |ix: usize| values.get(ix).cloned().unwrap_or_default();
-                let account = Account { name: value(0).trim().to_string(), host: value(2) };
+                let account = Account { name: value(0).trim().to_string(), host: value(2), is_role: false };
                 let done = format!("Created {}", account.label());
                 apply(&account, AccountChange::Create { password: value(1) }, done, window, cx)
+            });
+            return;
+        }
+        if command == AccountCommand::NewRole {
+            let message = "Accounts that are added to the role get its privileges. It cannot log in itself.";
+            let fields = vec![DialogField::new("Name", "")];
+            field_dialog(window, cx, "New Role", message, fields, "Create", move |values, window, cx| {
+                let name = values.into_iter().next().unwrap_or_default().trim().to_string();
+                let role = Account { name, is_role: true, ..Account::default() };
+                let done = format!("Created {}", role.label());
+                apply(&role, AccountChange::CreateRole, done, window, cx)
             });
             return;
         }
         let Some(account) = account else { return };
         let label = account.label();
         match command {
-            AccountCommand::New | AccountCommand::Grants => {}
+            AccountCommand::New | AccountCommand::NewRole | AccountCommand::Grants => {}
+            AccountCommand::DefaultRole => {
+                let message = format!(
+                    "The role becomes active when {label} logs in. MySQL then activates every role that was granted."
+                );
+                let fields = vec![DialogField::new("Role", "")];
+                field_dialog(window, cx, "Default Role", message, fields, "Set", move |values, window, cx| {
+                    let role = values.into_iter().next().unwrap_or_default().trim().to_string();
+                    let done = format!("Changed the default role of {}", account.label());
+                    apply(&account, AccountChange::DefaultRole { role }, done, window, cx)
+                });
+            }
             AccountCommand::Password => {
                 let field = DialogField::new("Password", "").masked();
                 let message = format!("Set a new password for {label}.");
