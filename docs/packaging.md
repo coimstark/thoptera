@@ -18,6 +18,7 @@ Each script builds the release program unless told to use the existing one (`--s
 |---|---|---|
 | [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers on Linux. A newer push cancels the older run |
 | [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** with [`public/RELEASE_NOTES.md`](public/RELEASE_NOTES.md). By hand, the same packages, checksums and attestation stay artifacts of the run for 30 days: that is a release candidate |
+| [`website.yml`](../.github/workflows/website.yml) | Changes in `website/` or `brand/`, or by hand | Builds the site with Astro and publishes it on GitHub Pages. Builds nothing of the app |
 
 - Tests are not repeated for a release, and the packages use the binary that was just built.
 - Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary.

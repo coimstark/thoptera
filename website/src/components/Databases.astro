@@ -1,0 +1,54 @@
+---
+const icons = import.meta.glob<string>('../../../assets/icons/database/{postgres,sqlite,mysql,mariadb,mongodb,redis,tibero}.svg', {
+  query: '?url',
+  import: 'default',
+  eager: true,
+});
+const icon = (name: string) => icons[`../../../assets/icons/database/${name}.svg`];
+
+const names = [
+  ['PostgreSQL', 'postgres'],
+  ['MySQL', 'mysql'],
+  ['MariaDB', 'mariadb'],
+  ['SQLite', 'sqlite'],
+  ['Redis', 'redis'],
+  ['MongoDB', 'mongodb'],
+  ['Tibero', 'tibero'],
+];
+
+const levels = [
+  {
+    names: 'PostgreSQL, MariaDB, SQLite',
+    text: 'Browsing, editing, table design and transfer, checked against real databases.',
+  },
+  { names: 'MySQL\u00a08.4, Redis, MongoDB\u00a08', text: 'Their main functions, checked against real servers.' },
+  { names: 'Tibero\u00a07', text: 'Reading checked. Writing has not been tried.' },
+  { names: 'SQL Server, Oracle and more', text: 'Many more connect through the DBX engine. They are not checked in Thoptera yet.' },
+];
+---
+
+<section id="databases" class="frame" aria-labelledby="databases-title">
+  <div class="inset grid grid-cols-1 gap-x-12 gap-y-5 py-12 md:grid-cols-[minmax(0,3fr)_minmax(0,9fr)] lg:py-16">
+    <h2 id="databases-title" class="pt-1.5 text-lg leading-snug font-semibold tracking-[-0.012em]">SQL, documents and keys, side by side</h2>
+    <ul class="flex flex-wrap gap-x-7 gap-y-3">
+      {
+        names.map(([name, file]) => (
+          <li class="flex items-center gap-2.5 text-[clamp(1.5rem,1.1rem+1.7vw,2.375rem)] leading-tight font-medium tracking-[-0.028em]">
+            <img src={icon(file)} alt="" width="30" height="30" loading="lazy" class="size-[0.8em] object-contain" />
+            {name}
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+  <dl class="cells sm:grid-cols-2 lg:grid-cols-4">
+    {
+      levels.map((level) => (
+        <div>
+          <dt class="small font-semibold">{level.names}</dt>
+          <dd class="small mt-1 max-w-[26rem] text-soft">{level.text}</dd>
+        </div>
+      ))
+    }
+  </dl>
+</section>

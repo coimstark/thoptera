@@ -1,0 +1,35 @@
+---
+import { doc } from '../site';
+
+const items = [
+  ['Copy between databases', 'Choose tables, rename columns or leave them out, then append or replace.'],
+  ['Import and export', 'CSV, JSON and XLSX in, with types you can correct first. CSV out.'],
+  ['Backup and restore', 'By hand or on a schedule, with a number of backups to keep.'],
+  ['Compare', 'Two schemas or two tables side by side, with the statements that make them equal.'],
+  ['MongoDB', 'Browse and edit documents, run aggregation pipelines, manage indexes.'],
+  ['Redis', 'Browse keys, look at their values and change them.'],
+  ['Users and privileges', 'Accounts and roles, with rights down to a single column.'],
+  ['Sessions and locks', 'See who is connected and who blocks whom, and end a session.'],
+  ['Transactions', 'Begin, look at the result, then commit or roll back by hand.'],
+  ['Snippets', 'Keep the queries you write again and again within reach.'],
+  ['Foreign keys', 'Follow a value to the row it points to, in the table it comes from.'],
+  ['Secure connections', 'SSH, TLS certificates, HTTP and SOCKS5 proxies. Saved passwords are encrypted.'],
+];
+---
+
+<section class="frame" aria-labelledby="more-title">
+  <div class="inset flex flex-col gap-4 py-12 md:flex-row md:items-end md:justify-between lg:py-16">
+    <h2 id="more-title" class="title">The rest of the work is here too</h2>
+    <a href={doc('docs/feature-parity.md')} class="link small font-medium">Every function and how it was checked</a>
+  </div>
+  <div class="cells sm:grid-cols-2 lg:grid-cols-4">
+    {
+      items.map(([title, text]) => (
+        <div>
+          <h3 class="font-semibold tracking-[-0.01em]">{title}</h3>
+          <p class="small mt-1.5 max-w-[26rem] text-soft">{text}</p>
+        </div>
+      ))
+    }
+  </div>
+</section>

@@ -1,0 +1,180 @@
+---
+// The tabs and their stacked pictures follow the feature tabs of TablePro's website, see public/licenses.txt.
+import type { ImageMetadata } from 'astro';
+import Segments from './Segments.astro';
+import Shot from './Shot.astro';
+
+const shots = import.meta.glob<{ default: ImageMetadata }>('../assets/*.webp', { eager: true });
+const shot = (name: string, mode: string) => shots[`../assets/${name}-${mode}.webp`].default;
+
+const tabs = [
+  {
+    id: 'data',
+    label: 'Data',
+    text: 'Page through any table, sort it, and narrow it down from the cell you are looking at. The panel beside it shows the whole row, field by field.',
+    alt: 'A table of products. The menu of a cell offers to show only its value, to leave it out, and to freeze or hide columns.',
+  },
+  {
+    id: 'query',
+    label: 'Queries',
+    text: 'The editor completes names, formats statements and runs transactions by hand. Cancel stops the statement on the server, not only in the window.',
+    alt: 'A formatted SQL query over orders and products, with its seven result rows below.',
+  },
+  {
+    id: 'builder',
+    label: 'Query builder',
+    text: 'Drag tables onto the canvas and tick the columns you want. Joins follow the foreign keys, and the SQL appears beside them as you work.',
+    alt: 'Four tables joined on a canvas, with the chosen columns and the written SELECT statement below.',
+  },
+  {
+    id: 'plan',
+    label: 'Plans',
+    text: 'See how the database will answer before you wait for it: which tables it scans, which keys it uses, and where it has to sort.',
+    alt: 'The plan of the query as a list of steps: a scan, a search by primary key, and two sorts.',
+  },
+  {
+    id: 'design',
+    label: 'Structure',
+    text: 'Columns, indexes, foreign keys, triggers and checks are edited in one place. The SQL is there to read before anything runs.',
+    alt: 'The table designer with the columns of the products table, their types and defaults.',
+  },
+  {
+    id: 'model',
+    label: 'Diagrams',
+    text: 'A diagram of the whole schema, drawn from its foreign keys. Move the tables, zoom, and export it.',
+    alt: 'A diagram of customers, orders, order items and products, with lines along the foreign keys.',
+  },
+];
+---
+
+<section id="features" class="frame" aria-labelledby="features-title" data-showcase data-tabs>
+  <div class="inset py-14 lg:py-20">
+    <div class="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+      <h2 id="features-title" class="title">From a first look to a finished schema</h2>
+      <div class="needs-js">
+        <Segments
+          legend="Appearance of the pictures"
+          name="appearance"
+          options={[
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' },
+          ]}
+        />
+      </div>
+    </div>
+
+    <div role="tablist" aria-label="Functions" class="tabs needs-js bleed mt-7 flex overflow-x-auto border-b border-rule px-(--pad)">
+      {
+        tabs.map((tab, index) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${tab.id}`}
+            aria-controls={`panel-${tab.id}`}
+            aria-selected={index === 0 ? 'true' : 'false'}
+            tabindex={index === 0 ? 0 : -1}
+          >
+            {tab.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="panels mt-7">
+      {
+        tabs.map((tab, index) => (
+          <div
+            role="tabpanel"
+            id={`panel-${tab.id}`}
+            aria-labelledby={`tab-${tab.id}`}
+            data-active={index === 0 ? '' : undefined}
+            data-unseen={index === 0 ? undefined : ''}
+          >
+            <p class="lead max-w-[44rem] md:min-h-[3.1em]">{tab.text}</p>
+            <div class="view mt-7 overflow-hidden rounded-[10px] border border-rule shadow-[var(--shot-shadow)]">
+              <Shot
+                light={shot(tab.id, 'light')}
+                dark={shot(tab.id, 'dark')}
+                alt={tab.alt}
+                sizes="(min-width: 79rem) 1118px, (min-width: 48rem) calc(100vw - 5rem), 175vw"
+              />
+            </div>
+          </div>
+        ))
+      }
+    </div>
+    <p class="small mt-6 text-soft">Pictures of version 0.1.0 on macOS. The shop and its data are invented.</p>
+  </div>
+</section>
+
+<style>
+  /* On a phone the part beside the object tree is what matters. */
+  @media (max-width: 47.99rem) {
+    .view {
+      aspect-ratio: 10 / 11;
+    }
+    .view :global(.shot) {
+      width: 190%;
+      max-width: none;
+      margin-left: -28.5%;
+    }
+  }
+  .tabs {
+    scrollbar-width: none;
+    gap: 2rem;
+  }
+  .tabs > button {
+    position: relative;
+    flex-shrink: 0;
+    margin-bottom: -1px;
+    padding: 0.5rem 0 0.875rem;
+    border-bottom: 2px solid transparent;
+    color: var(--soft);
+    font-weight: 560;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 120ms;
+  }
+  .tabs > button:hover {
+    color: var(--ink);
+  }
+  .tabs > button[aria-selected='true'] {
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+  .tabs > button:focus-visible {
+    outline-offset: -2px;
+  }
+  @media (min-width: 48rem) {
+    .tabs > button {
+      flex: 1;
+      text-align: left;
+    }
+  }
+  :global(html:not(.js)) .needs-js {
+    display: none;
+  }
+  :global(html:not(.js)) .panels > * + * {
+    margin-top: 3.5rem;
+  }
+  :global(.js) .panels {
+    display: grid;
+  }
+  :global(.js) .panels > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      opacity 300ms ease-out,
+      visibility 0s 300ms;
+  }
+  :global(.js) .panels > [data-unseen] {
+    display: none;
+  }
+  :global(.js) .panels > [data-active] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 300ms ease-out;
+  }
+</style>

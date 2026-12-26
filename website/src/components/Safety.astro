@@ -1,0 +1,179 @@
+---
+// The list that opens beside its picture is laid out as on zed.dev; the code is our own.
+import type { ImageMetadata } from 'astro';
+import Shot from './Shot.astro';
+
+const shots = import.meta.glob<{ default: ImageMetadata }>('../assets/*.webp', { eager: true });
+const shot = (name: string, mode: string) => shots[`../assets/${name}-${mode}.webp`].default;
+
+const items = [
+  {
+    id: 'crop-staged',
+    title: 'Edits wait for you',
+    text: 'Changed cells, new rows and deleted rows are marked in the grid. Commit writes them together, Discard brings the old values back.',
+    alt: 'Three changed prices, marked in the grid, below a bar that says three changes are staged.',
+  },
+  {
+    id: 'crop-sql',
+    title: 'Read the SQL first',
+    text: 'Every staged change can be read as the statements that will run, with the values that will be written.',
+    alt: 'The UPDATE statements for the three staged changes.',
+  },
+  {
+    id: 'crop-confirm',
+    title: 'Structure asks before it changes',
+    text: 'The table designer collects your changes the same way. It asks before it applies them, and says so when something will be dropped for good.',
+    alt: 'A dialog that asks whether to apply a structure change, over the table designer.',
+  },
+];
+---
+
+<section class="frame" aria-labelledby="safety-title">
+  <div class="inset py-12 lg:py-16">
+    <h2 id="safety-title" class="title">Nothing is written until you say so</h2>
+    <p class="lead mt-3 max-w-[36rem]">What you type into a table or a design is a draft. You decide when the database hears about it.</p>
+  </div>
+  <div class="split border-t border-rule" data-tabs>
+    <div class="needs-js list" role="tablist" aria-orientation="vertical" aria-label="How changes are written">
+      {
+        items.map((item, index) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${item.id}`}
+            aria-controls={`panel-${item.id}`}
+            aria-selected={index === 0 ? 'true' : 'false'}
+            tabindex={index === 0 ? 0 : -1}
+          >
+            <span class="block text-lg font-semibold tracking-[-0.012em]">{item.title}</span>
+            <span class="more">
+              <span class="small block overflow-hidden text-soft">
+                <span class="block pt-1.5">{item.text}</span>
+              </span>
+            </span>
+          </button>
+        ))
+      }
+    </div>
+    <div class="panels paper bg-sunken">
+      {
+        items.map((item, index) => (
+          <div
+            role="tabpanel"
+            id={`panel-${item.id}`}
+            aria-labelledby={`tab-${item.id}`}
+            data-active={index === 0 ? '' : undefined}
+            data-unseen={index === 0 ? undefined : ''}
+          >
+            <div class="h-full overflow-hidden rounded-tl-lg border-t border-l border-rule shadow-[var(--shot-shadow)]">
+              <Shot
+                light={shot(item.id, 'light')}
+                dark={shot(item.id, 'dark')}
+                alt={item.alt}
+                sizes="(min-width: 79rem) 660px, (min-width: 64rem) 55vw, 95vw"
+              />
+            </div>
+            <div class="without-js">
+              <h3 class="font-semibold">{item.title}</h3>
+              <p class="small text-soft">{item.text}</p>
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list {
+    display: flex;
+    flex-direction: column;
+  }
+  .list > button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 1.25rem var(--pad);
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    color: var(--soft);
+    cursor: pointer;
+    transition: color 120ms;
+  }
+  .list > button:last-child {
+    border-bottom: 0;
+  }
+  .list > button:hover,
+  .list > button[aria-selected='true'] {
+    color: var(--ink);
+  }
+  .list > button:focus-visible {
+    outline-offset: -4px;
+  }
+  .more {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 320ms var(--ease-out),
+      visibility 0s 320ms;
+  }
+  [aria-selected='true'] > .more {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    transition: grid-template-rows 320ms var(--ease-out);
+  }
+  .panels {
+    min-width: 0;
+    padding: 1.5rem 0 0 var(--pad);
+    border-top: 1px solid var(--rule);
+  }
+  .without-js {
+    padding: 0.75rem 1rem 2rem 0;
+  }
+  @media (min-width: 64rem) {
+    .split {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    }
+    .list {
+      min-height: 27rem;
+    }
+    .list > button[aria-selected='true'] {
+      flex: 1;
+    }
+    .panels {
+      padding: 2.5rem 0 0 2.5rem;
+      border-top: 0;
+      border-left: 1px solid var(--rule);
+    }
+  }
+  :global(html:not(.js)) .needs-js,
+  :global(.js) .without-js {
+    display: none;
+  }
+  :global(.js) .panels {
+    display: grid;
+    overflow: hidden;
+  }
+  :global(.js) .panels > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      opacity 300ms ease-out,
+      visibility 0s 300ms;
+  }
+  :global(.js) .panels > [data-unseen] {
+    display: none;
+  }
+  :global(.js) .panels > [data-active] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 300ms ease-out;
+  }
+</style>

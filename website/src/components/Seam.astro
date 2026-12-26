@@ -1,0 +1,8 @@
+---
+interface Props {
+  /** The logo's lime line, for the two places the page leads to. */
+  lit?: boolean;
+}
+---
+
+<div class="seam" aria-hidden="true"><div>{Astro.props.lit && <i />}</div></div>

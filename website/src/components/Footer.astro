@@ -1,0 +1,61 @@
+---
+import symbol from '../../../brand/thoptera-symbol.svg?url';
+import symbolDark from '../../../brand/thoptera-symbol-dark.svg?url';
+import { RELEASE, REPO, doc } from '../site';
+import Segments from './Segments.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const columns = [
+  { title: 'Thoptera', links: [['Download', '#download'], ['Release notes', RELEASE], ['Install guide', doc('docs/public/INSTALL.md')], ['Privacy', doc('docs/public/PRIVACY.md')]] },
+  { title: 'Project', links: [['Source', REPO], ['Architecture', doc('docs/architecture.md')], ['Functions and tests', doc('docs/feature-parity.md')], ['Contributing', doc('CONTRIBUTING.md')]] },
+  { title: 'Help', links: [['Discussions', `${REPO}/discussions`], ['Report a bug', `${REPO}/issues`], ['Report a security problem', doc('SECURITY.md')]] },
+];
+---
+
+<footer class="border-t border-rule bg-sunken/50">
+  <div class="frame inset grid grid-cols-1 gap-x-12 gap-y-10 py-12 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+    <div class="flex flex-col items-start gap-5">
+      <img src={symbol} alt="" width="75" height="48" loading="lazy" class="dark:hidden" />
+      <img src={symbolDark} alt="" width="75" height="48" loading="lazy" class="hidden dark:block" />
+      <p class="small max-w-[24rem] text-soft">
+        Published by COIM under the <a class="link" href={doc('LICENSE')}>Apache 2.0 licence</a>. This site sets no
+        cookies and counts no visitors. <a class="link" href={`${base}licenses.txt`}>Licences of the site’s parts</a>
+      </p>
+      <div class="needs-js">
+        <Segments
+          legend="Appearance"
+          name="theme"
+          options={[
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' },
+            { value: 'system', label: 'System' },
+          ]}
+        />
+      </div>
+    </div>
+    <div class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3">
+      {
+        columns.map((column) => (
+          <nav aria-label={column.title}>
+            <h2 class="small font-semibold">{column.title}</h2>
+            <ul class="small mt-2">
+              {column.links.map(([label, href]) => (
+                <li>
+                  <a href={href} class="inline-block py-1 text-soft transition-colors duration-100 hover:text-ink">
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ))
+      }
+    </div>
+  </div>
+</footer>
+
+<style>
+  :global(html:not(.js)) .needs-js {
+    display: none;
+  }
+</style>

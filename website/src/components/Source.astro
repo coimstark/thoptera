@@ -1,0 +1,49 @@
+---
+import { REPO, doc } from '../site';
+
+const projects = [
+  {
+    href: 'https://github.com/t8y2/dbx',
+    name: 'DBX',
+    text: 'The open-source database tool whose engine connects to the servers and writes the SQL. It has its own authors; Thoptera is a separate project that builds a desktop workspace on it.',
+  },
+  {
+    href: 'https://github.com/zed-industries/zed',
+    name: 'GPUI',
+    text: 'The interface library of the Zed editor. It draws the windows on all three systems.',
+  },
+  {
+    href: 'https://github.com/coimstark/tibero-rs',
+    name: 'tibero-rs',
+    text: 'The Rust driver for Tibero, made for this app and usable without it.',
+  },
+];
+---
+
+<section class="frame" aria-labelledby="source-title">
+  <div class="inset paper grid grid-cols-1 gap-x-12 gap-y-6 py-14 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:py-20">
+    <div>
+      <h2 id="source-title" class="title">Under the hood</h2>
+      <p class="lead mt-3 max-w-[36rem]">
+        Thoptera is a native program written in Rust, not a web page in a window. All of it is open source under the
+        Apache 2.0 licence, down to the drivers.
+      </p>
+    </div>
+    <p class="flex flex-wrap items-center gap-x-6 gap-y-3 lg:justify-end">
+      <a href={REPO} class="button button-plain">Source on GitHub</a>
+      <a href={doc('CONTRIBUTING.md')} class="link font-medium">How to contribute</a>
+    </p>
+  </div>
+  <div class="cells md:grid-cols-3">
+    {
+      projects.map((project) => (
+        <div>
+          <h3 class="font-semibold">
+            <a href={project.href} class="link">{project.name}</a>
+          </h3>
+          <p class="small mt-1.5 max-w-[26rem] text-soft">{project.text}</p>
+        </div>
+      ))
+    }
+  </div>
+</section>
