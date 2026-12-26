@@ -108,7 +108,12 @@ impl QueryBuilderState {
                 self.keys = catalog.keys;
                 self.error = catalog.problem;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                // What was read before may belong to another schema.
+                self.catalog.clear();
+                self.keys.clear();
+                self.error = Some(error);
+            }
         }
         cx.notify();
     }
@@ -377,6 +382,7 @@ fn render_canvas(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElemen
     let (down, moved, up, wheel) = (builder.clone(), builder.clone(), builder.clone(), builder.clone());
     div()
         .id("qb-canvas")
+        .debug_selector(|| "qb-canvas".into())
         .relative()
         .size_full()
         .overflow_hidden()
@@ -755,6 +761,7 @@ fn render_statement(query: &Entity<QueryTabState>, builder: &Entity<QueryBuilder
         .bg(pal.content_bg.hsla())
         .child(
             div()
+                .debug_selector(|| "qb-statement-bar".into())
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -768,7 +775,18 @@ fn render_statement(query: &Entity<QueryTabState>, builder: &Entity<QueryBuilder
                 .child(Button::new("qb-insert", "Insert into Editor").primary().small().disabled(!complete).on_click(
                     move |_, window, cx| {
                         query.update(cx, |st, cx| {
-                            st.editor.update(cx, |editor, cx| editor.insert(text.clone(), window, cx));
+                            st.editor.update(cx, |editor, cx| {
+                                // A statement of its own, after what is there.
+                                let written = editor.value();
+                                let gap = match written.trim_end() {
+                                    "" => "",
+                                    before if before.ends_with(';') => "\n\n",
+                                    _ => "\n;\n\n",
+                                };
+                                let end = written.len();
+                                editor.set_selected_range(end..end, cx);
+                                editor.insert(format!("{gap}{text}"), window, cx);
+                            });
                             st.dirty = true;
                             st.builder_open = false;
                             cx.notify();
@@ -782,4 +800,137 @@ fn render_statement(query: &Entity<QueryTabState>, builder: &Entity<QueryBuilder
             Text::caption(sql).tone(Tone::Secondary).into_any_element()
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Screen(Entity<QueryTabState>);
+
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let builder = self.0.read(cx).builder.clone().expect("a builder");
+            render_query_builder(&self.0, &builder, Rc::new(|_, _| ()), cx)
+        }
+    }
+
+    fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+        let none = Modifiers::default();
+        cx.simulate_mouse_move(from, None, none);
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        let middle = point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+        for at in [middle, to, to] {
+            cx.simulate_mouse_move(at, MouseButton::Left, none);
+            cx.run_until_parked();
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.run_until_parked();
+    }
+
+    /// Real mouse and key events in a rendered window.
+    #[gpui_kit::test]
+    fn a_query_is_built_with_the_mouse(cx: &mut TestAppContext) {
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        let slot = Rc::new(RefCell::new(None));
+        let made = slot.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let query = cx.new(|cx| {
+                let mut tab =
+                    QueryTabState::new("q", None, DatabaseType::Postgres, "shop", "public", "SELECT 1", window, cx);
+                tab.builder =
+                    Some(cx.new(|cx| QueryBuilderState::new(DatabaseType::Postgres, "public".into(), window, cx)));
+                tab
+            });
+            *made.borrow_mut() = Some(query.clone());
+            let screen = cx.new(|_| Screen(query));
+            gpui_kit::component::Root::new(screen, window, cx)
+        });
+        cx.simulate_resize(gpui_kit::size(px(1200.0), px(800.0)));
+        let query = slot.borrow().clone().expect("a query");
+        let builder = cx.update(|_, cx| query.read(cx).builder.clone().expect("a builder"));
+        let column = |name: &str| ColumnInfo { name: name.into(), data_type: "integer".into(), ..Default::default() };
+        let catalog = |names: &[&str]| BuilderCatalog {
+            schemas: vec!["public".into()],
+            schema: "public".into(),
+            columns: names.iter().map(|name| (name.to_string(), vec![column("id"), column("owner")])).collect(),
+            keys: HashMap::new(),
+            problem: None,
+        };
+        cx.update(|_, cx| {
+            builder.update(cx, |st, cx| {
+                let (seq, _) = st.begin_loading(cx);
+                st.loaded(seq, Ok(catalog(&["pets", "people"])), cx);
+                st.add_table("pets", cx);
+                st.add_table("people", cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let origin = cx.debug_bounds("qb-canvas").expect("a canvas").origin;
+        let at = |cx: &mut VisualTestContext, table: usize, x: f32, y: f32| {
+            cx.update(|_, cx| {
+                let st = builder.read(cx);
+                let table = &st.model.tables[table];
+                point(origin.x + px(st.pan.0 + table.x + x), origin.y + px(st.pan.1 + table.y + y))
+            })
+        };
+        let row = |ix: f32| HEADER_H + (ix + 0.5) * ROW_H;
+
+        // The second column of the first table onto the first column of the second.
+        let (from, to) = (at(cx, 0, 60.0, row(1.0)), at(cx, 1, 60.0, row(0.0)));
+        drag(cx, from, to);
+        cx.update(|_, cx| {
+            let st = builder.read(cx);
+            assert_eq!(st.pan, (0.0, 0.0), "dragging a column leaves the canvas in place");
+            assert_eq!(st.model.joins.len(), 1);
+            assert_eq!((st.model.joins[0].from.column.as_str(), st.model.joins[0].to.column.as_str()), ("owner", "id"));
+        });
+
+        // The header moves its table, and the move ends with the button.
+        let before = cx.update(|_, cx| builder.read(cx).model.tables[1].x);
+        let from = at(cx, 1, 40.0, HEADER_H * 0.5);
+        drag(cx, from, point(from.x + px(50.0), from.y + px(30.0)));
+        cx.simulate_mouse_move(from, None, Modifiers::default());
+        cx.update(|_, cx| {
+            assert_eq!(builder.read(cx).model.tables[1].x, before + 50.0);
+            assert_eq!(builder.read(cx).pan, (0.0, 0.0));
+        });
+
+        let tick = at(cx, 0, 13.0, row(0.0));
+        cx.simulate_click(tick, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let st = builder.read(cx);
+            assert_eq!(st.model.fields.len(), 1, "ticking a column shows it");
+            let alias = st.inputs[&st.model.fields[0].id].alias.clone();
+            alias.update(cx, |alias, cx| alias.focus(window, cx));
+        });
+        cx.simulate_input("pet");
+        cx.run_until_parked();
+
+        let built = cx.update(|_, cx| builder.read(cx).model.sql()).expect("a statement");
+        assert!(built.contains("AS \"pet\""), "{built}");
+        let bar = cx.debug_bounds("qb-statement-bar").expect("the bar");
+        cx.simulate_click(point(bar.right() - px(40.0), bar.center().y), Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let tab = query.read(cx);
+            let (text, cursor) = (tab.editor.read(cx).value(), tab.editor.read(cx).cursor());
+            assert_eq!(text.as_ref(), format!("SELECT 1\n;\n\n{built}"));
+            let run = crate::features::query::extract_statement_at_cursor(&text, cursor, DatabaseType::Postgres);
+            assert_eq!(run.trim_end_matches(';').trim(), built.trim_end_matches(';'), "Run takes the new statement");
+        });
+
+        // Tables of a schema that was left must not be offered under the name of another.
+        cx.update(|_, cx| {
+            builder.update(cx, |st, cx| {
+                let (seq, _) = st.begin_loading(cx);
+                st.loaded(seq, Err("no permission".into()), cx);
+                assert!(st.catalog.is_empty());
+            });
+        });
+    }
 }
