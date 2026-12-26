@@ -2816,6 +2816,20 @@ mod tests {
                 assert!(!tr.running);
             });
         }
+
+        // The list of objects is a source too, with one object or the selection.
+        cx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_objects(None, cx)));
+        cx.run_until_parked();
+        for (grabbed, count) in [("object-subscriptions", 1), ("object-invoices", 2)] {
+            cx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_objects(None, cx)));
+            cx.run_until_parked();
+            let (from, to) = (center(cx, grabbed), center(cx, "nav-place-audit"));
+            drag(cx, from, to);
+            cx.update(|_, cx| {
+                let Some(DocumentTab::Transfer(tr)) = ws.read(cx).tabs.last() else { panic!("no transfer") };
+                assert_eq!(tr.read(cx).tables(cx).len(), count, "{grabbed}");
+            });
+        }
     }
 
     #[test]

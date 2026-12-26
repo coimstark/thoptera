@@ -35,7 +35,7 @@ Each script builds the release program unless told to use the existing one (`--s
 
 The caches take 4.0 GB of the 10 GB that are free. All jobs run at the same time, so a push is checked in about 9 minutes.
 
-PACKAGES
+
 
 ## Packages built on a personal machine
 
