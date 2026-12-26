@@ -17,6 +17,7 @@ openspec/
 dist/
 coverage/
 /target/
+apps/native-desktop/target/
 vendor/wry/target/
 vendor/wry/Cargo.lock
 src-tauri/webview2-fixed-runtime/
