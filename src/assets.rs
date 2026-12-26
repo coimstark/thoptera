@@ -7,7 +7,11 @@ use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
+#[include = "icons/**"]
 pub struct EmbeddedAssets;
+
+/// The application's own icon, the same file that the packages install.
+pub const APP_ICON: &str = "thoptera.png";
 
 /// Thoptera's embedded icons over GPUI Kit's catalog.
 ///
@@ -18,6 +22,9 @@ pub struct ThopteraAssets;
 
 impl AssetSource for ThopteraAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == APP_ICON {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../app-icon/thoptera-256.png"))));
+        }
         if let Some(file) = EmbeddedAssets::get(path) {
             return Ok(Some(file.data));
         }
@@ -153,7 +160,8 @@ pub fn database_icon_asset(db_type: DatabaseType, dark_mode: bool, monochrome: b
         "mqtt" => "icons/database/mqtt.svg",
         "dolt" => "icons/database/dolt.svg",
         "salesforce" => "icons/database/salesforce.svg",
-        _ => "icons/thoptera.svg",
+        // No mark of its own: `ProviderIcon` draws the general database icon.
+        _ => "",
     }
 }
 

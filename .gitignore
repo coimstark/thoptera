@@ -18,6 +18,9 @@ Thumbs.db
 /docs/thoptera/references/
 /docs/thoptera/screenshots/
 
+# The approved brand reference. Only what is derived from it is committed
+/assets/Thoptera Orthoptera Brand Identity Board.png
+
 # Credentials
 .env
 .env.*

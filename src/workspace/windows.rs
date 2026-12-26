@@ -8,7 +8,10 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 use uuid::Uuid;
 
-use crate::commands::{CloseTab, DismissModal, NewConnection, OpenConnectionCenter, OpenPlugins, OpenSettings};
+use crate::commands::{
+    CloseTab, DismissModal, NewConnection, OpenAbout, OpenConnectionCenter, OpenPlugins, OpenSettings,
+};
+use crate::components::open_about;
 use crate::features::connections::{
     ConnectionCenterCallbacks, ConnectionEditorState, render_connection_center, render_connection_editor,
 };
@@ -25,7 +28,7 @@ fn bind_secondary_window_actions(
     let ws_settings = workspace.clone();
     let ws_conns = workspace.clone();
     let ws_new_conn = workspace.clone();
-    let ws_plugins = workspace;
+    let ws_plugins = workspace.clone();
     root.on_action(|_: &DismissModal, window, _| window.remove_window())
         .on_action(|_: &CloseTab, window, _| window.remove_window())
         .on_action(move |_: &OpenSettings, _, cx| {
@@ -40,6 +43,9 @@ fn bind_secondary_window_actions(
         })
         .on_action(move |_: &OpenPlugins, window, cx| {
             let _ = ws_plugins.update(cx, |ws, cx| ws.open_plugins_surface(window, cx));
+        })
+        .on_action(move |_: &OpenAbout, window, cx| {
+            run_in_main_window(&workspace, window, cx, |_, window, cx| open_about(window, cx))
         })
         .child(body)
         .into_any_element()

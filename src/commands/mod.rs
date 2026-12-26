@@ -33,6 +33,7 @@ actions!(
         OpenBackup,
         OpenAssistant,
         OpenPlugins,
+        OpenAbout,
         Quit,
     ]
 );

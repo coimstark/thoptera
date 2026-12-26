@@ -1,3 +1,4 @@
+pub mod about;
 pub mod danger_confirm;
 pub mod env_badge;
 pub mod field_dialog;
@@ -11,6 +12,7 @@ pub mod toolbar;
 
 use gpui_kit::{AnyElement, IntoElement, ParentElement as _, Styled as _, div};
 
+pub use about::open_about;
 pub use danger_confirm::confirm_destructive_sql;
 pub use env_badge::env_badge;
 pub use field_dialog::{DialogField, field_dialog};

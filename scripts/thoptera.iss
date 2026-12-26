@@ -14,6 +14,7 @@ PrivilegesRequiredOverridesAllowed=dialog commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
+SetupIconFile=..\app-icon\thoptera.ico
 LicenseFile={#Stage}\notices\LICENSE
 OutputDir={#Output}
 OutputBaseFilename={#Name}

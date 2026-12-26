@@ -16,6 +16,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 use prism_visual::Scene;
 use thoptera_desktop::assets::ThopteraAssets;
+use thoptera_desktop::commands::OpenAbout;
 use thoptera_desktop::workspace::ThopteraWorkspace;
 
 const SCHEMA: &str = include_str!("shop.sql");
@@ -163,6 +164,11 @@ impl Screen {
         self.frame();
     }
 
+    pub fn run(&mut self, action: impl gpui_kit::Action) {
+        self.cx.update_window(self.window, |_, window, cx| window.dispatch_action(Box::new(action), cx)).expect("run");
+        self.frame();
+    }
+
     /// The messages in the corner of the window.
     pub fn messages(&mut self) -> usize {
         self.frame();
@@ -194,6 +200,12 @@ pub fn capture(folder: &Path) {
         let mut table = Screen::open(&database, Some("products"), mode);
         table.wait_for("Two-person tent");
         table.save(&format!("table-{name}"));
+
+        table.run(OpenAbout);
+        table.wait_for("Database engine: DBX 0.6.85");
+        table.save(&format!("about-{name}"));
+        table.click("Close");
+        table.wait_until_gone("Database engine: DBX 0.6.85");
 
         table.click("Model");
         table.wait_for("4 tables · 1 view · 3 relationships");

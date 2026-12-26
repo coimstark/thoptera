@@ -41,7 +41,7 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - The app contains no Tauri, WebView, Electron, JavaScript UI or localhost IPC.
 - Call existing DBX services (`dbx-core`, `dbx-sql*`, `dbx-drivers`) for SQL generation, quoting, value encoding, safety checks and persistence. Do not reimplement them in the UI.
 - Every `dbx-core` async call runs on `DbRuntime` (`src/tasks/`), never on GPUI's executor.
-- In the fork: follow DBX's own `CONTRIBUTING.md`, keep one commit for each subject, keep the difference to upstream small, and keep `src-tauri`, `dbx-cli`, `dbx-mcp` and `dbx-web` building. Never push to `t8y2/dbx`. Pull requests to it are opened by the owner.
+- In the fork: follow DBX's own `CONTRIBUTING.md`, keep one commit for each subject, keep the difference to upstream small, and keep `src-tauri`, `dbx-cli`, `dbx-mcp` and `dbx-web` building. Never push to `t8y2/dbx` and never merge there. Verified improvements that suit DBX may be offered as small pull requests without asking first (owner's decision). Security defects go to DBX privately, through the owner.
 - Keep DBX crate names, `LICENSE`, `NOTICE` and attribution.
 - Tibero always runs on the owner's native Rust SDK, [`tibero-rs`](https://github.com/coimstark/tibero-rs), through `dbx-driver-tibero` in the fork. Owner's decision, not open to reinterpretation:
   - No Java, JDBC, JVM, Gradle, JAR, ODBC or home-made wire protocol for Tibero, not even as a fallback, an option or a test aid. DBX's JDBC providers for other databases stay as they are.

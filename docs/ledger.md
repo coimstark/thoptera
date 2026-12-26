@@ -20,7 +20,7 @@ The durable state of the takeover. Update it when something is finished, decided
 - Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
 - Commits carry no AI attribution.
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
-- Useful engine changes are offered to DBX in small pull requests, which the owner opens. This application does not wait for them.
+- Verified engine changes that suit DBX are offered in small pull requests, without asking the owner for each one (instruction of 2026-12-26). They are never merged by us, and this application does not wait for them. A security defect is reported privately.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
 ## Defects fixed at their source
@@ -87,6 +87,10 @@ The durable state of the takeover. Update it when something is finished, decided
 | Starting with a file while the profile could not be opened ended the program, because the notice was requested before its window was ready | A crash in place of the reason |
 | The toolbar kept marking Model, Transfer or Monitor after another tab came to the front; the diagram counted views as tables | False information. Both found on the pictures for the README |
 | The licence script used the code page of the system for UTF-8 text | No Windows package |
+| A statement refused inside a PostgreSQL transaction was reported as "db error" (DBX) | The reason for a refused structure change or save was missing. Found by operating the whole app |
+| The information pane kept the value from before an edit in the grid, and its "Stage" button would have written it back | A corrected value could be undone unnoticed |
+| Types of SQLite result columns were guessed from the values when the table declares none | Two pages of an export could differ in their types, and the export stopped. Found by the review of our pull request |
+| Error messages ended with DBX's advice to switch on a setting that Thoptera does not have | Misleading help |
 
 ## Evidence
 
@@ -205,26 +209,42 @@ The application was built outside its old repository, with DBX only as the pinne
 | Architecture test · connection types, in the fork | 29 passed · current |
 | DBX's own programs, in the fork | `make cargo-check-fast` (with the Tauri app), and `cargo check -p dbx-cli -p dbx-mcp -p dbx-web`: compiled |
 | Live Tibero checks | Not repeated since the driver's program and its environment variables were renamed |
-| Check constraints in the running app | Tried, not verified: the window was covered, and macOS does not draw a covered window |
+| The whole app in a headless window on PostgreSQL 18.1, operated with mouse and keyboard events (`tests/visual/server.rs`) | Passed. Checks: add, change, a refused change, drop. Rows: edit, a refused edit, discard, set to NULL with the right-click menu, add, delete. Filter by a value and go along a foreign key with the menu. Query builder: two tables, their join, columns, insert, run. What was stored is read with `psql` |
+| The same in the real window | Not verified: the window was covered, and macOS does not draw a covered window |
+
+### The public runners, 2026-12-26
+
+| Check | Result |
+|---|---|
+| CI with empty caches, run 51960776836 | Passed on all three systems in 24 min 15 s |
+| CI with caches after an engine change, run 51967249892 | Passed on all three systems in 12 min 24 s |
+| CI on `4deb5725c`, run 51971221832 | Format, clippy, Linux and Windows passed, Windows last after 6 min. macOS did not run: GitHub had no arm64 runner |
+| CI on `2181c69ce`, run 51973861046 | Passed on all three systems; the slowest job took 4 min 28 s, macOS waited 5 min for a runner |
+| Packages, run 51972365122 | Built and started for Windows x64, macOS Intel, Linux x64 and Linux ARM64. macOS ARM64 was not built: GitHub had no runner. It started in run 51967268216 |
 
 ### Offered to DBX
 
-One commit each on `t8y2/dbx@c6ff16de0`, pushed to `coimstark/dbx`. No pull request was opened.
+Four pull requests against `t8y2/dbx@c6ff16de0`, opened on 2026-12-26. The review bot's points are answered in each. DBX's own CI waits until a maintainer allows it for a new contributor, so it **has not run**. No maintainer has reviewed them yet.
 
-| Branch | Tests of the change | `make check` · `make cargo-check-fast` |
+| Pull request | Tests of the change | After the review |
 |---|---|---|
-| `fix/mysql-view-export-database-name` | 252 passed. The defect was reproduced on MariaDB 10.11.6 | Passed · passed |
-| `fix/tunnel-port-without-ipv6` | 29 and 116 passed; the new tests also with IPv6 refused by a sandbox | Passed when repeated. The first run, beside a compiler, failed in the frontend tests, and its output was not kept · passed |
-| `feat/sqlite-result-column-types` | 64 passed, 1 ignored | Passed · passed |
+| [View export without the database name](https://github.com/t8y2/dbx/pull/17975) | 252 passed. The defect was reproduced on MariaDB 10.11.6 | Names in double quotes (`ANSI_QUOTES`) as well |
+| [Tunnels without IPv6](https://github.com/t8y2/dbx/pull/17976) | 28 and 116 passed, all again with IPv6 refused by a sandbox | The port must be free on every IPv4 address |
+| [Column types of SQLite results](https://github.com/t8y2/dbx/pull/17977) | 64 passed, 1 ignored | Declared types only. Types guessed from values could have stopped a paged export |
+| [Error text in PostgreSQL transactions](https://github.com/t8y2/dbx/pull/17978) | 105 passed, and 2 live on PostgreSQL 18.1 | `BEGIN`, `COMMIT` and `ROLLBACK` of manual transactions as well |
+
+`make check` and `make cargo-check-fast` passed on the first commit of each; they were not repeated after the review. Our branch `thoptera` has the reviewed versions since `6eb5280c5`; there 118 and 507 tests of `dbx-driver-support` and `dbx-drivers` passed, 3 ignored.
+
+`scheduled_backup::…draining_transfers_leadership…`, a test of DBX, failed once and passed when repeated.
 
 Kept in our branch: column mapping in transfers (another contributor has claimed the request), check constraints (DBX has no screen for them), the Tibero driver (needs the maintainer's agreement first), and the public parser for SQL Server parameters.
 
 ## Not verified
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
-- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
+- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list. Keychain access.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
-- **Query builder and dragging:** menus, dragging and inserting were not operated in the running app.
+- **Dragging** tables and columns, tested in a headless window only, and editing MongoDB documents, tested in the engine only: neither was done in the whole app.
 - TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
 - Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
 - The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
@@ -240,5 +260,4 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 1. Operate in the window what is listed above as tested without it.
 2. TLS, roles, accounts and locks against a SQL Server.
 3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
-4. Start the packages on each system. Building them is not a proof that they run.
-5. Oracle accounts and roles against a server.
+4. Oracle accounts and roles against a server.

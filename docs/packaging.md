@@ -25,15 +25,15 @@ Each script builds the release program unless told to use the existing one (`--s
 
 ### Measured on the public runners, 2026-12-26
 
-| CI job | Empty cache | With cache |
-|---|---|---|
-| Format | 22 s | 23 s |
-| Clippy | 7 min 46 s | 3 min 14 s |
-| macOS arm64 | about 19 min | 5 min 18 s |
-| Linux x64, with containers | | 8 min 42 s |
-| Windows x64 | 22 min 54 s | 8 min 50 s |
+| CI job | Empty cache | With cache, engine changed | With cache, app changed |
+|---|---|---|---|
+| Format | 20 s | 15 s | 19 s |
+| Clippy | 8 min 56 s | 3 min 23 s | 1 min 43 s |
+| Linux x64, with containers | 16 min 32 s | 7 min 40 s | 4 min 14 s |
+| macOS arm64 | 16 min 48 s | 12 min | no runner |
+| Windows x64 | 23 min 47 s | 12 min 2 s | 5 min 33 s |
 
-The caches take 4.0 GB of the 10 GB that are free. All jobs run at the same time, so a push is checked in about 9 minutes.
+The caches take 6.6 GB of the 10 GB that are free. Waiting for a runner is not included. It can be long for macOS: GitHub cancels a job that finds no runner in 15 minutes, which is not a failure of the code.
 
 | Package, thin LTO, no cache | Duration | Size |
 |---|---|---|

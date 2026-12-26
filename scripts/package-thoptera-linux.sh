@@ -68,7 +68,7 @@ cat > "${STAGE_DIR}/share/applications/${APP_ID}.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Thoptera
-Comment=Native cross-platform database management workspace powered by DBX
+Comment=Browse, query and edit databases
 Exec=thoptera
 Icon=uk.coim.thoptera
 Terminal=false
@@ -78,7 +78,7 @@ StartupWMClass=uk.coim.thoptera
 DESKTOP
 
 cp "${ROOT_DIR}/app-icon/thoptera.svg" "${STAGE_DIR}/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
-for size in 256 512; do
+for size in 16 24 32 48 64 128 256 512; do
   mkdir -p "${STAGE_DIR}/share/icons/hicolor/${size}x${size}/apps"
   cp "${ROOT_DIR}/app-icon/thoptera-${size}.png" "${STAGE_DIR}/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png"
 done

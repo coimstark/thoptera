@@ -508,8 +508,9 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                     "Version & Attribution",
                     "",
                     Text::caption(format!(
-                        "Thoptera {} · Apache-2.0 · COIM · DBX v0.6.81 · GPUI + PRISM 0.4.0",
-                        env!("CARGO_PKG_VERSION")
+                        "Thoptera {} · Apache-2.0 · COIM · DBX {} · GPUI + PRISM 0.4.0",
+                        env!("CARGO_PKG_VERSION"),
+                        crate::components::about::ENGINE_VERSION
                     ))
                     .tone(Tone::Secondary),
                 ))

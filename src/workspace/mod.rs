@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
-    CancelQuery, CloseTab, DismissModal, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab,
+    CancelQuery, CloseTab, DismissModal, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout,
     OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare,
     OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab,
     RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
@@ -24,7 +24,7 @@ use crate::commands::{
 };
 use crate::components::{
     DialogField, NavIconKind, StatusStripProps, TabIcon, TabItemView, ToolbarCategory, WorkspaceToolbarCallbacks,
-    WorkspaceToolbarProps, confirm_destructive_sql, field_dialog, render_status_strip, render_tab_strip,
+    WorkspaceToolbarProps, confirm_destructive_sql, field_dialog, open_about, render_status_strip, render_tab_strip,
     render_workspace_toolbar,
 };
 use crate::features::administration::AdministrationState;
@@ -1394,6 +1394,7 @@ impl Render for ThopteraWorkspace {
             .on_action(cx.listener(|ws, _: &OpenPlugins, window, cx| {
                 ws.open_plugins_surface(window, cx);
             }))
+            .on_action(|_: &OpenAbout, window, cx| open_about(window, cx))
             .child(content_root)
     }
 }

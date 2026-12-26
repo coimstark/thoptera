@@ -1,18 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f7a6c"/><stop offset="1" stop-color="#0d3b45"/></linearGradient>
-    <linearGradient id="upper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#f08a3c"/></linearGradient>
-    <linearGradient id="lower" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bff3e3"/><stop offset="1" stop-color="#58c4ad"/></linearGradient>
-    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe4e4"/></linearGradient>
-    <clipPath id="barrel"><path d="M430 372v304c0 34 37 62 82 62s82-28 82-62V372z"/></clipPath>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#field)"/>
-  <g id="wing">
-    <path d="M548 452C600 300 742 214 838 238c18 118-74 262-290 286z" fill="url(#upper)"/>
-    <path d="M548 548c168-26 268 40 274 142-92 62-226 28-274-70z" fill="url(#lower)"/>
-  </g>
-  <use href="#wing" transform="matrix(-1 0 0 1 1024 0)"/>
-  <path d="M430 372v304c0 34 37 62 82 62s82-28 82-62V372z" fill="url(#body)"/>
-  <path d="M430 474c0 34 37 60 82 60s82-26 82-60M430 578c0 34 37 60 82 60s82-26 82-60" fill="none" stroke="#1b6a62" stroke-width="20" clip-path="url(#barrel)"/>
-  <ellipse cx="512" cy="372" rx="82" ry="42" fill="#ffffff" stroke="#1b6a62" stroke-width="14"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" aria-label="Thoptera" viewBox="0 0 1024 1024"><defs><linearGradient id="a" x1=".35" x2=".65" y1="0" y2="1"><stop offset="0" stop-color="#23404f"/><stop offset=".4" stop-color="#10232c"/><stop offset="1" stop-color="#040d13"/></linearGradient><linearGradient id="b" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#dde2e7"/></linearGradient></defs><rect width="824" height="824" x="100" y="100" fill="url(#a)" rx="190"/><rect width="818" height="818" x="103" y="103" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="6" rx="187"/><path fill="url(#b)" d="m237 268 1015 208q15 3 6 13l-132 142c-14 15-30 17-52 13-84-14-169-42-244-71-73-28-135-65-196-97-34-18-68-17-94 9l-17 17q-10 10-23 4c-25-14-48-31-68-51Z" transform="translate(159.7 275)scale(.462)"/><path fill="#eef1f4" d="M435.052 511.544c7.392 0 13.86 4.62 20.328 8.778 71.61 47.124 133.98 88.242 176.022 133.518-44.814-3.696-118.272-45.276-195.888-86.856L312.16 694.496l66.066 6.93-119.196 6.006 36.96-10.164 121.506-174.636c4.62-6.93 9.702-11.088 17.556-11.088m111.804 49.434 105.336 26.796c6.468 1.848 12.012 2.31 18.48 2.31 8.316 0 15.708-5.082 21.714-11.55l60.984-64.218c13.398-14.322 30.492-22.176 50.358-22.176 28.644 0 45.276 20.79 45.276 47.124 0 14.784-8.316 32.34-18.48 42.504-14.784-11.55-25.872-28.182-49.896-28.182-14.322 0-25.872 10.164-36.036 21.714l-65.142 74.382 57.75 8.778-74.844 2.772 19.866-46.662-67.452 2.772Zm109.032-268.422c46.662 11.55 89.166 27.72 125.664 56.826 39.27 31.416 68.376 75.768 68.376 115.962 0 13.398-2.31 27.72-5.544 40.194.924-47.586-20.328-93.324-48.972-126.588-33.264-38.346-81.774-70.224-139.524-86.394m-48.972 42.966C653.578 341.99 691 353.54 726.574 372.02c48.51 24.948 97.482 67.452 106.722 121.044-15.708-32.34-34.188-54.516-61.446-78.54-41.118-36.036-104.412-66.066-164.934-79.002"/><path fill="#c8cfd6" d="M221.146 565.136h129.822l-18.48 25.872H202.666Zm18.942 49.896h79.926l-18.48 25.872h-79.926Z"/><path fill="#93f22a" d="M192.502 513.854h187.572l-18.48 25.872H174.022Z"/></svg>

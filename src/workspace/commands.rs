@@ -3,10 +3,10 @@ use gpui_kit::{Context, Window};
 use prism_ui::prelude::*;
 
 use crate::commands::{
-    CancelQuery, ExplainQuery, FormatSql, NewConnection, NewQueryTab, OpenAdministration, OpenAssistant, OpenBackup,
-    OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenSchemaDiff, OpenSettings,
-    OpenTransfer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
-    ToggleSplitPane,
+    CancelQuery, ExplainQuery, FormatSql, NewConnection, NewQueryTab, OpenAbout, OpenAdministration, OpenAssistant,
+    OpenBackup, OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenSchemaDiff,
+    OpenSettings, OpenTransfer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector,
+    ToggleSidebar, ToggleSplitPane,
 };
 use crate::features::explorer::ExplorerNode;
 
@@ -103,7 +103,8 @@ impl ThopteraWorkspace {
                     .label("Plugins & Extensions Manager")
                     .icon(IconName::Blocks)
                     .action(Box::new(OpenPlugins)),
-            );
+            )
+            .item(CommandItem::new().label("About Thoptera").icon(IconName::Info).action(Box::new(OpenAbout)));
 
         let conn_group = CommandGroup::new().label("Connections").items(self.connections.iter().map(|c| {
             CommandItem::new()

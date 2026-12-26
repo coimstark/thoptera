@@ -9,6 +9,7 @@ set -euo pipefail
 
 [[ -n "${CI:-}" ]] || { echo "For CI only: it would open a window on this computer" >&2; exit 2; }
 DIST="$1" SHOT="${2:-}"
+ICONS="$(cd "$(dirname "$0")/../app-icon" && pwd)"
 WORK="$(mktemp -d)"
 LOG="${WORK}/log"
 export THOPTERA_DATA_DIR="${WORK}/profile" DBX_SECRET_KEY_FILE="${WORK}/key"
@@ -18,6 +19,7 @@ case "$(uname -s)" in
   Darwin)
     hdiutil attach -nobrowse -readonly -mountpoint "${WORK}/dmg" "${DIST}"/*.dmg > /dev/null
     codesign --verify --deep --strict "${WORK}/dmg/Thoptera.app"
+    cmp "${ICONS}/thoptera.icns" "${WORK}/dmg/Thoptera.app/Contents/Resources/AppIcon.icns"
     "${WORK}/dmg/Thoptera.app/Contents/MacOS/thoptera" > "${LOG}" 2>&1 &
     ;;
   Linux)
@@ -27,6 +29,10 @@ case "$(uname -s)" in
     # Both packages hold the same program. The Debian package is installed already.
     cmp "${WORK}"/thoptera-*/bin/thoptera /usr/bin/thoptera
     ! ldd /usr/bin/thoptera | grep "not found"
+    for size in 16 24 32 48 64 128 256 512; do
+      cmp "${ICONS}/thoptera-${size}.png" "/usr/share/icons/hicolor/${size}x${size}/apps/uk.coim.thoptera.png"
+    done
+    cmp "${ICONS}/thoptera.svg" /usr/share/icons/hicolor/scalable/apps/uk.coim.thoptera.svg
     sleep 1
     thoptera > "${LOG}" 2>&1 &
     ;;
@@ -39,6 +45,15 @@ case "$(uname -s)" in
     "${DIST}"/*-setup.exe //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER
     INSTALLED="$(cygpath "${LOCALAPPDATA}")/Programs/Thoptera"
     cmp "${WORK}"/thoptera-*/thoptera.exe "${INSTALLED}/thoptera.exe"
+    # Windows stores every image of the .ico unchanged in the program and in the installer.
+    python - "${ICONS}/thoptera.ico" "${INSTALLED}/thoptera.exe" "${DIST}"/*-setup.exe <<'PYTHON'
+import struct, sys
+ico, *programs = (open(path, "rb").read() for path in sys.argv[1:])
+for entry in range(struct.unpack_from("<H", ico, 4)[0]):
+    length, offset = struct.unpack_from("<II", ico, 6 + 16 * entry + 8)
+    for path, program in zip(sys.argv[2:], programs):
+        assert ico[offset:offset + length] in program, f"{path} lacks image {entry} of the icon"
+PYTHON
     "${INSTALLED}/thoptera.exe" > "${LOG}" 2>&1 &
     ;;
 esac

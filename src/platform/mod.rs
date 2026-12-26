@@ -7,7 +7,7 @@ use gpui_kit::{
 use prism_ui::prelude::ActivePrism as _;
 
 use crate::commands::{
-    CancelQuery, CloseTab, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAdministration,
+    CancelQuery, CloseTab, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout, OpenAdministration,
     OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare, OpenErDiagram,
     OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab, Quit,
     RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
@@ -33,6 +33,8 @@ pub fn install_native_menus(cx: &mut App) {
 fn application_menus() -> Vec<Menu> {
     vec![
         Menu::new("Thoptera").items([
+            MenuItem::action("About Thoptera", OpenAbout),
+            MenuItem::separator(),
             MenuItem::action("Preferences…", OpenSettings),
             MenuItem::action("Plugins & Extensions…", OpenPlugins),
             MenuItem::separator(),
