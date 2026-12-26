@@ -1,0 +1,36 @@
+# Packaging and distribution
+
+The strategy costs nothing: standard GitHub runners, no Apple Developer membership, no bought certificate. Which packages were built and started is recorded in [`ledger.md`](ledger.md). A configured CI job is not a result: **no CI run has happened**.
+
+## Packages
+
+| System | Command | Result |
+|---|---|---|
+| macOS 14+ | `scripts/package-thoptera-macos.sh [--dmg]` | `dist/Thoptera.app`, `thoptera-VERSION-macos-ARCH.dmg` |
+| Linux | `scripts/package-thoptera-linux.sh` | `thoptera-VERSION-linux-ARCH.tar.gz` |
+| Windows | `scripts/package-thoptera-windows.ps1` | `thoptera-VERSION-windows-x86_64.zip` |
+
+Each script builds the release program unless told to use the existing one (`--skip-build`, `-SkipBuild`), and adds `LICENSE`, `NOTICE` and the licences of all linked crates (`scripts/third-party-licenses.py`). The Tibero client library is never included; the app loads the one that is installed.
+
+## Workflows
+
+| Workflow | Runs | Does |
+|---|---|---|
+| [`thoptera-ci.yml`](../../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers and the DBX engine's own tests on Linux. A newer push cancels the older run |
+| [`thoptera-release.yml`](../../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** |
+
+- Tests are not repeated for a release, and the packages use the binary that was just built.
+- Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary. Cold and warm durations are therefore **unmeasured** until the first runs.
+- Releases do not use a cache. They use thin LTO, because the arm64 macOS runners have 7 GB of memory.
+
+## Packages built on a personal machine
+
+Rust keeps source paths in the program, so a package built locally contains the name of the home folder. Publish only packages built by the release workflow.
+
+## Signing
+
+macOS packages are signed ad hoc, Windows and Linux packages not at all. What a user sees and how to verify a download is in [`public/INSTALL.md`](public/INSTALL.md). SignPath Foundation signs open-source projects for free but accepts only projects that already have a release, so the application comes after the first one: [`public/CODE_SIGNING.md`](public/CODE_SIGNING.md).
+
+## Public repository
+
+`coimstark/thoptera` is an ordinary Git repository on top of DBX's own history, with `origin` for Thoptera and `upstream` for DBX, which refuses pushes.

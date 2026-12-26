@@ -1,0 +1,174 @@
+# Execution ledger
+
+The durable state of the takeover. Update it when something is finished, decided, measured or blocked. Do not restart the audit.
+
+## Baseline and commits
+
+- Upstream: DBX `v0.6.85` (`98d85d34`), merged into the `v0.6.81` baseline. No newer stable release on 2026-12-26.
+- `main` is the development branch and the one that is published: DBX's history with Thoptera's commits on top. The recovery branches of the takeover stay on the owner's Mac and are never pushed.
+
+## Decisions
+
+- Stack is unchanged: DBX, GPUI, PRISM UI. Navicat Premium 18 is the interface reference, Fluent UI System Icons the only icon family.
+- DBX crate names, notices and secret-store identifiers stay. Everything the user sees is Thoptera.
+- An existing `coimmand` profile folder is renamed to `thoptera`, or used in place if that fails.
+- Edits are staged and committed explicitly. Transfers append by default. Structure changes that drop something always ask.
+- Backups with the app closed run through a login job the user switches on, as upstream does it.
+- Changing an index or a foreign key replaces it. What the form cannot show is kept, and an incomplete change is refused instead of becoming a drop.
+- `tibero-rs` is an independent public SDK for crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
+- Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
+- Commits carry no AI attribution. The public repository is an ordinary Git repository on DBX's history.
+- Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
+
+## Defects fixed at their source
+
+| Defect found | Effect |
+|---|---|
+| Table designer dropped identity, auto-increment, length and default attributes | Opening a table queued DDL that would have altered it |
+| Transfer always emptied the target, without asking; source and target defaulted to the same connection | Data loss |
+| Drop ignored the object kind and sometimes the schema | Could drop a different table |
+| Backup schedules were stored but never run | No backups |
+| Restore, connection deletion and key deletion had no confirmation | Data loss |
+| Failed or partial transfers were reported as finished | False success |
+| Grid edits compared by leading columns when a table had no primary key | Could change several rows |
+| Values were converted through floating point or guessed text | Wrong decimals, `NULL` against "NULL", lost leading zeros |
+| Table tabs ignored the database name | The same table name in another database showed the wrong data |
+| A profile that failed to open was replaced by sample data | Hidden data loss |
+| Cells could not be edited in the grid; Escape was captured globally | Core workflow missing |
+| Object lists were silently cut at 500 and 120 entries | Missing objects |
+| Native Tibero driver did not compile; `read_only` was ignored in it | No connectivity possible |
+| No menus on Linux and Windows; no session save on quit | Missing functions |
+| Tibero `DATE` values used the server's session format | The time of day was dropped without a warning |
+| Tibero results larger than the row limit | The query failed instead of being cut and marked as cut |
+| Tibero export without a limit stopped at 10,000 rows | Incomplete file reported as finished |
+| Query history was written to `query_history.json`, which DBX counts as data that was never migrated | **After the first query and a restart no backup ran, without a message** |
+| "Save password" off still stored the password, encrypted | Credential kept against the user's choice |
+| A failed statement in a batch was logged as a result and stored in the history as a success | False success |
+| Refused structure changes, data synchronization, table and schema loading failed without a message | Hidden failures |
+| Server administration and SQL completion compared engines by names that do not exist | Every server was sent SQLite's `PRAGMA`s |
+| Tibero: a second server could not be reached, because the client caches the DSN file | `IM002` for every connection after the first |
+| Tibero: one dead connection closed the whole pool | No further query until the connection was reopened |
+| Tibero: one transaction per client, shared by everyone using it | Statements could land in another tab's transaction |
+| Import made every column text and had no mapping | Lost types |
+| Nothing answered DBX's question whether to trust an SSH server | Every SSH tunnel to a new server was refused |
+| The CA file and client certificates in the SSL tab never reached the PostgreSQL driver, and no check was ever requested | **Any certificate was accepted**, also from another authority |
+| `sslmode=verify-full` and escaped characters in pasted URIs were lost | Weaker security than asked for; wrong passwords |
+| Tunnels needed IPv6 to find a local port (DBX) | No tunnel on computers without IPv6 |
+| Double-clicking a connection dismissed its own dialog | No way to connect with a prompt |
+| Transfers had no column mapping | A target with other column names could not be filled |
+| Results of background tasks were delivered to the window that last drew the workspace. When that was a secondary window and it closed, the result was dropped | **"Connect" in the new-connection window connected and saved, but the main window showed no connection and a task that never ended.** Seen live on macOS |
+| No process-wide `rustls` provider was installed | Every Redis and MongoDB connection with TLS would panic |
+| The TLS switch replaced `ssl-mode=verify_ca` and `verify_identity` for MySQL (DBX) | Any certificate was accepted although a check was requested |
+| Parameters of a pasted URI that the editor does not know were dropped | Settings lost without a message |
+| Twelve provider marks were taller than their tile | Clipped icons, seen live for SQLite and Impala |
+| Actions used the last clicked connection instead of the one shown (Objects, Design, DDL, administration, backup, ER diagram) | **An action could reach another server than the one on screen** |
+| The structure comparison ignored indexes, foreign keys, triggers and views, and treated a table it could not read as empty | Wrong scripts, including drops |
+| The comparison result stayed after its target was changed; the script shown was not the one executed; it could be deployed twice and its failure was not shown | Changes to the wrong database, hidden failures |
+| A MySQL view was exported with the name of its database (DBX) | **Restoring under another name failed or changed the original database.** Found by the new MariaDB restore test |
+| A pasted URI without a password kept the password of the server before it | A credential could be sent to another server |
+| Proxy passwords and tunnel tokens were stored although "Save password" was off; a proxy password was reused as a tunnel token | Credential kept against the user's choice |
+| An unreadable session file was overwritten | Lost tabs and unsaved SQL |
+| Restore did not exist for server databases, and nothing said so | Backups without a way back |
+| Errors while loading a table structure or the function list were dropped | Incomplete lists shown as complete |
+| Objects said "empty" after a restored tab had connected | False information |
+| Inserting a snippet emptied the undo history; the keyboard focus was lost after the cell menu; the active tab was hidden when the tabs did not fit; "Open" in the info pane treated a backup entry as a table | Interface defects |
+| Saving a backup schedule gave no sign; its delete button was pushed out of view; times were UTC without saying so | Schedules were saved twice |
+| "MySQL…" in the Connection menu opened the type chooser | A choice had to be made twice |
+| `b0f85876f` changed a signature and left `dbx-core`'s own tests uncompilable. Nobody noticed, because only the app's tests were run | 4,900 engine tests did not run for several commits. Fixed; the Linux CI job now includes them |
+| The MCP catalog did not offer execution plans for Tibero | Missing function |
+| In a narrow window the page size and view buttons under the grid were cut off | Controls out of reach. Found by the visual audit |
+| Changing the database or schema of a transfer kept the column mapping and table list of the place before; a slow answer could arrive after another connection was chosen | Mapping of another table |
+| The macOS and Linux packaging scripts were not executable | The documented command failed |
+
+## Evidence
+
+### Linux x86_64, Rust 1.100.1, 2026-12-26
+
+After the merge of v0.6.85 and **not repeated since**. All data was synthetic.
+
+| Check | Result |
+|---|---|
+| `cargo test -p thoptera-desktop --lib` | 53 passed |
+| `--test integration -- --include-ignored`: SQLite, PostgreSQL 16, Redis, MariaDB, and PostgreSQL through SSH and with TLS | 8 passed |
+| `cargo test -p dbx-driver-tibero` | 9 passed |
+| `cargo test -p dbx-sql-core -p dbx-sql-dialect -p dbx-sql-schema` | Passed |
+| `RUST_MIN_STACK=33554432 cargo test -p dbx-core --lib query::` | 513 passed, **17 failed**, 4 ignored. All 17 are `query::pl_debug` tests, the number that also fails on untouched `v0.6.81` on this host. They pass on macOS |
+| `cargo test -p dbx-core --lib scheduled_backup` | 24 passed, 5 ignored |
+| Type check with `tibero-native`, without the vendor library | Compiled. Not linked |
+| `cargo check -p dbx-cli -p dbx-mcp -p dbx-web` | Compiled |
+| Architecture, connection types, fmt, clippy `-D warnings --no-deps` | 29 passed, current, clean, clean |
+| Visual audit | **Skipped** on Linux |
+
+Live in the app window (Xvfb, software rendering, PostgreSQL 16): icons in light and dark, connection type chooser, form and test, password prompt with a wrong and the right password, table picker, CSV import with mapping and DDL preview, paging footer, warning for a missing key, adding and dropping an index, creating an account, failing batch, creating a schedule, SSH tunnel with the question about an unknown server key. With the app closed, the worker process alone ran an overdue backup. The login job itself was not registered: this host has no systemd user session, which the app reported.
+
+### macOS (Apple M4 Max), 2026-12-26
+
+Synthetic data and profile.
+
+| Check | Result |
+|---|---|
+| Debug build and start of the app | Compiled, started |
+| `cargo test -p thoptera-desktop --lib` | 71 passed |
+| `--test integration -- --include-ignored` | 10 passed |
+| `cargo test -p dbx-core --lib` | 4,880 passed, 26 ignored, including `query::pl_debug` |
+| `--test visual` | 80 captures, no findings that count as defects. One allowance, explained in the test. Fluent icons are blank in the captures, because the harness loads only its own assets |
+| `cargo test -p dbx-driver-tibero` · `-p dbx-types` | 10 passed · 243 passed, before the last changes, which do not touch these crates |
+| Architecture test · clippy `-D warnings --no-deps` · fmt | 29 passed · clean · clean |
+| `cargo check -p dbx-cli -p dbx-mcp -p dbx-web` | Compiled |
+| `sync-connection-types.mjs --check` | **Not run**: the `yaml` package is not installed |
+| Release build with the release workflow's settings (thin LTO) | Compiled, program 114 MB. It needs about 5 GiB of free space: 4.2 GiB of output and room to link. No clean duration was measured, because the disk guard interrupted the first run |
+| `package-thoptera-macos.sh --skip-build --dmg` | `dist/thoptera-0.1.0-macos-arm64.dmg`, 47 MB, app 112 MB. Ad-hoc signature valid, disk image valid, licences included, no library outside the system. The app was started from the package with the synthetic profile: 95 MB resident when idle |
+
+The integration tests cover PostgreSQL 18, MariaDB 10.11, Redis 8.6 and SQLite. PostgreSQL also runs behind SSH, an HTTP proxy, and both with TLS. A certificate from another authority or for another host is refused on PostgreSQL, MariaDB and Redis. A MariaDB dump with a view, a trigger, a foreign key and awkward values is restored under another name.
+
+Live in the window: connection chooser and direct engine forms, SSL and Proxy tabs, refusal of an empty proxy host, saving and connecting, object list, transfer tab, execution plan tree, backup schedules with their deletion, provider marks on dark.
+
+Linux package `dist/thoptera-linux-x86_64.tar.gz`: 35 MB, program 99 MB. The unpacked program was started three times on the test profile, 195 to 197 MB resident with software rendering.
+
+### Tibero, live verified on 2026-12-26
+
+`native_tibero_read_only` against the owner's development database from a local `linux/amd64` container on the Mac (OrbStack), with `tibero-rs` 0.4.0. Synthetic `DUAL` queries and dictionary reads only.
+
+| Way | Result |
+|---|---|
+| Client in the process | 80 of 80 checks passed |
+| From macOS over OpenSSH, with a key: `ssh` starts the driver, which runs with the client in a container | 84 of 84, and the DSN file test. The killed process was `ssh`. The SSH server was a private `sshd` on the same Mac |
+| Through `thoptera-tibero-driver` as a separate process in the same container | 84 of 84: the same 80, and a driver that is killed: its transaction reports an unknown outcome and the next query starts a new one |
+
+The checks cover repeated column names, 256 and 600 columns, metadata of results, CLOB over 64 KB and over 1 MB, multi-byte CLOB, exact BLOB bytes, empty and `NULL` large values, a read-only transaction, and recovery through a local proxy that cuts the connection. SDK 0.3.0 had passed the first 73 of them.
+
+With SDK 0.4.0 and the external driver, on macOS:
+
+| Check | Result |
+|---|---|
+| `cargo test -p dbx-driver-tibero` | 15 passed, 3 ignored (they need a client or a server). One starts the driver program |
+| Clippy `-D warnings --no-deps`, app and driver, all targets | Clean, so the app is compiled as a type check |
+| Architecture test | 29 passed |
+| App tests, with the check constraints below | 71 unit and 10 integration tests passed |
+| `cargo test -p dbx-sql-schema --lib` | 982 passed, 3 ignored |
+| `cargo check -p dbx-cli -p dbx-mcp -p dbx-web` | Compiled |
+
+## Not verified
+
+- **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
+- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks and role membership, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
+- **Linux and Windows:** nothing was built or run there since the changes made on macOS.
+- **Windows:** never built. No workflow has ever run, so their durations and cache sizes are unknown.
+- TLS on SQL Server and MongoDB (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, MongoDB, vector, KV and messaging services.
+- Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
+- The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
+
+## Blockers
+
+| Blocker | Needed from the owner |
+|---|---|
+| `tibero-sys` and `tibero` on crates.io | `cargo login`, run by the owner. The repository [`coimstark/tibero-rs`](https://github.com/coimstark/tibero-rs) is public and its CI passes on Linux x86_64 and ARM64, Windows and macOS. Both names were free on 2026-12-26 |
+| First push of `coimstark/thoptera` | Authorized |
+
+## Next work
+
+1. Operate in the window what is listed above as tested without it.
+2. Role membership outside PostgreSQL; selecting and dragging several objects in the tree; a visual query builder.
+3. TLS against SQL Server and MongoDB servers.
+4. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
+5. Push the public repository and run CI for the first time. Record cold and warm durations in [`packaging.md`](packaging.md).
