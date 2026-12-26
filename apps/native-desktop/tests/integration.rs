@@ -21,17 +21,19 @@ use dbx_sql::table_structure_sql::{
 };
 use tempfile::TempDir;
 use thoptera_desktop::app::{
-    Account, AccountChange, AdminTab, SessionAction, TablePageQuery, TransferEndpoint, account_sql,
+    Account, AccountChange, AdminTab, ObjectStatement, SessionAction, TablePageQuery, TransferEndpoint, account_sql,
     apply_dml_statements, apply_grid_save, backup_sqlite_connection, begin_manual_tx, build_table_page_sql,
-    commit_manual_tx, compare_schemas, connect_connection, default_connection_config, deploy_schema_diff,
-    duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql,
-    export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_columns, get_table_ddl, grants_sql,
-    has_default_roles, import_sql_file, list_constraints, list_foreign_keys, list_indexes, list_schemas, list_sql,
-    list_tables, load_table_structure, load_transfer_columns, plan_import, redis_delete_key, redis_exec, redis_get,
-    redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
-    run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
+    change_objects, commit_manual_tx, compare_schemas, connect_connection, default_connection_config,
+    deploy_schema_diff, duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql,
+    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_columns,
+    get_table_ddl, grants_sql, has_default_roles, import_sql_file, list_constraints, list_foreign_keys, list_indexes,
+    list_schemas, list_sql, list_tables, load_table_structure, load_transfer_columns, plan_import, redis_delete_key,
+    redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
+    run_backup_now, run_database_transfer, run_import, save_connection, session_result, session_sql,
+    start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
+use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
 use thoptera_desktop::features::schema::{
     IndexDraft, changed_index, checked_foreign_key, column_draft, foreign_key_groups, plan_column_changes,
     plan_table_changes, planned_existing, planned_index,
@@ -1400,6 +1402,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
 
         assert_keys_can_be_added_and_dropped(&state, &cfg, "postgres", "public").await;
         assert_checks_can_be_changed(&state, &cfg, "postgres", "public").await;
+        assert_related_objects_can_be_dropped(&state, &cfg, "postgres", "public").await;
         assert_sessions_and_accounts(&state, &cfg, "postgres", "public").await;
 
         let plan = explain_sql(
@@ -2226,6 +2229,41 @@ async fn assert_checks_can_be_changed(state: &Arc<AppState>, cfg: &ConnectionCon
     assert!(checks().await.is_empty());
 }
 
+/// Several objects chosen in the tree are dropped together, although they refer to each other. The names
+/// sort in the order that the server would refuse.
+async fn assert_related_objects_can_be_dropped(
+    state: &Arc<AppState>,
+    cfg: &ConnectionConfig,
+    database: &str,
+    schema: &str,
+) {
+    let setup = "CREATE TABLE drop_a (id INT PRIMARY KEY); \
+                 CREATE TABLE drop_b (id INT PRIMARY KEY, a INT, FOREIGN KEY (a) REFERENCES drop_a (id)); \
+                 CREATE TABLE drop_c (id INT PRIMARY KEY, b INT, FOREIGN KEY (b) REFERENCES drop_b (id)); \
+                 CREATE TABLE drop_kept (id INT PRIMARY KEY); \
+                 CREATE VIEW drop_v AS SELECT id FROM drop_a";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, setup).await), None);
+    let drop_all = |names: &[&str]| {
+        let statements = names.iter().map(|name| {
+            let kind = if *name == "drop_v" { "VIEW" } else { "BASE TABLE" };
+            let item = ObjectDetailItem::table(database, schema, name, kind);
+            let sql = drop_object_sql(cfg.db_type, &item).expect("an object");
+            ObjectStatement::new(cfg.db_type, &item, sql)
+        });
+        change_objects(state.clone(), cfg.id.clone(), database.into(), statements.collect())
+    };
+    let left = || async {
+        let listed = list_tables(state.clone(), cfg.id.clone(), database.into(), schema.into()).await.expect("tables");
+        listed.into_iter().map(|table| table.name).filter(|name| name.starts_with("drop_")).collect::<Vec<_>>()
+    };
+    // Another table still refers to it.
+    assert!(drop_all(&["drop_a"]).await.is_err());
+    assert_eq!(left().await.len(), 5);
+    drop_all(&["drop_a", "drop_b", "drop_c", "drop_v"]).await.expect("dropped together");
+    assert_eq!(left().await, ["drop_kept"]);
+    drop_all(&["drop_kept"]).await.expect("dropped");
+}
+
 /// Server administration against a real server: every list loads, a session can be ended,
 /// accounts can be created, granted to and removed, and a failing statement is noticed.
 async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, schema: &str) {
@@ -2417,6 +2455,7 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_columns_can_be_moved(&state, &cfg, "shop").await;
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
+        assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });
@@ -2492,6 +2531,7 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_columns_can_be_moved(&state, &cfg, "shop").await;
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
+        assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });

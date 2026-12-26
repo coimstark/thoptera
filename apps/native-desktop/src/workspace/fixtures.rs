@@ -562,7 +562,7 @@ pub fn build_fixture_workspace(
         object_category: crate::components::ToolbarCategory::Table,
         objects_view_mode: crate::features::objects::ObjectsViewMode::Detail,
         objects_filter_input,
-        selected_object: Some(crate::features::objects::ObjectKey::new("public", "public", "invoices")),
+        selected_objects: vec![crate::features::objects::ObjectKey::new("public", "public", "invoices")],
         info_pane_tab: crate::features::info_pane::InfoPaneTab::General,
         nav_active_only: false,
         nav_favorites_only: false,

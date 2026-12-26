@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use dbx_core::db::{DatabaseInfo, FunctionInfo, TableInfo};
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
@@ -13,7 +14,9 @@ use prism_ui::materials::{Material, SurfaceRole};
 use prism_ui::prelude::*;
 
 use crate::components::{NavIcon, NavIconKind, ProviderIcon, ToolbarCategory};
-use crate::features::objects::ObjectKey;
+use crate::features::objects::{
+    ObjectDetailItem, ObjectKey, Pick, can_empty, can_rename, command_for_all, is_view_type,
+};
 use crate::persistence::ConnectionGroupEntry;
 use crate::theme::NavicatPalette;
 
@@ -114,7 +117,8 @@ pub struct ExplorerState {
     pub node_map: HashMap<String, ExplorerNode>,
     pub collapsed_keys: HashSet<String>,
     pub expanded_optional: HashSet<String>,
-    pub selected_node_id: Option<String>,
+    /// Several only among the tables and views of one database.
+    pub selected_ids: Vec<String>,
     pub pending_schema_loads: Vec<(String, String)>,
     pub pending_db_loads: Vec<String>,
     pub loading: bool,
@@ -145,7 +149,7 @@ impl ExplorerState {
             node_map: HashMap::new(),
             collapsed_keys: HashSet::new(),
             expanded_optional: HashSet::new(),
-            selected_node_id: None,
+            selected_ids: Vec::new(),
             pending_schema_loads: Vec::new(),
             pending_db_loads: Vec::new(),
             loading: false,
@@ -604,6 +608,33 @@ fn append_category_rows(
     }
 }
 
+/// The tables and views of `database` that the tree shows, from top to bottom.
+fn table_ids(rows: &[NavOutlineRow], database: &str) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| match &row.kind {
+            NavOutlineRowKind::Table { id, database: db, .. } if db == database => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The objects behind `ids`, in the order of `ids`.
+fn selected_tables(rows: &[NavOutlineRow], ids: &[String]) -> Vec<(ObjectKey, ObjectDetailItem)> {
+    let mut found: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match &row.kind {
+            NavOutlineRowKind::Table { id, database, schema, table, table_type } => {
+                let place = ids.iter().position(|other| other == id)?;
+                let item = ObjectDetailItem::table(database, schema, table, table_type);
+                Some((place, (ObjectKey::new(database, schema, table), item)))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|(place, _)| *place);
+    found.into_iter().map(|(_, object)| object).collect()
+}
+
 pub struct ExplorerSidebarProps<'a> {
     pub explorer: &'a Entity<ExplorerState>,
     pub connections: &'a [ConnectionConfig],
@@ -629,7 +660,7 @@ pub struct ExplorerCallbacks {
     pub on_duplicate_connection: crate::features::UiFn1<ConnectionConfig>,
     pub on_delete_connection: crate::features::UiFn1<String>,
     pub on_select_category: crate::features::UiFn2<String, ToolbarCategory>,
-    pub on_select_object: crate::features::UiFn1<ObjectKey>,
+    pub on_select_objects: crate::features::UiFn1<Vec<ObjectKey>>,
     pub on_toggle_active_only: crate::features::UiFn,
     pub on_toggle_favorites_only: crate::features::UiFn,
     pub on_open_table: crate::features::UiFn3<String, String, String>,
@@ -637,6 +668,10 @@ pub struct ExplorerCallbacks {
     pub on_design_structure: crate::features::UiFn3<String, String, String>,
     pub on_view_ddl: crate::features::UiFn3<String, String, String>,
     pub on_new_query_for_table: crate::features::UiFn3<String, String, String>,
+    /// The database, and the objects in it.
+    pub on_delete_objects: crate::features::UiFn2<String, Vec<ObjectDetailItem>>,
+    pub on_empty_tables: crate::features::UiFn2<String, Vec<ObjectDetailItem>>,
+    pub on_rename_object: crate::features::UiFn2<String, ObjectDetailItem>,
     pub on_open_er_diagram: crate::features::UiFn2<String, String>,
     pub on_open_schema_diff: crate::features::UiFn,
     pub on_open_data_compare: crate::features::UiFn3<String, String, String>,
@@ -662,7 +697,8 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
     let exp = props.explorer.read(cx);
     let active_conn_id = props.active_connection.map(|cfg| cfg.id.as_str());
     let active_db = props.active_database.unwrap_or("").to_string();
-    let selected_node = exp.selected_node_id.clone();
+    let selected: Rc<Vec<String>> = Rc::new(exp.selected_ids.clone());
+    let writable = props.active_connection.filter(|cfg| !cfg.read_only).map(|cfg| cfg.db_type);
 
     let rows = build_nav_outline_rows(
         exp,
@@ -674,6 +710,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
         props.active_only,
         props.favorites_only,
     );
+    let rows = Rc::new(rows);
     let row_count = rows.len();
 
     let body: AnyElement = if row_count == 0 {
@@ -738,7 +775,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
         let cb_refresh = callbacks.on_refresh.clone();
         let cb_new_blank = callbacks.on_new_blank_query.clone();
         let cb_sel_cat = callbacks.on_select_category.clone();
-        let cb_sel_obj = callbacks.on_select_object.clone();
+        let cb_sel_obj = callbacks.on_select_objects.clone();
+        let cb_delete = callbacks.on_delete_objects.clone();
+        let cb_empty = callbacks.on_empty_tables.clone();
+        let cb_rename = callbacks.on_rename_object.clone();
         let cb_open_tbl = callbacks.on_open_table.clone();
         let cb_open_nr = callbacks.on_open_non_relational.clone();
         let cb_design = callbacks.on_design_structure.clone();
@@ -1156,11 +1196,26 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                 }
 
                                 NavOutlineRowKind::Table { id, database, schema, table, table_type } => {
-                                    let is_view = table_type.eq_ignore_ascii_case("VIEW")
-                                        || table_type.eq_ignore_ascii_case("MATERIALIZED VIEW");
-                                    let nav_icon = if is_view { NavIconKind::ObjView } else { NavIconKind::ObjTable };
-                                    let is_sel = selected_node.as_deref() == Some(id.as_str());
-                                    let t_click = ObjectKey::new(&database, &schema, &table);
+                                    let nav_icon = if is_view_type(&table_type) {
+                                        NavIconKind::ObjView
+                                    } else {
+                                        NavIconKind::ObjTable
+                                    };
+                                    let is_sel = selected.contains(&id);
+                                    // A right-click inside the selection is about all of it.
+                                    let menu_items = if is_sel {
+                                        selected_tables(&rows, &selected).into_iter().map(|(_, item)| item).collect()
+                                    } else {
+                                        vec![ObjectDetailItem::table(&database, &schema, &table, &table_type)]
+                                    };
+                                    let many = menu_items.len() > 1;
+                                    let (rows_click, exp_right) = (rows.clone(), exp_c.clone());
+                                    let (id_right, on_right) = (id.clone(), cb_sel_obj.clone());
+                                    let key_right = ObjectKey::new(&database, &schema, &table);
+                                    let db_click = database.clone();
+                                    let db_change = database.clone();
+                                    let (on_delete, on_empty, on_rename) =
+                                        (cb_delete.clone(), cb_empty.clone(), cb_rename.clone());
                                     let d_open = database.clone();
                                     let s_open = schema.clone();
                                     let t_open = table.clone();
@@ -1191,13 +1246,26 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .flex()
                                         .items_center()
                                         .gap(px(5.0))
+                                        .when(!is_sel, |row| {
+                                            row.on_mouse_down(MouseButton::Right, move |_, w, cx| {
+                                                exp_right.update(cx, |e, cx| {
+                                                    e.selected_ids = vec![id_right.clone()];
+                                                    cx.notify();
+                                                });
+                                                on_right(vec![key_right.clone()], w, cx);
+                                            })
+                                        })
                                         .on_click(move |ev, w, cx| {
-                                            exp_c.update(cx, |e, cx| {
-                                                e.selected_node_id = Some(id.clone());
+                                            let how = Pick::of(ev.modifiers(), cx);
+                                            let order = table_ids(&rows_click, &db_click);
+                                            let ids = exp_c.update(cx, |e, cx| {
+                                                e.selected_ids = how.apply(&e.selected_ids, &order, &id);
                                                 cx.notify();
+                                                e.selected_ids.clone()
                                             });
-                                            on_obj(t_click.clone(), w, cx);
-                                            if ev.click_count() == 2 {
+                                            let keys = selected_tables(&rows_click, &ids);
+                                            on_obj(keys.into_iter().map(|(key, _)| key).collect(), w, cx);
+                                            if ev.click_count() == 2 && how == Pick::Only {
                                                 on_open(d_open.clone(), s_open.clone(), t_open.clone(), w, cx);
                                             }
                                         })
@@ -1214,23 +1282,67 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                             let (d3, s3, t3) = (d3.clone(), s3.clone(), t3.clone());
                                             let (d4, s4, t4) = (d4.clone(), s4.clone(), t4.clone());
                                             let (d5, s5, t5) = (d5.clone(), s5.clone(), t5.clone());
-                                            menu.item(PopupMenuItem::new("Open Table").on_click(move |_, w, cx| {
-                                                o(d1.clone(), s1.clone(), t1.clone(), w, cx);
-                                            }))
-                                            .item(PopupMenuItem::new("Design Table").on_click(move |_, w, cx| {
-                                                dsg(d2.clone(), s2.clone(), t2.clone(), w, cx);
-                                            }))
-                                            .item(PopupMenuItem::new("View DDL").on_click(move |_, w, cx| {
-                                                ddl(d3.clone(), s3.clone(), t3.clone(), w, cx);
-                                            }))
-                                            .item(PopupMenuItem::new("New Query on Table").on_click(move |_, w, cx| {
-                                                qry(d4.clone(), s4.clone(), t4.clone(), w, cx);
-                                            }))
-                                            .item(
-                                                PopupMenuItem::new("Data Synchronization…").on_click(
-                                                    move |_, w, cx| dc(d5.clone(), s5.clone(), t5.clone(), w, cx),
-                                                ),
-                                            )
+                                            menu.item(PopupMenuItem::new("Open Table").disabled(many).on_click(
+                                                move |_, w, cx| {
+                                                    o(d1.clone(), s1.clone(), t1.clone(), w, cx);
+                                                },
+                                            ))
+                                            .item(PopupMenuItem::new("Design Table").disabled(many).on_click(
+                                                move |_, w, cx| {
+                                                    dsg(d2.clone(), s2.clone(), t2.clone(), w, cx);
+                                                },
+                                            ))
+                                            .item(PopupMenuItem::new("View DDL").disabled(many).on_click(
+                                                move |_, w, cx| {
+                                                    ddl(d3.clone(), s3.clone(), t3.clone(), w, cx);
+                                                },
+                                            ))
+                                            .item(PopupMenuItem::new("New Query on Table").disabled(many).on_click(
+                                                move |_, w, cx| {
+                                                    qry(d4.clone(), s4.clone(), t4.clone(), w, cx);
+                                                },
+                                            ))
+                                            .item(PopupMenuItem::new("Data Synchronization…").disabled(many).on_click(
+                                                move |_, w, cx| dc(d5.clone(), s5.clone(), t5.clone(), w, cx),
+                                            ))
+                                            .separator()
+                                            .item({
+                                                let one = menu_items.first().filter(|_| !many).cloned();
+                                                let (run, db) = (on_rename.clone(), db_change.clone());
+                                                let enabled = writable
+                                                    .zip(one.as_ref())
+                                                    .is_some_and(|(db_type, item)| can_rename(db_type, item));
+                                                PopupMenuItem::new("Rename…").disabled(!enabled).on_click(
+                                                    move |_, w, cx| {
+                                                        if let Some(item) = one.clone() {
+                                                            run(db.clone(), item, w, cx);
+                                                        }
+                                                    },
+                                                )
+                                            })
+                                            .item({
+                                                let (run, db) = (on_empty.clone(), db_change.clone());
+                                                let enabled =
+                                                    writable.is_some_and(|db_type| can_empty(db_type, &menu_items));
+                                                command_for_all(
+                                                    "Empty",
+                                                    "Table",
+                                                    &menu_items,
+                                                    enabled,
+                                                    move |items, w, cx| run(db.clone(), items, w, cx),
+                                                )
+                                            })
+                                            .item({
+                                                let (run, db) = (on_delete.clone(), db_change.clone());
+                                                let enabled = writable.is_some();
+                                                command_for_all(
+                                                    "Delete",
+                                                    "",
+                                                    &menu_items,
+                                                    enabled,
+                                                    move |items, w, cx| run(db.clone(), items, w, cx),
+                                                )
+                                            })
                                         })
                                         .child(NavIcon::new(nav_icon).size(13.5))
                                         .child(Text::caption(table).truncate())
@@ -1238,7 +1350,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                 }
 
                                 NavOutlineRowKind::Function { id, database, schema, name } => {
-                                    let is_sel = selected_node.as_deref() == Some(id.as_str());
+                                    let is_sel = selected.contains(&id);
                                     let n_click = ObjectKey::new(&database, &schema, &name);
                                     let on_obj = cb_sel_obj.clone();
                                     div()
@@ -1254,10 +1366,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
                                         .on_click(move |_, w, cx| {
                                             exp_c.update(cx, |e, cx| {
-                                                e.selected_node_id = Some(id.clone());
+                                                e.selected_ids = vec![id.clone()];
                                                 cx.notify();
                                             });
-                                            on_obj(n_click.clone(), w, cx);
+                                            on_obj(vec![n_click.clone()], w, cx);
                                         })
                                         .flex()
                                         .items_center()
@@ -1304,7 +1416,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         ExplorerFamily::Messaging => NavIconKind::Topic,
                                         ExplorerFamily::Relational => NavIconKind::ObjTable,
                                     };
-                                    let is_sel = selected_node.as_deref() == Some(id.as_str());
+                                    let is_sel = selected.contains(&id);
                                     let on_nr = cb_open_nr.clone();
                                     let on_nr_ctx = cb_open_nr.clone();
                                     let name_open = name.clone();
@@ -1322,7 +1434,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
                                         .on_click(move |ev, w, cx| {
                                             exp_c.update(cx, |e, cx| {
-                                                e.selected_node_id = Some(id.clone());
+                                                e.selected_ids = vec![id.clone()];
                                                 cx.notify();
                                             });
                                             if ev.click_count() == 2 {

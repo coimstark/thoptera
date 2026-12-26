@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use dbx_sql::db_admin_sql::{
     DatabaseObjectType, DropObjectSqlOptions, DuplicateTableStructureSqlOptions, RenameObjectSqlOptions,
     TableAdminSqlOptions, build_drop_object_sql, build_duplicate_table_structure_sql, build_rename_object_sql,
@@ -38,7 +41,7 @@ pub struct ObjectDetailItem {
 
 /// Which object is selected. Two schemas can hold objects of the same name, and two functions can differ only
 /// in their arguments, so a name alone could aim a change at the wrong one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectKey {
     pub schema: String,
     pub name: String,
@@ -65,6 +68,47 @@ impl ObjectKey {
     }
 }
 
+/// What a click does to a selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Only,
+    /// Command-click, or Ctrl-click outside macOS.
+    Toggle,
+    /// Shift-click: everything between the first selected object and this one.
+    Range,
+}
+
+impl Pick {
+    pub fn of(modifiers: gpui_kit::Modifiers, cx: &App) -> Self {
+        if modifiers.shift {
+            Self::Range
+        } else if modifiers.secondary(cx) {
+            Self::Toggle
+        } else {
+            Self::Only
+        }
+    }
+
+    /// The selection after a click on `target`, where `order` is what the list shows. Its first entry is
+    /// the one that a range starts from. Objects that the list no longer shows leave the selection, so
+    /// that no command reaches an object the user cannot see.
+    pub fn apply<T: Clone + PartialEq>(self, selection: &[T], order: &[T], target: &T) -> Vec<T> {
+        let place = |entry: &T| order.iter().position(|other| other == entry);
+        let mut kept: Vec<T> = selection.iter().filter(|entry| place(entry).is_some()).cloned().collect();
+        match (self, kept.first().and_then(place), place(target)) {
+            (Self::Toggle, ..) if kept.contains(target) => kept.retain(|entry| entry != target),
+            (Self::Toggle, ..) => kept.push(target.clone()),
+            (Self::Range, Some(anchor), Some(end)) => {
+                kept = vec![order[anchor].clone()];
+                let between = anchor.min(end)..=anchor.max(end);
+                kept.extend(between.filter(|ix| *ix != anchor).map(|ix| order[ix].clone()));
+            }
+            _ => kept = vec![target.clone()],
+        }
+        kept
+    }
+}
+
 pub struct ObjectsBrowserProps<'a> {
     pub connection: Option<&'a ConnectionConfig>,
     pub has_saved_connections: bool,
@@ -73,21 +117,21 @@ pub struct ObjectsBrowserProps<'a> {
     pub explorer: &'a Entity<ExplorerState>,
     pub category: ToolbarCategory,
     pub view_mode: ObjectsViewMode,
-    pub selected: Option<&'a ObjectKey>,
+    pub selected: &'a [ObjectKey],
     pub filter_input: &'a Entity<InputState>,
     pub er_diagram_body: Option<AnyElement>,
 }
 
 pub struct ObjectsBrowserCallbacks {
-    pub on_select_object: crate::features::UiFn1<ObjectDetailItem>,
+    pub on_select_objects: crate::features::UiFn1<Vec<ObjectKey>>,
     pub on_open_object: crate::features::UiFn1<ObjectDetailItem>,
     pub on_design_object: crate::features::UiFn1<ObjectDetailItem>,
     pub on_new_object: ClickCb,
-    pub on_delete_object: crate::features::UiFn1<ObjectDetailItem>,
+    pub on_delete_objects: crate::features::UiFn1<Vec<ObjectDetailItem>>,
     pub on_rename_object: crate::features::UiFn1<ObjectDetailItem>,
     /// The table, and whether its rows are copied too.
     pub on_duplicate_table: crate::features::UiFn1<(ObjectDetailItem, bool)>,
-    pub on_empty_table: crate::features::UiFn1<ObjectDetailItem>,
+    pub on_empty_tables: crate::features::UiFn1<Vec<ObjectDetailItem>>,
     pub on_ask_ai: ClickCb,
     pub on_import: ClickCb,
     pub on_export: ClickCb,
@@ -247,8 +291,7 @@ pub fn collect_table_objects_from_scopes(
             continue;
         }
         for t in tbls {
-            let is_view =
-                t.table_type.eq_ignore_ascii_case("VIEW") || t.table_type.eq_ignore_ascii_case("MATERIALIZED VIEW");
+            let is_view = is_view_type(&t.table_type);
             if want_views != is_view {
                 continue;
             }
@@ -256,30 +299,43 @@ pub fn collect_table_objects_from_scopes(
                 continue;
             }
             items.push(ObjectDetailItem {
-                name: t.name.clone(),
-                schema: if schema.is_empty() { db.clone() } else { schema.clone() },
-                kind_label: match (is_view, t.table_type.to_ascii_uppercase().contains("MATERIALIZED")) {
-                    (true, true) => "Materialized View".into(),
-                    (true, false) => "View".into(),
-                    (false, _) => "Table".into(),
-                },
-                icon: if is_view { NavIconKind::ObjView } else { NavIconKind::ObjTable },
                 comment: t.comment.clone().unwrap_or_default(),
-                detail_sql_or_meta: String::new(),
+                ..ObjectDetailItem::table(db, schema, &t.name, &t.table_type)
             });
         }
     }
     items
 }
 
-/// The kind of an item of the object list, or `None` for entries that are not database
-/// objects, such as saved queries and backups.
+pub fn is_view_type(table_type: &str) -> bool {
+    table_type.eq_ignore_ascii_case("VIEW") || table_type.eq_ignore_ascii_case("MATERIALIZED VIEW")
+}
+
 impl ObjectDetailItem {
+    /// A table or view, from the type the engine reports for it.
+    pub fn table(database: &str, schema: &str, name: &str, table_type: &str) -> Self {
+        let is_view = is_view_type(table_type);
+        Self {
+            name: name.into(),
+            schema: if schema.is_empty() { database.into() } else { schema.into() },
+            kind_label: match (is_view, table_type.to_ascii_uppercase().contains("MATERIALIZED")) {
+                (true, true) => "Materialized View".into(),
+                (true, false) => "View".into(),
+                (false, _) => "Table".into(),
+            },
+            icon: if is_view { NavIconKind::ObjView } else { NavIconKind::ObjTable },
+            comment: String::new(),
+            detail_sql_or_meta: String::new(),
+        }
+    }
+
     pub fn is_table(&self) -> bool {
         object_type(self) == Some(DatabaseObjectType::Table)
     }
 }
 
+/// The kind of an item of the object list, or `None` for entries that are not database
+/// objects, such as saved queries and backups.
 fn object_type(item: &ObjectDetailItem) -> Option<DatabaseObjectType> {
     let kind = item.kind_label.to_ascii_uppercase();
     match kind.as_str() {
@@ -364,8 +420,8 @@ struct ObjectMenu {
     design: crate::features::UiFn1<ObjectDetailItem>,
     duplicate: crate::features::UiFn1<(ObjectDetailItem, bool)>,
     rename: crate::features::UiFn1<ObjectDetailItem>,
-    empty: crate::features::UiFn1<ObjectDetailItem>,
-    delete: crate::features::UiFn1<ObjectDetailItem>,
+    empty: crate::features::UiFn1<Vec<ObjectDetailItem>>,
+    delete: crate::features::UiFn1<Vec<ObjectDetailItem>>,
 }
 
 impl ObjectsBrowserCallbacks {
@@ -375,19 +431,48 @@ impl ObjectsBrowserCallbacks {
             design: self.on_design_object.clone(),
             duplicate: self.on_duplicate_table.clone(),
             rename: self.on_rename_object.clone(),
-            empty: self.on_empty_table.clone(),
-            delete: self.on_delete_object.clone(),
+            empty: self.on_empty_tables.clone(),
+            delete: self.on_delete_objects.clone(),
         }
     }
 }
 
+/// A menu command for all of `items`. It says how many there are when it is more than one.
+pub fn command_for_all(
+    verb: &str,
+    noun: &str,
+    items: &[ObjectDetailItem],
+    enabled: bool,
+    run: impl Fn(Vec<ObjectDetailItem>, &mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    let label = match items.len() {
+        0 | 1 if noun.is_empty() => format!("{verb}…"),
+        0 | 1 => format!("{verb} {noun}…"),
+        count => format!("{verb} {count} {}…", if noun.is_empty() { "Objects" } else { "Tables" }),
+    };
+    let items = items.to_vec();
+    PopupMenuItem::new(label)
+        .disabled(!enabled || items.is_empty())
+        .on_click(move |_, window, cx| run(items.clone(), window, cx))
+}
+
+/// Whether every one of `items` is a table that can be emptied.
+pub fn can_empty(db_type: DatabaseType, items: &[ObjectDetailItem]) -> bool {
+    !items.is_empty() && items.iter().all(|item| empty_table_sql(db_type, item).is_some())
+}
+
 fn object_menu(
     menu: PopupMenu,
-    item: Option<&ObjectDetailItem>,
+    items: &[ObjectDetailItem],
     db_type: Option<DatabaseType>,
     can_modify: bool,
     run: &ObjectMenu,
 ) -> PopupMenu {
+    // Everything but Empty and Delete works on one object.
+    let item = match items {
+        [item] => Some(item),
+        _ => None,
+    };
     let kind = item.and_then(object_type);
     let is_table = kind == Some(DatabaseObjectType::Table);
     let action = |label: &'static str, enabled: bool, run: &crate::features::UiFn1<ObjectDetailItem>| {
@@ -403,7 +488,8 @@ fn object_menu(
         std::rc::Rc::new(move |item, window, cx| run((item, with_data), window, cx))
     };
     let renames = can_modify && item.zip(db_type).is_some_and(|(it, db)| can_rename(db, it));
-    let empties = can_modify && item.zip(db_type).is_some_and(|(it, db)| empty_table_sql(db, it).is_some());
+    let empties = can_modify && db_type.is_some_and(|db| can_empty(db, items));
+    let (empty, delete) = (run.empty.clone(), run.delete.clone());
     menu.item(action("Open", true, &run.open))
         .item(action("Design Table", is_table, &run.design))
         .separator()
@@ -411,8 +497,8 @@ fn object_menu(
         .item(action("Duplicate Structure Only…", is_table && can_modify, &copy(false)))
         .item(action("Rename…", renames, &run.rename))
         .separator()
-        .item(action("Empty Table…", empties, &run.empty))
-        .item(action("Delete…", can_modify, &run.delete))
+        .item(command_for_all("Empty", "Table", items, empties, move |items, window, cx| empty(items, window, cx)))
+        .item(command_for_all("Delete", "", items, can_modify, move |items, window, cx| delete(items, window, cx)))
 }
 
 /// Whether a duplicate keeps keys, indexes and defaults. Other engines copy bare columns.
@@ -448,27 +534,42 @@ pub fn render_objects_browser(
         collect_category_objects(exp, props.category, props.active_database, &filter_txt)
     };
 
-    let selected_ix = props.selected.and_then(|key| key.find(&items));
-    let selected_item = selected_ix.map(|ix| items[ix].clone());
+    let order: Rc<Vec<ObjectKey>> = Rc::new(items.iter().map(ObjectKey::of).collect());
+    let is_selected: Vec<bool> = {
+        let selected: HashSet<&ObjectKey> = props.selected.iter().collect();
+        // The tree does not tell overloaded functions apart, so its key has no arguments.
+        let named = |key: &ObjectKey| ObjectKey { arguments: None, ..key.clone() };
+        order.iter().map(|key| selected.contains(key) || selected.contains(&named(key))).collect()
+    };
+    let selected_items: Rc<Vec<ObjectDetailItem>> = Rc::new(
+        items.iter().zip(&is_selected).filter(|(_, selected)| **selected).map(|(item, _)| item.clone()).collect(),
+    );
+    // Kept in the order of the clicks: a range starts from the first.
+    let selection: Rc<Vec<ObjectKey>> =
+        Rc::new(props.selected.iter().filter_map(|key| key.find(&items)).map(|ix| order[ix].clone()).collect());
+    let selected_item = match selected_items.as_slice() {
+        [item] => Some(item.clone()),
+        _ => None,
+    };
 
     let has_conn = props.connection.is_some();
     let can_modify = props.connection.is_some_and(|cfg| !cfg.read_only);
     let can_create_obj = has_conn && (props.category == ToolbarCategory::Query || can_modify);
     let sel_for_open = selected_item.clone();
     let sel_for_design = selected_item.clone();
-    let sel_for_del = selected_item.clone();
+    let sel_for_del = selected_items.clone();
     let db_type = props.connection.map(|cfg| cfg.db_type);
-    let menu_item = selected_item.clone();
+    let menu_items = selected_items.clone();
     let menu_cb = cb.menu();
     let more_actions = MenuButton::new(
         "obj-more-menu",
         IconButton::new("obj-more", IconName::Ellipsis, "More Actions").small().variant(ButtonVariant::Ghost),
-        move |menu, _, _| object_menu(menu, menu_item.as_ref(), db_type, can_modify, &menu_cb),
+        move |menu, _, _| object_menu(menu, &menu_items, db_type, can_modify, &menu_cb),
     );
 
     let on_open_for_tb = cb.on_open_object.clone();
     let on_design_for_tb = cb.on_design_object.clone();
-    let on_del_for_tb = cb.on_delete_object.clone();
+    let on_del_for_tb = cb.on_delete_objects.clone();
     let on_new = cb.on_new_object.clone();
     let on_ai = cb.on_ask_ai.clone();
     let on_imp = cb.on_import.clone();
@@ -551,7 +652,7 @@ pub fn render_objects_browser(
                         }),
                 ))
                 .child(disabled_dim(
-                    !has_conn || sel_for_del.is_none() || !can_modify,
+                    !has_conn || sel_for_del.is_empty() || !can_modify,
                     IconButton::new(
                         "obj-del",
                         IconName::Trash,
@@ -559,10 +660,10 @@ pub fn render_objects_browser(
                     )
                     .small()
                     .variant(ButtonVariant::Ghost)
-                    .disabled(!has_conn || sel_for_del.is_none() || !can_modify)
+                    .disabled(!has_conn || sel_for_del.is_empty() || !can_modify)
                     .on_click(move |_, w, cx| {
-                        if can_modify && let Some(it) = sel_for_del.clone() {
-                            on_del_for_tb(it, w, cx);
+                        if can_modify {
+                            on_del_for_tb(sel_for_del.to_vec(), w, cx);
                         }
                     }),
                 ))
@@ -768,7 +869,7 @@ pub fn render_objects_browser(
         list = list.child(div().py(px(36.0)).child(empty));
     } else {
         for (ix, item) in items.into_iter().enumerate() {
-            let is_sel = selected_ix == Some(ix);
+            let is_sel = is_selected[ix];
             let row_bg = if is_sel {
                 pal.object_row_selected
             } else if ix % 2 == 1 {
@@ -779,12 +880,14 @@ pub fn render_objects_browser(
             let fg_primary = if is_sel { pal.object_row_selected_fg } else { c.text };
             let fg_secondary = if is_sel { pal.object_row_selected_fg.with_alpha(0.88) } else { c.text_secondary };
 
-            let it_sel = item.clone();
             let it_open = item.clone();
-            let on_sel = cb.on_select_object.clone();
+            let on_sel = cb.on_select_objects.clone();
+            let (order, selection) = (order.clone(), selection.clone());
             let on_open = cb.on_open_object.clone();
-            let (it_menu, menu_cb) = (item.clone(), cb.menu());
-            let (it_right, on_right) = (item.clone(), cb.on_select_object.clone());
+            // A right-click inside the selection is about all of it, elsewhere about that row alone.
+            let menu_items = if is_sel { selected_items.clone() } else { Rc::new(vec![item.clone()]) };
+            let menu_cb = cb.menu();
+            let (key_right, on_right) = (order[ix].clone(), cb.on_select_objects.clone());
 
             list = list.child(
                 div()
@@ -798,8 +901,9 @@ pub fn render_objects_browser(
                     .bg(row_bg.hsla())
                     .when(!is_sel, |d| d.hover(move |s| s.bg(pal.hover_bg.with_alpha(0.55).hsla())))
                     .on_click(move |ev, w, cx| {
-                        on_sel(it_sel.clone(), w, cx);
-                        if ev.click_count() == 2 {
+                        let how = Pick::of(ev.modifiers(), cx);
+                        on_sel(how.apply(&selection, &order, &order[ix]), w, cx);
+                        if ev.click_count() == 2 && how == Pick::Only {
                             on_open(it_open.clone(), w, cx);
                         }
                     })
@@ -837,8 +941,10 @@ pub fn render_objects_browser(
                         div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
                         item.comment,
                     )))
-                    .on_mouse_down(MouseButton::Right, move |_, w, cx| on_right(it_right.clone(), w, cx))
-                    .context_menu(move |menu, _, _| object_menu(menu, Some(&it_menu), db_type, can_modify, &menu_cb)),
+                    .when(!is_sel, |row| {
+                        row.on_mouse_down(MouseButton::Right, move |_, w, cx| on_right(vec![key_right.clone()], w, cx))
+                    })
+                    .context_menu(move |menu, _, _| object_menu(menu, &menu_items, db_type, can_modify, &menu_cb)),
             );
         }
     }
@@ -880,6 +986,22 @@ mod tests {
         let views = collect_table_objects_from_scopes(&scopes, "billing", "", true);
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].name, "mrr_summary");
+    }
+
+    #[test]
+    fn clicks_select_one_object_several_or_a_range() {
+        let order = ["a", "b", "c", "d"];
+        let only = Pick::Only.apply(&["a", "b"], &order, &"c");
+        assert_eq!(only, ["c"]);
+        // The range starts from the first object, in either direction, and replaces an earlier range.
+        let range = Pick::Range.apply(&only, &order, &"a");
+        assert_eq!(range, ["c", "a", "b"]);
+        assert_eq!(Pick::Range.apply(&range, &order, &"d"), ["c", "d"]);
+        assert_eq!(Pick::Range.apply(&[], &order, &"d"), ["d"]);
+        assert_eq!(Pick::Toggle.apply(&["c", "d"], &order, &"a"), ["c", "d", "a"]);
+        assert_eq!(Pick::Toggle.apply(&["c", "d"], &order, &"c"), ["d"]);
+        // What a filter hides must not be deleted with the rest.
+        assert_eq!(Pick::Toggle.apply(&["hidden", "b"], &order, &"a"), ["b", "a"]);
     }
 
     #[test]

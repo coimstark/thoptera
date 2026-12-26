@@ -705,11 +705,11 @@ impl ThopteraWorkspace {
             if let Some((tables, functions)) = succeeded(fut.await, "The tables could not be loaded", cx) {
                 let functions = succeeded(functions, "The functions could not be loaded", cx);
                 let _ = in_own_window(&this, cx, |ws, _, cx| {
-                    if ws.selected_object.is_none()
+                    if ws.selected_objects.is_empty()
                         && let Some(first_tbl) = tables.first()
                     {
-                        ws.selected_object =
-                            Some(crate::features::objects::ObjectKey::new(&database, &schema, &first_tbl.name));
+                        ws.selected_objects =
+                            vec![crate::features::objects::ObjectKey::new(&database, &schema, &first_tbl.name)];
                     }
                     let exp = ws.explorers_by_conn.get(&conn_id).cloned().unwrap_or_else(|| ws.explorer.clone());
                     exp.update(cx, |exp, cx| {
