@@ -25,15 +25,16 @@ use thoptera_desktop::app::{
     apply_dml_statements, apply_grid_save, backup_sqlite_connection, begin_manual_tx, build_table_page_sql,
     change_objects, commit_manual_tx, compare_schemas, connect_connection, default_connection_config,
     deploy_schema_diff, duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql,
-    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_columns,
-    get_table_ddl, grants_sql, has_default_roles, import_sql_file, list_constraints, list_foreign_keys, list_indexes,
-    list_schemas, list_sql, list_tables, load_table_structure, load_transfer_columns, plan_import, redis_delete_key,
-    redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
-    run_backup_now, run_database_transfer, run_import, save_connection, session_result, session_sql,
-    start_backup_worker,
+    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config,
+    get_all_columns, get_columns, get_table_ddl, grants_sql, has_default_roles, import_sql_file, list_constraints,
+    list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables,
+    load_table_structure, load_transfer_columns, plan_import, redis_delete_key, redis_exec, redis_get, redis_scan,
+    redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
+    run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
+use thoptera_desktop::features::query::builder::{ColumnRef, JoinKind, QueryModel};
 use thoptera_desktop::features::schema::{
     IndexDraft, changed_index, checked_foreign_key, column_draft, foreign_key_groups, plan_column_changes,
     plan_table_changes, planned_existing, planned_index,
@@ -1403,6 +1404,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
         assert_keys_can_be_added_and_dropped(&state, &cfg, "postgres", "public").await;
         assert_checks_can_be_changed(&state, &cfg, "postgres", "public").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "postgres", "public").await;
+        assert_built_query_runs(&state, &cfg, "postgres", "public").await;
         assert_sessions_and_accounts(&state, &cfg, "postgres", "public").await;
 
         let plan = explain_sql(
@@ -2264,6 +2266,66 @@ async fn assert_related_objects_can_be_dropped(
     drop_all(&["drop_kept"]).await.expect("dropped");
 }
 
+/// The visual builder joins real tables along their keys, and the server accepts what it writes.
+async fn assert_built_query_runs(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, schema: &str) {
+    let setup = "CREATE TABLE qb_people (id INT PRIMARY KEY, name VARCHAR(40), boss INT, \
+                    FOREIGN KEY (boss) REFERENCES qb_people (id)); \
+                 CREATE TABLE qb_orders (id INT PRIMARY KEY, person INT, total DECIMAL(10,2), \
+                    FOREIGN KEY (person) REFERENCES qb_people (id)); \
+                 INSERT INTO qb_people VALUES (1, 'Ann', NULL), (2, 'O''Neil 5%', 1), (3, 'Cy', 1); \
+                 INSERT INTO qb_orders VALUES (1, 2, 10.50), (2, 2, 4.25), (3, 1, 7.00)";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, setup).await), None);
+    let place = || (state.clone(), cfg.id.clone(), database.to_string(), schema.to_string());
+    let (s, id, db, sc) = place();
+    let (columns, problems) = get_all_columns(s, id, db, sc).await.expect("columns");
+    assert!(problems.is_empty(), "{problems:?}");
+    let (s, id, db, sc) = place();
+    let (keys, _) = list_foreign_keys_for_database(s, id, db, sc).await.expect("keys");
+    let rows = |model: &QueryModel| {
+        let sql = model.sql().expect("a statement");
+        async move {
+            let results = run_all(state, cfg, database, &sql).await;
+            assert_eq!(failed_statement(&results), None, "{sql}");
+            results[0].result.rows.iter().map(|row| row.iter().map(cell_text).collect::<Vec<_>>()).collect::<Vec<_>>()
+        }
+    };
+
+    let mut model = QueryModel::new(cfg.db_type, schema.into());
+    let people = model.add_table("qb_people", columns["qb_people"].clone(), &keys);
+    let orders = model.add_table("qb_orders", columns["qb_orders"].clone(), &keys);
+    assert_eq!(model.joins.len(), 1, "joined along the key");
+    assert_eq!(rows(&model).await.len(), 3);
+    // The key points from orders to people: every person is wanted.
+    model.set_join_kind(0, JoinKind::Right);
+    let column = |table, column: &str| ColumnRef { table, column: column.into() };
+    model.add_field(column(people, "name"), true);
+    model.add_field(column(orders, "id"), true);
+    model.fields[0].descending = Some(false);
+    model.fields[1].aggregate = Some("COUNT");
+    model.fields[1].alias = "number of orders".into();
+    assert_eq!(rows(&model).await, [["Ann", "1"], ["Cy", "0"], ["O'Neil 5%", "2"]]);
+    model.fields[1].operator = Some(">=");
+    model.fields[1].value = "1".into();
+    model.fields[0].operator = Some("ENDS WITH");
+    model.fields[0].value = "l 5%".into();
+    assert_eq!(rows(&model).await, [["O'Neil 5%", "2"]]);
+
+    let mut model = QueryModel::new(cfg.db_type, schema.into());
+    model.add_table("qb_people", columns["qb_people"].clone(), &keys);
+    let boss = model.add_table("qb_people", columns["qb_people"].clone(), &keys);
+    model.distinct = true;
+    // The second copy refers to the first, so it shows those who have a boss.
+    model.set_shown(column(boss, "name"), true);
+    model.fields[0].descending = Some(false);
+    assert_eq!(rows(&model).await, [["Cy"], ["O'Neil 5%"]]);
+    let drop = "DROP TABLE qb_orders; DROP TABLE qb_people";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, drop).await), None);
+}
+
+fn cell_text(value: &serde_json::Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_string)
+}
+
 /// Server administration against a real server: every list loads, a session can be ended,
 /// accounts can be created, granted to and removed, and a failing statement is noticed.
 async fn assert_sessions_and_accounts(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, schema: &str) {
@@ -2456,6 +2518,7 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
+        assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });
@@ -2532,6 +2595,7 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_keys_can_be_added_and_dropped(&state, &cfg, "shop", "").await;
         assert_checks_can_be_changed(&state, &cfg, "shop", "").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
+        assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });

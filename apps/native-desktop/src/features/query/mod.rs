@@ -3,6 +3,7 @@ use std::sync::{Arc, RwLock};
 
 use dbx_core::db::QueryResult;
 use dbx_core::query::ExecuteMultiResult;
+use dbx_sql::query_execution_sql::supports_sql_query;
 use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{EditorState, InputState};
@@ -20,11 +21,14 @@ use crate::features::data_grid::{GridTableDelegate, InspectedCell};
 use crate::features::explorer::dialect_badge_name;
 use crate::theme::NavicatPalette;
 
+pub mod builder;
+pub mod builder_view;
 pub mod completion;
 pub mod format;
 pub mod history_drawer;
 pub mod plan;
 
+pub use builder_view::QueryBuilderState;
 pub use completion::{CompletionCatalog, SqlCompletionProvider};
 pub use format::{extract_statement_at_cursor, format_sql};
 pub use history_drawer::{HistoryDrawerCallbacks, QueryLibraryState, render_history_drawer};
@@ -62,6 +66,9 @@ pub struct QueryTabState {
     pub dirty: bool,
     pub inspected_cell: Option<InspectedCell>,
     pub details_search_input: Entity<InputState>,
+    /// Kept while hidden, so that going back to the text loses nothing.
+    pub builder: Option<Entity<QueryBuilderState>>,
+    pub builder_open: bool,
     _result_sub: Option<Subscription>,
 }
 
@@ -119,6 +126,8 @@ impl QueryTabState {
             dirty: false,
             inspected_cell: None,
             details_search_input,
+            builder: None,
+            builder_open: false,
             _result_sub: None,
         }
     }
@@ -338,6 +347,8 @@ pub struct QueryViewCallbacks {
     pub on_saved_save: crate::features::UiFn,
     pub on_saved_delete: crate::features::UiFn1<String>,
     pub on_inspect_toggle: crate::features::UiFn,
+    /// Reads the tables, columns and foreign keys the builder offers.
+    pub on_builder_load: crate::features::UiFn,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -490,6 +501,31 @@ pub fn render_query_workspace(
                 .child(
                     Button::new("q-format-btn", "Format").ghost().small().on_click(move |_, w, cx| on_format_tb(w, cx)),
                 )
+                .when(supports_sql_query(state.db_type), |d| {
+                    let query = query.clone();
+                    let on_load = callbacks.on_builder_load.clone();
+                    d.child(
+                        Button::new("q-builder-btn", "Builder")
+                            .small()
+                            .when_else(state.builder_open, |b| b.tonal(), |b| b.ghost())
+                            .disabled(state.connection_id.is_none())
+                            .on_click(move |_, window, cx| {
+                                let first = query.update(cx, |st, cx| {
+                                    st.builder_open = !st.builder_open;
+                                    cx.notify();
+                                    let (db_type, schema) = (st.db_type, st.schema.clone());
+                                    let first = st.builder.is_none();
+                                    st.builder.get_or_insert_with(|| {
+                                        cx.new(|cx| QueryBuilderState::new(db_type, schema, window, cx))
+                                    });
+                                    first
+                                });
+                                if first {
+                                    on_load(window, cx);
+                                }
+                            }),
+                    )
+                })
                 .when(supports_tx && !in_tx, |d| {
                     d.child(
                         Button::new("q-tx-begin", "Tx")
@@ -825,6 +861,16 @@ pub fn render_query_workspace(
         .child(sub_bar)
         .child(drawer_body);
 
+    let builder = state.builder.clone().filter(|_| state.builder_open);
+    let editor = state.editor.clone();
+    let body = match builder {
+        Some(builder) => builder_view::render_query_builder(query, &builder, callbacks.on_builder_load, cx),
+        None => v_resizable("query-vsplit")
+            .child(resizable_panel().child(div().size_full().child(CodeEditor::new(&editor))))
+            .child(resizable_panel().size(px(280.0)).child(drawer))
+            .into_any_element(),
+    };
+
     div()
         .id("query-workspace-root")
         .size_full()
@@ -832,13 +878,7 @@ pub fn render_query_workspace(
         .flex_col()
         .bg(pal.content_bg.hsla())
         .child(query_top_toolbar)
-        .child(
-            div().flex_1().min_h_0().child(
-                v_resizable("query-vsplit")
-                    .child(resizable_panel().child(div().size_full().child(CodeEditor::new(&state.editor))))
-                    .child(resizable_panel().size(px(280.0)).child(drawer)),
-            ),
-        )
+        .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
 
