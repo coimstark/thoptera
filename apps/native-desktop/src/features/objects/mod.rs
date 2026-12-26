@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use dbx_sql::db_admin_sql::{
@@ -12,14 +12,14 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
-    AnyElement, Entity, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Entity, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 
 use crate::components::toolbar::ClickCb;
 use crate::components::{NavIcon, NavIconKind, ToolbarCategory, disabled_dim};
-use crate::features::explorer::{ExplorerFamily, ExplorerState};
+use crate::features::explorer::{DraggedTables, ExplorerFamily, ExplorerState};
 use crate::theme::NavicatPalette;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -868,8 +868,26 @@ pub fn render_objects_browser(
         };
         list = list.child(div().py(px(36.0)).child(empty));
     } else {
+        // Only tables and views of a known database can be dragged. A drag is about one schema.
+        let source = props.connection.zip(props.active_database).filter(|(_, database)| {
+            !database.is_empty() && matches!(props.category, ToolbarCategory::Table | ToolbarCategory::View)
+        });
+        let mut selected_in: HashMap<String, Rc<Vec<String>>> = HashMap::new();
+        for item in selected_items.iter() {
+            Rc::make_mut(selected_in.entry(item.schema.clone()).or_default()).push(item.name.clone());
+        }
         for (ix, item) in items.into_iter().enumerate() {
             let is_sel = is_selected[ix];
+            let dragged = source.map(|(connection, database)| DraggedTables {
+                connection_id: connection.id.clone(),
+                database: database.into(),
+                schema: item.schema.clone(),
+                tables: selected_in
+                    .get(&item.schema)
+                    .filter(|_| is_sel)
+                    .cloned()
+                    .unwrap_or_else(|| Rc::new(vec![item.name.clone()])),
+            });
             let row_bg = if is_sel {
                 pal.object_row_selected
             } else if ix % 2 == 1 {
@@ -900,6 +918,10 @@ pub fn render_objects_browser(
                     .items_center()
                     .bg(row_bg.hsla())
                     .when(!is_sel, |d| d.hover(move |s| s.bg(pal.hover_bg.with_alpha(0.55).hsla())))
+                    .debug_selector(|| format!("object-{}", item.name))
+                    .when_some(dragged, |d, dragged| {
+                        d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    })
                     .on_click(move |ev, w, cx| {
                         let how = Pick::of(ev.modifiers(), cx);
                         on_sel(how.apply(&selection, &order, &order[ix]), w, cx);

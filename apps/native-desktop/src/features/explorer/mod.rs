@@ -652,7 +652,7 @@ pub struct DraggedTables {
     pub connection_id: String,
     pub database: String,
     pub schema: String,
-    pub tables: Vec<String>,
+    pub tables: Rc<Vec<String>>,
 }
 
 impl Render for DraggedTables {
@@ -1305,7 +1305,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         connection_id: active_id.clone(),
                                         database: database.clone(),
                                         schema: schema.clone(),
-                                        tables,
+                                        tables: Rc::new(tables),
                                     };
                                     let (rows_click, exp_right) = (rows.clone(), exp_c.clone());
                                     let (id_right, on_right) = (id.clone(), cb_sel_obj.clone());

@@ -184,4 +184,4 @@ With SDK 0.4.0 and the external driver, on macOS:
 3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
 4. After the SDK is on crates.io: replace the Git dependency with the version, in both lock files.
 5. Start the packages on each system. Building them is not a proof that they run.
-6. Dragging out of the Objects list; Oracle roles.
+6. Oracle roles.
