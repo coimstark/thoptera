@@ -94,53 +94,75 @@ pub fn build_structured_where_clause(
             }
             continue;
         }
-        let Some(column_name) = columns.get(*col_ix).cloned() else { continue };
-        let mode = match op {
-            "IS NULL" => DataGridContextFilterMode::IsNull,
-            "IS NOT NULL" => DataGridContextFilterMode::IsNotNull,
-            "CONTAINS" => DataGridContextFilterMode::Like,
-            "STARTS WITH" => DataGridContextFilterMode::BeginsWith,
-            "ENDS WITH" => DataGridContextFilterMode::EndsWith,
-            "IN" => DataGridContextFilterMode::In,
-            "!=" => DataGridContextFilterMode::NotEquals,
-            ">" => DataGridContextFilterMode::GreaterThan,
-            ">=" => DataGridContextFilterMode::GreaterThanOrEqual,
-            "<" => DataGridContextFilterMode::LessThan,
-            "<=" => DataGridContextFilterMode::LessThanOrEqual,
-            _ => DataGridContextFilterMode::Equals,
-        };
-        if text.is_empty() && !matches!(mode, DataGridContextFilterMode::IsNull | DataGridContextFilterMode::IsNotNull)
-        {
-            continue;
-        }
-        let info = column_info.iter().find(|c| c.name == column_name).cloned();
-        let boolean = info.as_ref().is_some_and(|c| is_boolean_sql_type(&c.data_type));
-        let typed = |text: &str| {
-            let value = serde_json::Value::String(text.to_string());
-            match boolean_value(&value) {
-                Some(flag) if boolean => serde_json::Value::Bool(flag),
-                _ => value,
-            }
-        };
-        let values = if matches!(mode, DataGridContextFilterMode::In) {
-            text.split(',').map(str::trim).filter(|v| !v.is_empty()).map(typed).collect()
-        } else {
-            Vec::new()
-        };
-        if let Some(condition) = build_data_grid_context_filter_condition(DataGridContextFilterConditionOptions {
-            database_type: Some(db_type),
-            identifier_quote: None,
-            column_name,
-            mode,
-            value: typed(text),
-            values,
-            end_value: None,
-            column_info: info,
-        }) {
-            parts.push(condition);
-        }
+        let Some(name) = columns.get(*col_ix) else { continue };
+        let info = column_info.iter().find(|c| c.name == *name);
+        parts.extend(filter_condition(db_type, name, info, op, text));
     }
     parts.join(" AND ")
+}
+
+/// One condition of `FILTER_OPERATORS`, or `None` while its value is missing.
+pub fn filter_condition(
+    db_type: DatabaseType,
+    column_name: &str,
+    info: Option<&DataGridColumnInfo>,
+    operator: &str,
+    text: &str,
+) -> Option<String> {
+    let text = text.trim();
+    let mode = match operator {
+        "IS NULL" => DataGridContextFilterMode::IsNull,
+        "IS NOT NULL" => DataGridContextFilterMode::IsNotNull,
+        "CONTAINS" => DataGridContextFilterMode::Like,
+        "STARTS WITH" => DataGridContextFilterMode::BeginsWith,
+        "ENDS WITH" => DataGridContextFilterMode::EndsWith,
+        "IN" => DataGridContextFilterMode::In,
+        "!=" => DataGridContextFilterMode::NotEquals,
+        ">" => DataGridContextFilterMode::GreaterThan,
+        ">=" => DataGridContextFilterMode::GreaterThanOrEqual,
+        "<" => DataGridContextFilterMode::LessThan,
+        "<=" => DataGridContextFilterMode::LessThanOrEqual,
+        _ => DataGridContextFilterMode::Equals,
+    };
+    if text.is_empty() && !matches!(mode, DataGridContextFilterMode::IsNull | DataGridContextFilterMode::IsNotNull) {
+        return None;
+    }
+    let boolean = info.is_some_and(|c| is_boolean_sql_type(&c.data_type));
+    let typed = |text: &str| {
+        let value = serde_json::Value::String(text.to_string());
+        match boolean_value(&value) {
+            Some(flag) if boolean => serde_json::Value::Bool(flag),
+            _ => value,
+        }
+    };
+    let values = if matches!(mode, DataGridContextFilterMode::In) {
+        text.split(',').map(str::trim).filter(|v| !v.is_empty()).map(typed).collect()
+    } else {
+        Vec::new()
+    };
+    build_data_grid_context_filter_condition(DataGridContextFilterConditionOptions {
+        database_type: Some(db_type),
+        identifier_quote: None,
+        column_name: column_name.to_string(),
+        mode,
+        value: typed(text),
+        values,
+        end_value: None,
+        column_info: info.cloned(),
+    })
+}
+
+/// What the engine's statement builders need to know of a column.
+pub fn grid_column(column: &dbx_core::db::ColumnInfo) -> DataGridColumnInfo {
+    DataGridColumnInfo {
+        name: column.name.clone(),
+        data_type: column.data_type.clone(),
+        is_nullable: column.is_nullable,
+        is_primary_key: column.is_primary_key,
+        column_default: column.column_default.clone(),
+        extra: column.extra.clone(),
+        collation: column.collation.clone(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1125,20 +1147,7 @@ impl DataGridViewState {
     }
 
     fn grid_column_info(&self) -> Vec<DataGridColumnInfo> {
-        self.column_metadata
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .map(|c| DataGridColumnInfo {
-                name: c.name.clone(),
-                data_type: c.data_type.clone(),
-                is_nullable: c.is_nullable,
-                is_primary_key: c.is_primary_key,
-                column_default: c.column_default.clone(),
-                extra: c.extra.clone(),
-                collation: c.collation.clone(),
-            })
-            .collect()
+        self.column_metadata.as_deref().unwrap_or(&[]).iter().map(grid_column).collect()
     }
 
     fn primary_key_names(&self) -> Vec<String> {

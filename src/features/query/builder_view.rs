@@ -1,0 +1,785 @@
+//! The visual query builder: tables on a canvas, their joins, the criteria and the statement.
+
+use std::collections::{BTreeMap, HashMap};
+
+use dbx_core::db::{ColumnInfo, ForeignKeyInfo};
+use dbx_types::models::connection::DatabaseType;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    PathBuilder, Render, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, uniform_list,
+};
+use prism_ui::prelude::*;
+
+use super::QueryTabState;
+use super::builder::{AGGREGATES, BuilderTable, ColumnRef, Field, JoinKind, QueryModel, needs_value};
+use crate::components::{NavIcon, NavIconKind};
+use crate::features::UiFn;
+use crate::features::data_grid::FILTER_OPERATORS;
+use crate::theme::NavicatPalette;
+
+const CARD_W: f32 = 210.0;
+const HEADER_H: f32 = 26.0;
+const ROW_H: f32 = 22.0;
+
+pub struct BuilderCatalog {
+    pub schemas: Vec<String>,
+    pub schema: String,
+    pub columns: HashMap<String, Vec<ColumnInfo>>,
+    pub keys: HashMap<String, Vec<ForeignKeyInfo>>,
+    pub problem: Option<String>,
+}
+
+struct FieldInputs {
+    alias: Entity<InputState>,
+    value: Entity<InputState>,
+    _subs: [Subscription; 2],
+}
+
+/// What the mouse button holds on the canvas.
+enum Drag {
+    /// A table, and where in its header it was taken.
+    Table(u32, f32, f32),
+    Canvas(f32, f32),
+}
+
+pub struct QueryBuilderState {
+    pub model: QueryModel,
+    schemas: Vec<String>,
+    catalog: BTreeMap<String, Vec<ColumnInfo>>,
+    keys: HashMap<String, Vec<ForeignKeyInfo>>,
+    loading: bool,
+    error: Option<String>,
+    load_seq: u64,
+    pan: (f32, f32),
+    drag: Option<Drag>,
+    filter: Entity<InputState>,
+    inputs: HashMap<u32, FieldInputs>,
+    _filter_sub: Subscription,
+}
+
+impl QueryBuilderState {
+    pub fn new(db_type: DatabaseType, schema: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let _filter_sub = cx.subscribe(&filter, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        Self {
+            model: QueryModel::new(db_type, schema),
+            schemas: Vec::new(),
+            catalog: BTreeMap::new(),
+            keys: HashMap::new(),
+            loading: false,
+            error: None,
+            load_seq: 0,
+            pan: (0.0, 0.0),
+            drag: None,
+            filter,
+            inputs: HashMap::new(),
+            _filter_sub,
+        }
+    }
+
+    /// The number of this load, and the schema to read.
+    pub fn begin_loading(&mut self, cx: &mut Context<Self>) -> (u64, String) {
+        self.load_seq += 1;
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        (self.load_seq, self.model.schema.clone())
+    }
+
+    /// Takes over what was read, unless a later load has begun.
+    pub fn loaded(&mut self, seq: u64, catalog: Result<BuilderCatalog, String>, cx: &mut Context<Self>) {
+        if seq != self.load_seq {
+            return;
+        }
+        self.loading = false;
+        match catalog {
+            Ok(catalog) => {
+                self.model.schema = catalog.schema;
+                self.schemas = catalog.schemas;
+                self.catalog = catalog.columns.into_iter().collect();
+                self.keys = catalog.keys;
+                self.error = catalog.problem;
+            }
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    pub fn add_table(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(columns) = self.catalog.get(name) {
+            self.model.add_table(name, columns.clone(), &self.keys);
+            cx.notify();
+        }
+    }
+
+    /// Every line of the criteria has its two text fields, however it was added.
+    fn change(&mut self, window: &mut Window, cx: &mut Context<Self>, change: impl FnOnce(&mut QueryModel)) {
+        change(&mut self.model);
+        let model = &self.model;
+        self.inputs.retain(|id, _| model.fields.iter().any(|field| field.id == *id));
+        for Field { id, .. } in &model.fields {
+            let id = *id;
+            self.inputs.entry(id).or_insert_with(|| {
+                let alias = cx.new(|cx| InputState::new(window, cx).placeholder("Alias"));
+                let value = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
+                let follow = |input: &Entity<InputState>, cx: &mut Context<Self>, set: fn(&mut Field, String)| {
+                    cx.subscribe(input, move |this, input, event, cx| {
+                        if matches!(event, InputEvent::Change)
+                            && let Some(field) = this.model.fields.iter_mut().find(|field| field.id == id)
+                        {
+                            set(field, input.read(cx).value().to_string());
+                            cx.notify();
+                        }
+                    })
+                };
+                let _subs = [
+                    follow(&alias, cx, |field, text| field.alias = text),
+                    follow(&value, cx, |field, text| field.value = text),
+                ];
+                FieldInputs { alias, value, _subs }
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn set_shown(&mut self, column: ColumnRef, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(window, cx, |model| model.set_shown(column, shown));
+    }
+
+    fn change_field(&mut self, id: u32, cx: &mut Context<Self>, change: impl FnOnce(&mut Field)) {
+        if let Some(field) = self.model.fields.iter_mut().find(|field| field.id == id) {
+            change(field);
+            cx.notify();
+        }
+    }
+}
+
+/// The column under the pointer while a join is drawn.
+#[derive(Clone)]
+struct DraggedColumn {
+    column: ColumnRef,
+    label: SharedString,
+}
+
+impl Render for DraggedColumn {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = *cx.prism().colors();
+        div()
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(4.0))
+            .bg(c.surface.hsla())
+            .border_1()
+            .border_color(c.separator.hsla())
+            .child(Text::caption(self.label.clone()))
+    }
+}
+
+pub fn render_query_builder(
+    query: &Entity<QueryTabState>,
+    builder: &Entity<QueryBuilderState>,
+    on_load: UiFn,
+    cx: &mut App,
+) -> AnyElement {
+    let error = builder.read(cx).error.clone();
+    let tables = render_table_list(builder, on_load, cx);
+    let canvas = render_canvas(builder, cx);
+    let criteria = render_criteria(builder, cx);
+    let statement = render_statement(query, builder, cx);
+    div()
+        .id("query-builder")
+        .size_full()
+        .flex()
+        .flex_col()
+        .when_some(error, |d, error| d.child(div().p(px(4.0)).child(Banner::new(Status::Danger, error))))
+        .child(
+            div().flex_1().min_h_0().child(
+                v_resizable("qb-rows")
+                    .child(
+                        resizable_panel().child(
+                            h_resizable("qb-top")
+                                .child(resizable_panel().size(px(200.0)).child(tables))
+                                .child(resizable_panel().child(canvas)),
+                        ),
+                    )
+                    .child(
+                        resizable_panel().size(px(240.0)).child(
+                            h_resizable("qb-bottom")
+                                .child(resizable_panel().child(criteria))
+                                .child(resizable_panel().size(px(280.0)).child(statement)),
+                        ),
+                    ),
+            ),
+        )
+        .into_any_element()
+}
+
+fn render_table_list(builder: &Entity<QueryBuilderState>, on_load: UiFn, cx: &mut App) -> AnyElement {
+    let c = *cx.prism().colors();
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+    let st = builder.read(cx);
+    let filter = st.filter.read(cx).value().trim().to_lowercase();
+    let names: Vec<String> =
+        st.catalog.keys().filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter)).cloned().collect();
+    let empty = if st.loading {
+        Some("Loading…")
+    } else if names.is_empty() {
+        Some("No tables")
+    } else {
+        None
+    };
+    let schema_menu = (st.schemas.len() > 1).then(|| {
+        let schemas = st.schemas.clone();
+        let builder = builder.clone();
+        let on_load = on_load.clone();
+        MenuButton::new(
+            "qb-schema-menu",
+            // The tables of a query come from one schema.
+            Button::new("qb-schema", st.model.schema.clone()).tonal().small().disabled(!st.model.tables.is_empty()),
+            move |mut menu, _, _| {
+                for schema in &schemas {
+                    let (builder, on_load, schema) = (builder.clone(), on_load.clone(), schema.clone());
+                    menu = menu.item(PopupMenuItem::new(schema.clone()).on_click(move |_, window, cx| {
+                        builder.update(cx, |st, _| st.model.schema = schema.clone());
+                        on_load(window, cx);
+                    }));
+                }
+                menu
+            },
+        )
+    });
+    let filter_input = control_sized(Input::new(&st.filter).cleanable(true), ControlSize::Small, cx);
+    let count = names.len();
+    let add_to = builder.clone();
+    let list = uniform_list("qb-tables", count, move |range, _, _| {
+        range
+            .map(|ix| {
+                let name = names[ix].clone();
+                let builder = add_to.clone();
+                div()
+                    .id(("qb-table", ix))
+                    .h(px(ROW_H))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .hover(|s| s.bg(pal.hover_bg.hsla()))
+                    .child(NavIcon::new(NavIconKind::ObjTable).size(13.0))
+                    .child(Text::caption(name.clone()).truncate())
+                    .on_click(move |event, _, cx| {
+                        if event.click_count() == 2 {
+                            builder.update(cx, |st, cx| st.add_table(&name, cx));
+                        }
+                    })
+            })
+            .collect::<Vec<_>>()
+    })
+    .size_full();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(pal.info_pane_bg.hsla())
+        .child(
+            div()
+                .p(px(6.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div().flex().items_center().gap(px(4.0)).child(div().flex_1().min_w_0().child(filter_input)).child(
+                        IconButton::new("qb-reload", IconName::RefreshCw, "Read the tables again")
+                            .small()
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(move |_, window, cx| on_load(window, cx)),
+                    ),
+                )
+                .children(schema_menu),
+        )
+        .child(match empty {
+            Some(text) => div().p(px(8.0)).child(Text::caption(text).tone(Tone::Secondary)).into_any_element(),
+            None => div().flex_1().min_h_0().child(list).into_any_element(),
+        })
+        .into_any_element()
+}
+
+/// Where a join meets the card, from the card's top.
+fn column_y(table: &BuilderTable, column: &str) -> f32 {
+    match table.columns.iter().position(|known| known.name == column) {
+        Some(ix) => HEADER_H + (ix as f32 + 0.5) * ROW_H,
+        None => HEADER_H * 0.5,
+    }
+}
+
+fn render_canvas(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElement {
+    let c = *cx.prism().colors();
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+    let st = builder.read(cx);
+    let (pan_x, pan_y) = st.pan;
+    if st.model.tables.is_empty() {
+        return div()
+            .size_full()
+            .bg(pal.content_bg.hsla())
+            .child(
+                EmptyState::new(IconName::Table, "No tables in the query")
+                    .message("Double-click a table to add it. Drag a column onto another to join them."),
+            )
+            .into_any_element();
+    }
+
+    let model = st.model.clone();
+    let line = c.text_secondary;
+    let joins = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            for join in &model.joins {
+                let (Some(from), Some(to)) = (model.table(join.from.table), model.table(join.to.table)) else {
+                    continue;
+                };
+                // Each end leaves on the side that faces the other table.
+                let (from_side, to_side) = if from.x >= to.x { (0.0, 1.0) } else { (1.0, 0.0) };
+                let at = |table: &BuilderTable, side: f32, column: &str| {
+                    point(
+                        bounds.origin.x + px(pan_x + table.x + side * CARD_W),
+                        bounds.origin.y + px(pan_y + table.y + column_y(table, column)),
+                    )
+                };
+                let (start, end) = (at(from, from_side, &join.from.column), at(to, to_side, &join.to.column));
+                let bend = |side: f32| px(if side > 0.5 { 48.0 } else { -48.0 });
+                let mut path = PathBuilder::stroke(px(1.5));
+                path.move_to(start);
+                path.cubic_bezier_to(
+                    end,
+                    point(start.x + bend(from_side), start.y),
+                    point(end.x + bend(to_side), end.y),
+                );
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, line.hsla());
+                }
+            }
+        },
+    )
+    .size_full();
+
+    let mut cards = div().absolute().inset_0();
+    for table in &st.model.tables {
+        cards = cards.child(render_card(builder, table, &st.model, (pan_x, pan_y), &pal));
+    }
+
+    let (down, moved, up, wheel) = (builder.clone(), builder.clone(), builder.clone(), builder.clone());
+    div()
+        .id("qb-canvas")
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .bg(pal.content_bg.hsla())
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let at = event.position;
+            down.update(cx, |st, _| st.drag = Some(Drag::Canvas(at.x.as_f32(), at.y.as_f32())));
+        })
+        .on_mouse_move(move |event, _, cx| {
+            let (x, y) = (event.position.x.as_f32(), event.position.y.as_f32());
+            // Released outside the canvas.
+            let held = event.pressed_button == Some(MouseButton::Left);
+            moved.update(cx, |st, cx| match st.drag {
+                None => {}
+                Some(_) if !held => st.drag = None,
+                Some(Drag::Table(id, dx, dy)) => {
+                    if let Some(table) = st.model.tables.iter_mut().find(|table| table.id == id) {
+                        (table.x, table.y) = (x - dx, y - dy);
+                        cx.notify();
+                    }
+                }
+                Some(Drag::Canvas(from_x, from_y)) => {
+                    st.pan.0 += x - from_x;
+                    st.pan.1 += y - from_y;
+                    st.drag = Some(Drag::Canvas(x, y));
+                    cx.notify();
+                }
+            });
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| up.update(cx, |st, _| st.drag = None))
+        .on_scroll(move |event: &ScrollEvent, _, cx| {
+            let delta = event.delta.pixel_delta(px(20.0));
+            wheel.update(cx, |st, cx| {
+                st.pan.0 += delta.x.as_f32();
+                st.pan.1 += delta.y.as_f32();
+                cx.notify();
+            });
+        })
+        .child(joins)
+        .child(cards)
+        .into_any_element()
+}
+
+fn render_card(
+    builder: &Entity<QueryBuilderState>,
+    table: &BuilderTable,
+    model: &QueryModel,
+    pan: (f32, f32),
+    pal: &NavicatPalette,
+) -> AnyElement {
+    let id = table.id;
+    let hover = pal.hover_bg;
+    let target = pal.object_row_selected;
+    let rows = table.columns.iter().enumerate().map(|(ix, column)| {
+        let at = ColumnRef { table: id, column: column.name.clone() };
+        let row = u64::from(id) << 32 | ix as u64;
+        let label = SharedString::from(format!("{}.{}", table.label(), column.name));
+        let (shown, dropped) = (at.clone(), at.clone());
+        let (show, join) = (builder.clone(), builder.clone());
+        div()
+            .id(("qb-column", row))
+            .h(px(ROW_H))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .hover(move |s| s.bg(hover.hsla()))
+            .drag_over::<DraggedColumn>(move |s, _, _, _| s.bg(target.with_alpha(0.35).hsla()))
+            .on_drag(DraggedColumn { column: at.clone(), label: label.clone() }, |drag, _, _, cx| {
+                cx.new(|_| drag.clone())
+            })
+            .on_drop::<DraggedColumn>(move |drag, _, cx| {
+                join.update(cx, |st, cx| {
+                    st.model.add_join(drag.column.clone(), dropped.clone());
+                    cx.notify();
+                });
+            })
+            .child(
+                Checkbox::new(("qb-show", row))
+                    .checked(model.shows(&at))
+                    .accessibility_label(format!("Show {label}"))
+                    .on_change(move |on, window, cx| {
+                        show.update(cx, |st, cx| st.set_shown(shown.clone(), on, window, cx));
+                    }),
+            )
+            .when(column.is_primary_key, |d| d.child(NavIcon::new(NavIconKind::PrimaryKey).size(12.0)))
+            .child(div().flex_1().min_w_0().child(Text::caption(column.name.clone()).truncate()))
+            .child(
+                div()
+                    .max_w(px(80.0))
+                    .child(Text::caption(column.data_type.to_lowercase()).tone(Tone::Tertiary).truncate()),
+            )
+    });
+    let (grab, remove) = (builder.clone(), builder.clone());
+    let title = match &table.alias {
+        Some(alias) => format!("{alias} ({})", table.name),
+        None => table.name.clone(),
+    };
+    div()
+        .id(("qb-card", id as usize))
+        .absolute()
+        .left(px(pan.0 + table.x))
+        .top(px(pan.1 + table.y))
+        .w(px(CARD_W))
+        .rounded(px(4.0))
+        .overflow_hidden()
+        .bg(pal.content_bg.hsla())
+        .border_1()
+        .border_color(pal.separator.hsla())
+        // Keeps a press from the canvas and from a card below. The canvas still needs the moves and the
+        // release over a card.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .id(("qb-card-header", id as usize))
+                .h(px(HEADER_H))
+                .pl(px(8.0))
+                .pr(px(2.0))
+                .flex()
+                .items_center()
+                .cursor_grab()
+                .bg(pal.toolbar_bg.hsla())
+                .border_b_1()
+                .border_color(pal.separator.hsla())
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    let at = event.position;
+                    grab.update(cx, |st, _| {
+                        if let Some(table) = st.model.table(id) {
+                            st.drag = Some(Drag::Table(id, at.x.as_f32() - table.x, at.y.as_f32() - table.y));
+                        }
+                    });
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Text::caption(title.clone()).weight(prism_ui::tokens::Weight::SEMIBOLD).truncate()),
+                )
+                .child(
+                    IconButton::new(("qb-remove", id as usize), IconName::X, format!("Remove {title}"))
+                        .small()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, window, cx| {
+                            remove.update(cx, |st, cx| st.change(window, cx, |model| model.remove_table(id)));
+                        }),
+                ),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+/// A menu that sets something of one line of the criteria.
+fn field_menu<T: Clone + 'static>(
+    name: &'static str,
+    id: u32,
+    label: String,
+    choices: Vec<(&'static str, T)>,
+    builder: &Entity<QueryBuilderState>,
+    set: fn(&mut Field, T),
+) -> MenuButton {
+    let builder = builder.clone();
+    let button = SharedString::from(format!("{name}-{id}"));
+    MenuButton::new((name, id as usize), Button::new(button, label).ghost().small(), move |mut menu, _, _| {
+        for (label, choice) in choices.clone() {
+            let builder = builder.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                builder.update(cx, |st, cx| st.change_field(id, cx, |field| set(field, choice.clone())));
+            }));
+        }
+        menu
+    })
+}
+
+fn render_criteria(builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElement {
+    let c = *cx.prism().colors();
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+    let st = builder.read(cx);
+    let name = |column: &ColumnRef| {
+        let table = st.model.table(column.table).map(BuilderTable::label).unwrap_or_default();
+        format!("{table}.{}", column.column)
+    };
+    let cell = |width: f32| div().w(px(width)).flex_shrink_0();
+    let line = || div().flex().items_center().gap(px(4.0)).px(px(8.0)).min_h(px(28.0));
+
+    let joins = st.model.joins.iter().enumerate().map(|(ix, join)| {
+        let (kinds, remove) = (builder.clone(), builder.clone());
+        line()
+            .child(Text::caption(name(&join.from)))
+            .child(MenuButton::new(
+                ("qb-join-kind", ix),
+                Button::new(("qb-join-kind-btn", ix), join.kind.sql()).ghost().small(),
+                move |mut menu, _, _| {
+                    for kind in JoinKind::ALL {
+                        let builder = kinds.clone();
+                        menu = menu.item(PopupMenuItem::new(kind.sql()).on_click(move |_, _, cx| {
+                            builder.update(cx, |st, cx| {
+                                st.model.set_join_kind(ix, kind);
+                                cx.notify();
+                            });
+                        }));
+                    }
+                    menu
+                },
+            ))
+            .child(Text::caption(name(&join.to)))
+            .child(
+                IconButton::new(("qb-join-remove", ix), IconName::X, "Remove join")
+                    .small()
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
+                        remove.update(cx, |st, cx| {
+                            st.model.joins.remove(ix);
+                            cx.notify();
+                        });
+                    }),
+            )
+    });
+
+    let fields = st.model.fields.iter().filter_map(|field| {
+        let id = field.id;
+        let inputs = st.inputs.get(&id)?;
+        let (show, up, copy, remove) = (builder.clone(), builder.clone(), builder.clone(), builder.clone());
+        let functions = std::iter::once(("No function", None)).chain(AGGREGATES.map(|name| (name, Some(name))));
+        let operators = FILTER_OPERATORS.iter().filter(|name| **name != "RAW SQL").map(|name| (*name, Some(*name)));
+        let operators = std::iter::once(("No condition", None)).chain(operators);
+        let sorts = vec![("Not sorted", None), ("Ascending", Some(false)), ("Descending", Some(true))];
+        let sort = sorts.iter().find(|(_, way)| *way == field.descending).map_or("", |(label, _)| *label);
+        let column = field.column.clone();
+        Some(
+            line()
+                .child(
+                    cell(22.0).child(
+                        Checkbox::new(("qb-output", id as usize))
+                            .checked(field.output)
+                            .accessibility_label(format!("Show {}", name(&field.column)))
+                            .on_change(move |on, _, cx| {
+                                show.update(cx, |st, cx| st.change_field(id, cx, |field| field.output = on));
+                            }),
+                    ),
+                )
+                .child(cell(140.0).child(Text::caption(name(&field.column)).truncate()))
+                .child(cell(90.0).child(control_sized(
+                    Input::new(&inputs.alias).disabled(!field.output),
+                    ControlSize::Small,
+                    cx,
+                )))
+                .child(cell(104.0).child(field_menu(
+                    "qb-function",
+                    id,
+                    field.aggregate.unwrap_or("No function").into(),
+                    functions.collect(),
+                    builder,
+                    |field, function| field.aggregate = function,
+                )))
+                .child(cell(82.0).child(field_menu("qb-sort", id, sort.into(), sorts, builder, |field, way| {
+                    field.descending = way;
+                })))
+                .child(cell(100.0).child(field_menu(
+                    "qb-operator",
+                    id,
+                    field.operator.unwrap_or("No condition").into(),
+                    operators.collect(),
+                    builder,
+                    |field, operator| field.operator = operator,
+                )))
+                .child(div().flex_1().min_w(px(90.0)).child(control_sized(
+                    Input::new(&inputs.value).disabled(!field.operator.is_some_and(needs_value)),
+                    ControlSize::Small,
+                    cx,
+                )))
+                .child(
+                    IconButton::new(("qb-up", id as usize), IconName::ArrowUp, "Move up")
+                        .small()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, _, cx| {
+                            up.update(cx, |st, cx| {
+                                st.model.move_up(id);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    IconButton::new(("qb-again", id as usize), IconName::Plus, "Add a line for the same column")
+                        .small()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, window, cx| {
+                            copy.update(cx, |st, cx| {
+                                st.change(window, cx, |model| _ = model.add_field(column.clone(), false));
+                            });
+                        }),
+                )
+                .child(
+                    IconButton::new(("qb-drop", id as usize), IconName::Minus, "Remove line")
+                        .small()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, window, cx| {
+                            remove.update(cx, |st, cx| {
+                                st.change(window, cx, |model| model.fields.retain(|field| field.id != id));
+                            });
+                        }),
+                ),
+        )
+    });
+    let fields: Vec<_> = fields.collect();
+    let hint = fields.is_empty().then(|| {
+        line().child(
+            Text::caption("Tick columns to show, sort or compare them. Without any, all are shown.")
+                .tone(Tone::Secondary),
+        )
+    });
+
+    let (distinct, any) = (builder.clone(), builder.clone());
+    div()
+        .id("qb-criteria")
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(pal.content_bg.hsla())
+        .child(
+            line()
+                .flex_shrink_0()
+                .gap(px(12.0))
+                .bg(pal.toolbar_bg.hsla())
+                .border_b_1()
+                .border_color(pal.separator.hsla())
+                .child(Checkbox::new("qb-distinct").label("Different rows only").checked(st.model.distinct).on_change(
+                    move |on, _, cx| {
+                        distinct.update(cx, |st, cx| {
+                            st.model.distinct = on;
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(
+                    SegmentedControl::new("qb-match")
+                        .size(ControlSize::Small)
+                        .options(["Match all conditions", "Match any"])
+                        .selected(usize::from(st.model.match_any))
+                        .on_select(move |ix, _, cx| {
+                            any.update(cx, |st, cx| {
+                                st.model.match_any = ix == 1;
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .id("qb-lines")
+                .flex_1()
+                .min_h_0()
+                .overflow_scroll()
+                .py(px(4.0))
+                .children(joins)
+                .children(hint)
+                .children(fields),
+        )
+        .into_any_element()
+}
+
+fn render_statement(query: &Entity<QueryTabState>, builder: &Entity<QueryBuilderState>, cx: &mut App) -> AnyElement {
+    let c = *cx.prism().colors();
+    let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+    let mono = cx.prism().mono_font();
+    let size = cx.prism().tokens().typography.mono.size;
+    let (sql, complete) = match builder.read(cx).model.sql() {
+        Ok(sql) => (sql, true),
+        Err(missing) => (missing, false),
+    };
+    let query = query.clone();
+    let text = sql.clone();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(pal.content_bg.hsla())
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .px(px(8.0))
+                .min_h(px(28.0))
+                .bg(pal.toolbar_bg.hsla())
+                .border_b_1()
+                .border_color(pal.separator.hsla())
+                .child(Text::caption("Statement").tone(Tone::Secondary))
+                .child(Button::new("qb-insert", "Insert into Editor").primary().small().disabled(!complete).on_click(
+                    move |_, window, cx| {
+                        query.update(cx, |st, cx| {
+                            st.editor.update(cx, |editor, cx| editor.insert(text.clone(), window, cx));
+                            st.dirty = true;
+                            st.builder_open = false;
+                            cx.notify();
+                        });
+                    },
+                )),
+        )
+        .child(div().id("qb-statement").flex_1().min_h_0().overflow_scroll().p(px(8.0)).child(if complete {
+            audited_text(div().font_family(mono).text_size(px(size)).text_color(c.text.hsla()), sql).into_any_element()
+        } else {
+            Text::caption(sql).tone(Tone::Secondary).into_any_element()
+        }))
+        .into_any_element()
+}

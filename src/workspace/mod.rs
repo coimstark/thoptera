@@ -798,6 +798,12 @@ impl ThopteraWorkspace {
                             let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, cx));
                         }
                     }),
+                    on_builder_load: Rc::new({
+                        let (this, q) = (this.clone(), q.clone());
+                        move |window, cx| {
+                            let _ = this.update(cx, |ws, cx| ws.load_query_builder(&q, window, cx));
+                        }
+                    }),
                 };
                 render_query_workspace(&q, cb, window, cx)
             }
