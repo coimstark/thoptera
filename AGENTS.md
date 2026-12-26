@@ -30,6 +30,7 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - Live Tibero credentials are read only inside the test process, from the file named by `THOPTERA_TIBERO_ENV_FILE`. Do not open that file or anything else in its directory.
 - The authorized Tibero instance is for non-destructive checks only: no DDL, no DML, no reads of business records. Mutation tests need an explicitly authorized disposable target. Never clean up by name prefix.
 - A client timeout or cancellation does not prove that the server stopped or rolled back. Report an unknown write outcome as unknown and never replay the write.
+- Operate only the test app from `scripts/test-app-macos.sh` with automation tools, and check it with `pid` first. The owner's own Thoptera has the same window title and real connections. If the target is not certain, stop.
 - Do not publish, push, deploy or release without the owner's authorization. The Navicat screenshots are proprietary and must not reach public source control. Neither may internal host, registry or schema names.
 - Never ship the vendor Tibero libraries.
 
@@ -62,7 +63,8 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 ## Commands
 
 ```bash
-cargo run -p thoptera-desktop
+cargo run -p thoptera-desktop                         # opens your real profile
+scripts/test-app-macos.sh start DIR                    # the separate test app, invented data only
 cargo test -p thoptera-desktop --lib
 cargo test -p thoptera-desktop --test integration      # needs PostgreSQL and Redis binaries; not as root
 cargo test -p thoptera-desktop --test visual           # captures on macOS only; skips elsewhere

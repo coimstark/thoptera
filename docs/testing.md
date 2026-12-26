@@ -19,6 +19,15 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 
 `dbx-core` tests need `RUST_MIN_STACK=33554432` in a debug build. On a small machine set `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`.
 
-To run the app on synthetic data, set `THOPTERA_DATA_DIR` to an empty directory so the real profile is not touched, and `DBX_SECRET_KEY_FILE` to a file in it so that the system's keychain is not asked.
+To operate the app by hand or with an automation tool, use the test app, never an installed Thoptera:
+
+```bash
+cargo build -p thoptera-desktop
+scripts/test-app-macos.sh start DIR     # DIR is new, or was used by this script before
+scripts/test-app-macos.sh pid DIR       # before every automated action
+scripts/test-app-macos.sh stop DIR
+```
+
+It has the bundle identifier `uk.coim.thoptera.test`, its own name, executable, profile and password key, and it cannot open the real profile however it is started. `pid` fails unless exactly one test app runs, from that folder, with that profile open. When it fails, stop. Address windows by the test identifier and window number only. On other systems set `THOPTERA_DATA_DIR` to an empty folder and `DBX_SECRET_KEY_FILE` to a file in it. Use databases started for the test, with invented data.
 
 Mouse and keyboard can be tested without a screen: see `tables_are_dragged_out_of_the_tree` in `workspace/mod.rs`. It proves what the app does with an event, not how it looks.
