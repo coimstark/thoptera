@@ -24,6 +24,8 @@ pub struct AdministrationState {
     _selection: Option<Subscription>,
     /// The account whose privileges are shown instead of the account list.
     pub grants_of: Option<Account>,
+    /// The server refused the full list, and what is shown is only a part of it.
+    pub limited: bool,
     pub error: Option<String>,
 }
 
@@ -40,13 +42,15 @@ impl AdministrationState {
             selected_row: None,
             _selection: None,
             grants_of: None,
+            limited: false,
             error: None,
         }
     }
 
-    pub fn set_result(&mut self, res: QueryResult, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_result(&mut self, res: QueryResult, limited: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.loading = false;
         self.error = None;
+        self.limited = limited;
         self.selected_row = None;
         let delegate = GridTableDelegate::from_result(&res).with_client_sort(true);
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).sortable(true));
@@ -243,6 +247,11 @@ pub fn render_administration_view(
         .bg(pal.content_bg.hsla())
         .child(header)
         .when_some(st.error.clone(), |d, err| d.child(div().p(px(6.0)).child(Banner::new(Status::Danger, err))))
+        .when(st.limited && st.table_state.is_some(), |d| {
+            let text =
+                "This list is incomplete. The server shows all accounts and privileges only to an administrator.";
+            d.child(div().p(px(6.0)).child(Banner::new(Status::Warning, text)))
+        })
         .when_some(st.grants_of.as_ref(), |d, account| {
             let text = format!("Privileges granted directly to {}. Refresh returns to the list.", account.label());
             d.child(div().px(px(10.0)).py(px(6.0)).child(Text::caption(text)))

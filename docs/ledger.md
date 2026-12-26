@@ -81,6 +81,7 @@ The durable state of the takeover. Update it when something is finished, decided
 | The macOS and Linux packaging scripts were not executable | The documented command failed |
 | MySQL 8 returns check constraints with escaped quotes (DBX) | An unedited table proposed DDL. Found by the MySQL 8.4 container on the first complete CI run |
 | In a narrow window the end of the query toolbar was cut off | Commit and Rollback of a manual transaction could be out of reach |
+| The licence script used the code page of the system for UTF-8 text | No Windows package |
 
 ## Evidence
 
@@ -133,6 +134,8 @@ Linux package `dist/thoptera-linux-x86_64.tar.gz`: 35 MB, program 99 MB. The unp
 |---|---|
 | CI on `fa12a9fe6`: format, clippy, tests on Linux x64, macOS arm64 and Windows x64 | **Passed on all three systems.** Linux also ran 4,876 tests of `dbx-core`, MySQL 8.4 and MongoDB with TLS in containers |
 | Packages of `fe06e9026`, built without a release | Built for macOS arm64 and x86_64 and Linux x86_64 and arm64. Windows failed on OpenSSL, corrected afterwards. None of them was downloaded or started |
+| Packages of `fa12a9fe6`, built without a release | Built again for Linux x86_64 and arm64 and macOS arm64. On Windows the program was compiled and linked, then the script that collects the licences read UTF-8 as the Windows code page and failed. Corrected; CI now runs that script on all three systems |
+| CI on `1eafc3dd5` | Passed on all three systems |
 | `cargo test -p thoptera-desktop --lib`, macOS | 77 passed. The query builder and dragging out of the tree are driven with mouse and keyboard events in a headless window |
 | `--test visual`, macOS | 88 captures, no findings that count as defects |
 | `--test integration`, macOS, before the last changes of the interface | 10 passed, 2 need Docker |
@@ -169,13 +172,15 @@ With SDK 0.4.0 and the external driver, on macOS:
 | Architecture test | 29 passed |
 | Live checks | Not repeated: the source is the same as in the 84 checks above |
 
+Oracle users, roles and privileges were added afterwards, with the statements DBX uses. 79 unit and 10 integration tests passed on macOS. **No Oracle server was used**: the tests check the text of the statements.
+
 ## Not verified
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
 - **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks and role membership, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Query builder and dragging:** menus, dragging and inserting were not operated in the running app.
-- TLS and roles on SQL Server (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, documents in MongoDB, vector, KV and messaging services.
+- TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, documents in MongoDB, vector, KV and messaging services.
 - Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
 - The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
 
@@ -191,4 +196,4 @@ With SDK 0.4.0 and the external driver, on macOS:
 2. TLS, roles, accounts and locks against a SQL Server.
 3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
 4. Start the packages on each system. Building them is not a proof that they run.
-5. Oracle roles.
+5. Oracle accounts and roles against a server.

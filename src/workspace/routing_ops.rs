@@ -13,9 +13,10 @@ use uuid::Uuid;
 use crate::app::{
     Account, AccountChange, AdminTab, AppServices, ImportPlan, SessionAction, account_sql, accounts_have_hosts,
     backup_sqlite_connection, backups_blocked, collect_driver_runtimes, delete_backup_schedule, execute_multi_sql,
-    export_table_csv, failed_statement, full_backup_config, grants_sql, import_sql_file, list_sql, list_tables,
-    load_backup_snapshot, load_transfer_columns, local_time_zone, plan_import, restore_sqlite_connection,
-    run_backup_now, run_database_transfer, run_import, save_backup_schedule, session_result, session_sql, stop_runtime,
+    export_table_csv, failed_statement, full_backup_config, grants_sql, import_sql_file, is_access_refused,
+    limited_grants_sql, limited_list_sql, list_sql, list_tables, load_backup_snapshot, load_transfer_columns,
+    local_time_zone, login_needs_grant, plan_import, restore_sqlite_connection, run_backup_now, run_database_transfer,
+    run_import, save_backup_schedule, session_result, session_sql, stop_runtime,
 };
 use crate::components::{DialogField, ToolbarCategory, confirm_destructive_sql, field_dialog};
 use crate::features::administration::{
@@ -173,29 +174,44 @@ impl ThopteraWorkspace {
             s.selected_row = None;
             cx.notify();
         });
+        let limited = limited_list_sql(adm.read(cx).db_type, tab).map(str::to_string);
         match sql {
-            Some(sql) => self.show_admin_query(adm, sql.to_string(), window, cx),
+            Some(sql) => self.show_admin_query(adm, sql.to_string(), limited, window, cx),
             None => adm.update(cx, |s, cx| s.fail("Thoptera has no such view for this database yet.".into(), cx)),
         }
     }
 
-    fn show_admin_query(&self, adm: &Entity<AdministrationState>, sql: String, window: &mut Window, cx: &mut App) {
+    /// `limited` is asked if the server refuses `sql`, and marked as incomplete.
+    fn show_admin_query(
+        &self,
+        adm: &Entity<AdministrationState>,
+        sql: String,
+        limited: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
         let (cid, db) = adm.update(cx, |s, cx| {
             s.loading = true;
             cx.notify();
             (s.connection_id.clone(), s.database.clone())
         });
-        let fut = cx
-            .global::<DbRuntime>()
-            .run(CancellationToken::new(), move |cancel| execute_multi_sql(state, cid, db, None, sql, None, cancel));
+        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |cancel| async move {
+            let ask = |sql| execute_multi_sql(state.clone(), cid.clone(), db.clone(), None, sql, None, cancel.clone());
+            match (ask(sql).await.and_then(single_result), limited) {
+                (Err(error), Some(sql)) if is_access_refused(&error) => {
+                    Ok((ask(sql).await.and_then(single_result)?, true))
+                }
+                (result, _) => Ok((result?, false)),
+            }
+        });
         let adm = adm.clone();
         window
             .spawn(cx, async move |cx| {
-                let res = fut.await.and_then(single_result);
+                let res = fut.await;
                 let _ = cx.update(|window, cx| {
                     adm.update(cx, |s, cx| match res {
-                        Ok(result) => s.set_result(result, window, cx),
+                        Ok((result, limited)) => s.set_result(result, limited, window, cx),
                         Err(error) => s.fail(error, cx),
                     });
                 });
@@ -285,7 +301,12 @@ impl ThopteraWorkspace {
         let st = adm.read(cx);
         let db_type = st.db_type;
         let has_host = accounts_have_hosts(db_type);
-        let scope = if has_host { st.database.clone() } else { "public".to_string() };
+        let oracle = db_type == DatabaseType::Oracle;
+        let scope = match db_type {
+            DatabaseType::Oracle => String::new(),
+            _ if has_host => st.database.clone(),
+            _ => "public".to_string(),
+        };
         let account = st.selected_account();
         // Builds the statement first, so that a mistake keeps the dialog open.
         let apply = move |account: &Account, change: AccountChange, done: String, window: &mut Window, cx: &mut App| {
@@ -302,7 +323,11 @@ impl ThopteraWorkspace {
             if has_host {
                 fields.push(DialogField::new("Host", "%"));
             }
-            let message = "The new account can log in, and has no privileges until you grant them.";
+            let message = if login_needs_grant(db_type) {
+                "The new account cannot log in until you grant it CREATE SESSION."
+            } else {
+                "The new account can log in, and has no privileges until you grant them."
+            };
             field_dialog(window, cx, "New User", message, fields, "Create", move |values, window, cx| {
                 let value = |ix: usize| values.get(ix).cloned().unwrap_or_default();
                 let account = Account { name: value(0).trim().to_string(), host: value(2), is_role: false };
@@ -368,10 +393,15 @@ impl ThopteraWorkspace {
             AccountCommand::Grant | AccountCommand::Revoke => {
                 let grant = command == AccountCommand::Grant;
                 let (title, ok) = if grant { ("Grant Privileges", "Grant") } else { ("Revoke Privileges", "Revoke") };
+                let (names, whole_scope, object, all) = if oracle {
+                    ("CREATE SESSION", "Empty for system privileges", "Object", "Table, view, procedure…")
+                } else {
+                    ("SELECT", "", "Table", "All tables")
+                };
                 let fields = vec![
-                    DialogField::new("Privileges", "SELECT").placeholder("SELECT, INSERT, UPDATE"),
-                    DialogField::new(if has_host { "Database" } else { "Schema" }, scope),
-                    DialogField::new("Table", "").placeholder("All tables"),
+                    DialogField::new("Privileges", names).placeholder("SELECT, INSERT, UPDATE"),
+                    DialogField::new(if has_host { "Database" } else { "Schema" }, scope).placeholder(whole_scope),
+                    DialogField::new(object, "").placeholder(all),
                 ];
                 field_dialog(window, cx, title, format!("Account: {label}"), fields, ok, move |values, window, cx| {
                     let [privileges, database, table] = <[String; 3]>::try_from(values).unwrap_or_default();
@@ -414,8 +444,9 @@ impl ThopteraWorkspace {
                     let st = adm.read(cx);
                     let Some(account) = st.selected_account() else { return };
                     let Some(sql) = grants_sql(st.db_type, &account) else { return };
+                    let limited = limited_grants_sql(st.db_type, &account);
                     adm.update(cx, |s, _| s.grants_of = Some(account));
-                    let _ = this.update(cx, |ws, cx| ws.show_admin_query(&adm, sql, window, cx));
+                    let _ = this.update(cx, |ws, cx| ws.show_admin_query(&adm, sql, limited, window, cx));
                 }
             }),
         };
