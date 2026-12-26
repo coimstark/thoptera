@@ -2805,9 +2805,17 @@ mod tests {
         cx.run_until_parked();
         let canvas = center(cx, "qb-drop");
         drag(cx, second, canvas);
+        let corner = canvas - cx.debug_bounds("qb-drop").expect("a canvas").origin;
         let mut names = cx.update(|_, cx| {
             let builder = query.read(cx).builder.clone().expect("a builder");
-            builder.read(cx).model.tables.iter().map(|table| table.name.clone()).collect::<Vec<_>>()
+            let tables = &builder.read(cx).model.tables;
+            assert_eq!(
+                (px(tables[0].x), px(tables[0].y)),
+                (corner.x, corner.y),
+                "the first is put where it was dropped"
+            );
+            assert!(tables[1].x > tables[0].x, "the others are put beside it");
+            tables.iter().map(|table| table.name.clone()).collect::<Vec<_>>()
         });
         names.sort();
         assert_eq!(names, ["customers", "invoices"]);
