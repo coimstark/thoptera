@@ -117,8 +117,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      # Dependencies only. The crates of this repository change with every commit and are the
-      # largest part of the target directory, so caching them would cost more than it saves.
+      # Downloaded dependencies only. sccache below keeps the crates of this repository.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         id: cache
         with:
@@ -126,6 +125,22 @@ jobs:
           # The dependencies are good even when a test is not.
           cache-on-failure: true
           save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      # The engine takes most of the build and seldom changes, but Cargo rebuilds every crate of
+      # a new checkout. sccache compares contents, as in DBX's own workflows. It starts after
+      # rust-cache, so it is not part of that key and does not store the dependencies again.
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: "v0.16.0"
+          disable_annotations: true
+      - name: Compile through sccache
+        shell: bash
+        run: |
+          {
+            echo RUSTC_WRAPPER=sccache
+            echo SCCACHE_GHA_ENABLED=true
+            echo SCCACHE_IDLE_TIMEOUT=0
+            echo SCCACHE_GHA_RW_MODE=${{ github.ref_name == github.event.repository.default_branch && 'READ_WRITE' || 'READ_ONLY' }}
+          } >> "$GITHUB_ENV"
       # Git's Bash puts its own Perl first, which lacks modules that OpenSSL's build needs.
       - name: Build OpenSSL with the full Perl
         if: runner.os == 'Windows'
@@ -143,6 +158,7 @@ jobs:
             echo "| Build | $((SECONDS - start)) s |"
             echo "| Target directory | $(du -sh target | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
+          sccache --show-stats
       # Takes seconds here. In a package it would fail after the release build.
       - name: Licences of the linked crates
         shell: bash
