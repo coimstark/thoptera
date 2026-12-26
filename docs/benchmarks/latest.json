@@ -1,0 +1,58 @@
+{
+  "timestamp_utc": "2026-12-15T20:59:30Z",
+  "machine": {
+    "os": "Darwin",
+    "release": "27.2.0",
+    "arch": "arm64"
+  },
+  "artifacts_size_mb": {
+    "thoptera_release_bin_mb": 67.14,
+    "thoptera_app_bundle_mb": 66.86,
+    "dbx_cli_release_bin_mb": 30.6,
+    "dbx_mcp_release_bin_mb": 34.34,
+    "dbx_web_release_bin_mb": 61.85
+  },
+  "window_benchmarks": {
+    "sql": {
+      "fixture": "sql",
+      "runs": 3,
+      "cold_launch_ms": 1040.7,
+      "warm_median_launch_ms": 200.7,
+      "all_launch_ms": [
+        1040.7,
+        206.3,
+        195.1
+      ],
+      "median_rss_mb": 144.27,
+      "all_rss_mb": [
+        144.88,
+        144.27,
+        144.02
+      ]
+    },
+    "grid": {
+      "fixture": "grid",
+      "runs": 3,
+      "cold_launch_ms": 173.0,
+      "warm_median_launch_ms": 168.4,
+      "all_launch_ms": [
+        173.0,
+        178.6,
+        158.3
+      ],
+      "median_rss_mb": 116.62,
+      "all_rss_mb": [
+        116.62,
+        116.97,
+        116.56
+      ]
+    }
+  },
+  "release_integration_timings": {
+    "seed_1m_rows": "901.802125ms",
+    "page_0_100_rows": "218.917\u00b5s",
+    "page_5000_offset_500k": "5.679792ms",
+    "filtered_desc_50_rows": "148.75\u00b5s",
+    "integration_total": "1.47s"
+  }
+}
