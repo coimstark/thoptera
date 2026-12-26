@@ -45,10 +45,7 @@ impl ThopteraWorkspace {
     // Explorer tree actions are wired directly via ExplorerCallbacks on render.
 
     pub fn load_initial_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(error) = cx.global::<AppServices>().startup_error.clone() {
-            window.defer(cx, move |window, cx| {
-                toast(window, cx, Status::Danger, "Profile unavailable", Some(error.into()));
-            });
+        if self.report_unavailable_profile(window, cx) {
             return;
         }
         let Ok(state) = cx.global::<AppServices>().app_state() else {
@@ -907,7 +904,10 @@ impl ThopteraWorkspace {
     /// saved or connected, and pretending otherwise would lose the user's input.
     fn report_unavailable_profile(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(error) = cx.global::<AppServices>().startup_error.clone() else { return false };
-        toast(window, cx, Status::Danger, "Profile unavailable", Some(error.into()));
+        // Also called while the window is still being built, when it cannot show a notice yet.
+        window.defer(cx, move |window, cx| {
+            toast(window, cx, Status::Danger, "Profile unavailable", Some(error.into()));
+        });
         true
     }
 
@@ -2259,16 +2259,20 @@ impl ThopteraWorkspace {
         let rt = cx.global::<DbRuntime>();
         let fut = rt.run(CancellationToken::new(), move |_| async move {
             let (cols, mut problems) = get_all_columns(state.clone(), conn_id.clone(), db.clone(), sc.clone()).await?;
+            let tables = list_tables(state.clone(), conn_id.clone(), db.clone(), sc.clone()).await?;
+            let views = tables.into_iter().filter(|table| table.table_type.to_uppercase().contains("VIEW"));
+            let views: std::collections::HashSet<_> = views.map(|view| view.name).collect();
             let (fks, unread) = list_foreign_keys_for_database(state, conn_id, db, sc).await?;
             problems.extend(unread);
-            Ok::<_, String>((cols, fks, problems))
+            Ok::<_, String>((cols, views, fks, problems))
         });
         let er_c = er_entity.clone();
         cx.spawn_in(window, async move |_, cx| {
             let res = fut.await;
             er_c.update(cx, |s, cx| {
                 match res {
-                    Ok((cols, fks, problems)) => {
+                    Ok((cols, views, fks, problems)) => {
+                        s.views = views;
                         s.load_schema_graph(cols, fks);
                         s.error = unread_parts(&problems);
                     }

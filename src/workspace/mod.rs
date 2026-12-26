@@ -260,6 +260,16 @@ impl ThopteraWorkspace {
         ws
     }
 
+    /// The toolbar button that belongs to what is in front.
+    fn toolbar_category(&self) -> ToolbarCategory {
+        match self.tabs.get(self.active_tab).filter(|_| !self.objects_tab_active) {
+            Some(DocumentTab::Transfer(_)) => ToolbarCategory::Transfer,
+            Some(DocumentTab::ErDiagram(_)) => ToolbarCategory::Model,
+            Some(DocumentTab::Monitoring(_)) => ToolbarCategory::Monitor,
+            _ => self.object_category,
+        }
+    }
+
     pub fn with_fixture(kind: FixtureKind, window: &mut Window, cx: &mut Context<Self>) -> Self {
         fixtures::build_fixture_workspace(kind, window, cx)
     }
@@ -2203,10 +2213,7 @@ impl ThopteraWorkspace {
                         "Ready".into()
                     }
                 }
-                Some(DocumentTab::ErDiagram(er)) => {
-                    let st = er.read(cx);
-                    format!("{} tables · {} relationships", st.nodes.len(), st.edges.len()).into()
-                }
+                Some(DocumentTab::ErDiagram(er)) => er.read(cx).summary().into(),
                 Some(DocumentTab::Redis(rd)) => {
                     let st = rd.read(cx);
                     format!("{} keys · db{}", st.keys.len(), st.selected_db).into()
@@ -2308,7 +2315,7 @@ impl ThopteraWorkspace {
                 right_dock_open: self.right_dock != RightDockMode::Closed,
                 assistant_open: self.right_dock == RightDockMode::Assistant,
                 objects_tab_active: self.objects_tab_active,
-                active_category: self.object_category,
+                active_category: self.toolbar_category(),
                 db_type: active_conn.as_ref().map(|c| c.db_type),
                 connection_label: active_conn.as_ref().map(|c| c.name.clone().into()),
                 environment: active_conn.as_ref().map(|c| ConnectionEnv::infer(c.is_production, &c.host, &c.name)),
@@ -2366,7 +2373,13 @@ impl ThopteraWorkspace {
                     move |cat, window, cx| {
                         let _ = this.update(cx, |ws, cx| {
                             ws.active_surface = WorkspaceSurface::Workspace;
-                            ws.object_category = cat;
+                            // The other categories open a tab and list no objects.
+                            if !matches!(
+                                cat,
+                                ToolbarCategory::Transfer | ToolbarCategory::Monitor | ToolbarCategory::Model
+                            ) {
+                                ws.object_category = cat;
+                            }
                             match cat {
                                 ToolbarCategory::Transfer => ws.open_transfer_tab(window, cx),
                                 ToolbarCategory::Monitor => ws.open_monitoring_tab(window, cx),
@@ -2590,6 +2603,42 @@ mod tests {
         main.executor().advance_clock(std::time::Duration::from_millis(20));
         main.run_until_parked();
         assert_eq!(main.update(|_, cx| ws.read(cx).recents.len()), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_toolbar_marks_the_tab_in_front(cx: &mut gpui_kit::TestAppContext) {
+        use crate::components::ToolbarCategory;
+        use gpui_kit::AppContext as _;
+
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        cx.add_empty_window().update(|window, cx| {
+            let ws = cx.new(|cx| ThopteraWorkspace::with_fixture(FixtureKind::ErDiagram, window, cx));
+            ws.update(cx, |ws, cx| {
+                assert!(ws.toolbar_category() == ToolbarCategory::Model);
+                ws.open_new_query_tab(None, window, cx);
+                assert!(ws.toolbar_category() == ToolbarCategory::Table);
+            });
+        });
+    }
+
+    /// The notice is requested while the window is still being built.
+    #[gpui_kit::test]
+    fn opening_a_file_without_a_profile_shows_why(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext as _, component::WindowExt as _};
+
+        cx.update(|cx| {
+            prism_ui::init(Default::default(), cx);
+            let mut services = crate::app::AppServices::fixture();
+            services.is_fixture = false;
+            services.startup_error = Some("the key is missing".into());
+            cx.set_global(services);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| ThopteraWorkspace::open_sqlite_path("/nowhere.db".into(), None, window, cx));
+            gpui_kit::component::Root::new(ws, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| !window.notifications(cx).is_empty()));
     }
 
     #[gpui_kit::test]

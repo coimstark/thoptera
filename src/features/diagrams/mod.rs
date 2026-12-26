@@ -63,6 +63,8 @@ pub struct ErDiagramState {
     pub loading: bool,
     pub nodes: Vec<ErEntityNode>,
     pub edges: Vec<ErRelationEdge>,
+    /// The nodes that are views.
+    pub views: HashSet<String>,
     pub selected_table: Option<String>,
     pub selected_edge: Option<usize>,
     pub dragging_node: Option<(usize, f32, f32)>,
@@ -82,12 +84,24 @@ impl ErDiagramState {
             loading: true,
             nodes: Vec::new(),
             edges: Vec::new(),
+            views: HashSet::new(),
             selected_table: None,
             selected_edge: None,
             dragging_node: None,
             panning_origin: None,
             error: None,
         }
+    }
+
+    pub fn summary(&self) -> String {
+        let count = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+        let views = self.nodes.iter().filter(|node| self.views.contains(&node.table)).count();
+        let mut parts = vec![count(self.nodes.len() - views, "table")];
+        if views > 0 {
+            parts.push(count(views, "view"));
+        }
+        parts.push(count(self.edges.len(), "relationship"));
+        parts.join(" · ")
     }
 
     pub fn load_schema_graph(
@@ -329,10 +343,7 @@ pub fn render_er_diagram_view(
                 .items_center()
                 .gap(px(6.0))
                 .child(NavIcon::new(NavIconKind::Model).size(14.0))
-                .child(audited_text(
-                    div().text_size(px(11.0)).text_color(c.text_secondary.hsla()),
-                    format!("{} tables · {} relationships", st.nodes.len(), st.edges.len()),
-                ))
+                .child(audited_text(div().text_size(px(11.0)).text_color(c.text_secondary.hsla()), st.summary()))
                 .when_some(selected_table.clone(), |d, tbl| {
                     d.child(
                         div().px(px(6.0)).py(px(1.5)).rounded(px(3.0)).bg(pal.object_row_selected.hsla()).child(
