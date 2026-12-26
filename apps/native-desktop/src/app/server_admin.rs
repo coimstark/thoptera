@@ -119,7 +119,10 @@ pub fn list_sql(db_type: DatabaseType, tab: AdminTab) -> Option<&'static str> {
             "SELECT SID, SERIAL# AS SERIAL_NUMBER, USERNAME, STATUS, OSUSER, MACHINE, PROGRAM, SQL_ID, EVENT, LOGON_TIME \
              FROM V$SESSION WHERE TYPE = 'USER' ORDER BY SID"
         }
-        (Family::Oracle, Users) => "SELECT USERNAME, USER_ID, CREATED FROM ALL_USERS ORDER BY USERNAME",
+        (Family::Oracle, Users) => {
+            "SELECT USERNAME AS NAME, 'USER' AS KIND, ACCOUNT_STATUS, PROFILE, DEFAULT_TABLESPACE, TEMPORARY_TABLESPACE \
+             FROM DBA_USERS UNION ALL SELECT ROLE, 'ROLE', NULL, NULL, NULL, NULL FROM DBA_ROLES ORDER BY 2 DESC, 1"
+        }
         (Family::Oracle, Variables) => {
             "SELECT NAME, DISPLAY_VALUE AS VALUE, ISDEFAULT, DESCRIPTION FROM V$PARAMETER ORDER BY NAME"
         }
@@ -134,6 +137,20 @@ pub fn list_sql(db_type: DatabaseType, tab: AdminTab) -> Option<&'static str> {
         (Family::DuckDb, Users) => "SELECT schema_name, table_name, estimated_size, column_count FROM duckdb_tables()",
         (Family::DuckDb, Variables) => "SELECT name, value, description FROM duckdb_settings() ORDER BY name",
     })
+}
+
+/// What an account without access to the whole dictionary may read instead of [`list_sql`].
+/// The answer is incomplete, and whoever shows it has to say so.
+pub fn limited_list_sql(db_type: DatabaseType, tab: AdminTab) -> Option<&'static str> {
+    (family(db_type)? == Family::Oracle && tab == AdminTab::Users).then_some(
+        "SELECT USERNAME AS NAME, 'USER' AS KIND FROM ALL_USERS \
+         UNION ALL SELECT DISTINCT GRANTED_ROLE, 'ROLE' FROM USER_ROLE_PRIVS ORDER BY 2 DESC, 1",
+    )
+}
+
+/// The server refused to show a view, or hides it. Any other failure is a failure.
+pub fn is_access_refused(error: &str) -> bool {
+    error.contains("ORA-01031") || error.contains("ORA-00942")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,12 +192,13 @@ fn whole_number(value: &serde_json::Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|id| *id > 0)
 }
 
-/// An account: a PostgreSQL role, a MySQL user at a host, or a SQL Server login or server role.
+/// An account: a PostgreSQL role, a MySQL user at a host, a SQL Server login or server role, or
+/// an Oracle user or role.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
     pub host: String,
-    /// A role of MariaDB or SQL Server. The other engines do not tell roles from users.
+    /// A role of MariaDB, SQL Server or Oracle. The other engines do not tell roles from users.
     pub is_role: bool,
 }
 
@@ -194,6 +212,9 @@ impl Account {
             Family::SqlServer => {
                 Some(Self { name: text(0)?, is_role: text(1).as_deref() == Some("SERVER_ROLE"), ..Self::default() })
             }
+            Family::Oracle => {
+                Some(Self { name: text(0)?, is_role: text(1).as_deref() == Some("ROLE"), ..Self::default() })
+            }
             _ => None,
         }
     }
@@ -204,12 +225,17 @@ impl Account {
 }
 
 pub fn can_manage_accounts(db_type: DatabaseType) -> bool {
-    matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql | DatabaseType::SqlServer)
+    matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql | DatabaseType::SqlServer | DatabaseType::Oracle)
 }
 
 /// Privileges on objects. A SQL Server login has none itself, only its user in each database.
 pub fn can_grant_privileges(db_type: DatabaseType) -> bool {
-    matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql)
+    matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql | DatabaseType::Oracle)
+}
+
+/// Whether a new account needs a privilege before it can log in.
+pub fn login_needs_grant(db_type: DatabaseType) -> bool {
+    db_type == DatabaseType::Oracle
 }
 
 pub fn accounts_have_hosts(db_type: DatabaseType) -> bool {
@@ -260,6 +286,9 @@ pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountCha
     }
     if account.name.trim().is_empty() {
         return Err("Enter a name.".into());
+    }
+    if db_type == DatabaseType::Oracle {
+        return oracle_account_sql(account, change);
     }
     let mysql = db_type == DatabaseType::Mysql;
     let sql_server = db_type == DatabaseType::SqlServer;
@@ -334,6 +363,75 @@ pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountCha
     })
 }
 
+fn oracle_account_sql(account: &Account, change: &AccountChange) -> Result<String, String> {
+    let who = || oracle_name(&account.name);
+    let privileges = |privileges: &str, schema: &str, object: &str| {
+        let privileges = privilege_list(privileges)?;
+        Ok::<_, String>(match (schema.trim(), object.trim()) {
+            ("", "") => privileges,
+            ("", _) => return Err("Enter the schema of the object.".into()),
+            (_, "") => return Err("Enter an object, or leave the schema empty for system privileges.".into()),
+            (schema, object) => format!("{privileges} ON {}.{}", oracle_typed(schema)?, oracle_typed(object)?),
+        })
+    };
+    let role = |role: &str| match oracle_typed(role)? {
+        role if role == who()? => Err("A role cannot be a member of itself.".to_string()),
+        role => Ok(role),
+    };
+    Ok(match change {
+        AccountChange::Create { password } => {
+            format!("CREATE USER {} IDENTIFIED BY {}", oracle_typed(&account.name)?, oracle_password(password)?)
+        }
+        AccountChange::SetPassword { password } => {
+            format!("ALTER USER {} IDENTIFIED BY {}", who()?, oracle_password(password)?)
+        }
+        AccountChange::CreateRole => format!("CREATE ROLE {}", oracle_typed(&account.name)?),
+        // Without CASCADE: the server refuses to drop a user that still owns objects.
+        AccountChange::Drop => format!("DROP {} {}", if account.is_role { "ROLE" } else { "USER" }, who()?),
+        AccountChange::Grant { privileges: names, database, table } => {
+            format!("GRANT {} TO {}", privileges(names, database, table)?, who()?)
+        }
+        AccountChange::Revoke { privileges: names, database, table } => {
+            format!("REVOKE {} FROM {}", privileges(names, database, table)?, who()?)
+        }
+        AccountChange::Join { role: name } => format!("GRANT {} TO {}", role(name)?, who()?),
+        AccountChange::Leave { role: name } => format!("REVOKE {} FROM {}", role(name)?, who()?),
+        AccountChange::DefaultRole { .. } => return Err("This role cannot be made a default role here.".into()),
+    })
+}
+
+/// A name as the server returned it. Oracle has no way to write a double quote in a name.
+fn oracle_name(name: &str) -> Result<String, String> {
+    if name.is_empty() || name.contains(['"', '\0', '\r', '\n']) {
+        return Err("Oracle does not allow this name.".into());
+    }
+    Ok(format!("\"{name}\""))
+}
+
+/// A name as Oracle reads it when it is typed: upper case, unless it is in double quotes.
+fn oracle_typed(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if let Some(exact) = text.strip_prefix('"').and_then(|text| text.strip_suffix('"')) {
+        return oracle_name(exact);
+    }
+    let plain = text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"_$#".contains(&b));
+    if !plain {
+        return Err("Enter a name. Put it in double quotes if it has lower case letters or special characters.".into());
+    }
+    oracle_name(&text.to_ascii_uppercase())
+}
+
+fn oracle_password(password: &str) -> Result<String, String> {
+    match password {
+        "" => Err("Enter a password.".into()),
+        _ if password.contains(['"', '\0', '\r', '\n']) => {
+            Err("Oracle does not allow double quotes or line breaks in a password.".into())
+        }
+        _ => Ok(format!("\"{password}\"")),
+    }
+}
+
 /// Everything granted directly to the account.
 pub fn grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
     match db_type {
@@ -352,6 +450,18 @@ pub fn grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
                  ORDER BY kind, object"
             ))
         }
+        DatabaseType::Oracle => {
+            let who = pg_text(&account.name);
+            Some(format!(
+                "SELECT 'member of' AS KIND, GRANTED_ROLE AS OBJECT, 'MEMBER' AS PRIVILEGE, ADMIN_OPTION AS GRANTABLE \
+                 FROM DBA_ROLE_PRIVS WHERE GRANTEE = {who} \
+                 UNION ALL SELECT 'system', NULL, PRIVILEGE, ADMIN_OPTION FROM DBA_SYS_PRIVS WHERE GRANTEE = {who} \
+                 UNION ALL SELECT 'object', OWNER || '.' || TABLE_NAME, PRIVILEGE, GRANTABLE FROM DBA_TAB_PRIVS \
+                 WHERE GRANTEE = {who} \
+                 UNION ALL SELECT 'column', OWNER || '.' || TABLE_NAME || '.' || COLUMN_NAME, PRIVILEGE, GRANTABLE \
+                 FROM DBA_COL_PRIVS WHERE GRANTEE = {who} ORDER BY 1, 2, 3"
+            ))
+        }
         DatabaseType::Postgres => {
             let who = pg_text(&account.name);
             Some(format!(
@@ -366,6 +476,23 @@ pub fn grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// What the logged-in account may read instead of [`grants_sql`]. As incomplete as
+/// [`limited_list_sql`].
+pub fn limited_grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
+    (db_type == DatabaseType::Oracle).then(|| {
+        let who = pg_text(&account.name);
+        format!(
+            "SELECT 'member of' AS KIND, GRANTED_ROLE AS OBJECT, 'MEMBER' AS PRIVILEGE, ADMIN_OPTION AS GRANTABLE \
+             FROM USER_ROLE_PRIVS WHERE USERNAME = {who} \
+             UNION ALL SELECT 'member of', GRANTED_ROLE, 'MEMBER', ADMIN_OPTION FROM ROLE_ROLE_PRIVS WHERE ROLE = {who} \
+             UNION ALL SELECT 'system', NULL, PRIVILEGE, ADMIN_OPTION FROM USER_SYS_PRIVS WHERE USERNAME = {who} \
+             UNION ALL SELECT 'system', NULL, PRIVILEGE, ADMIN_OPTION FROM ROLE_SYS_PRIVS WHERE ROLE = {who} \
+             UNION ALL SELECT 'object', TABLE_SCHEMA || '.' || TABLE_NAME, PRIVILEGE, GRANTABLE FROM ALL_TAB_PRIVS \
+             WHERE GRANTEE = {who} ORDER BY 1, 2, 3"
+        )
+    })
 }
 
 /// Keywords only, so that the text cannot smuggle in another clause.
@@ -513,5 +640,56 @@ mod tests {
         let default = |role: &str| AccountChange::DefaultRole { role: role.into() };
         assert!(account_sql(DatabaseType::Mysql, &user, &default("*/ x")).is_err());
         assert!(account_sql(DatabaseType::Postgres, &user, &default("r")).is_err());
+    }
+
+    #[test]
+    fn oracle_accounts_follow_its_rules_for_names() {
+        let row = |name: &str, kind: &str| Account::from_row(DatabaseType::Oracle, &[json!(name), json!(kind)]);
+        let clerk = row("Clerk", "USER").expect("user");
+        let team = row("TEAM", "ROLE").expect("role");
+        let sql = |who: &Account, change: AccountChange| account_sql(DatabaseType::Oracle, who, &change);
+        let password = |text: &str| AccountChange::Create { password: text.into() };
+        let typed = |name: &str| account(name, "");
+        // What is typed is read as Oracle reads it, what was listed is taken as it is.
+        assert_eq!(sql(&typed("clerk"), password("p'w ;")).unwrap(), r#"CREATE USER "CLERK" IDENTIFIED BY "p'w ;""#);
+        assert_eq!(sql(&typed("\"Clerk\""), AccountChange::CreateRole).unwrap(), r#"CREATE ROLE "Clerk""#);
+        assert_eq!(sql(&clerk, AccountChange::Drop).unwrap(), r#"DROP USER "Clerk""#);
+        assert_eq!(sql(&team, AccountChange::Drop).unwrap(), r#"DROP ROLE "TEAM""#);
+        assert!(sql(&typed("a b"), AccountChange::CreateRole).is_err());
+        assert!(sql(&typed("a\" x"), AccountChange::Drop).is_err());
+        for text in ["", "a\"b", "a\nb"] {
+            assert!(sql(&typed("clerk"), password(text)).is_err(), "{text:?}");
+        }
+        let grant = |names: &str, schema: &str, object: &str| {
+            let (privileges, database, table) = (names.into(), schema.into(), object.into());
+            sql(&clerk, AccountChange::Grant { privileges, database, table })
+        };
+        assert_eq!(grant("create  session", "", "").unwrap(), r#"GRANT CREATE SESSION TO "Clerk""#);
+        assert_eq!(grant("select", "shop", "\"Child\"").unwrap(), r#"GRANT SELECT ON "SHOP"."Child" TO "Clerk""#);
+        assert!(grant("select", "shop", "").is_err());
+        assert!(grant("select", "", "child").is_err());
+        let (join, leave) = (
+            |role: &str| AccountChange::Join { role: role.into() },
+            |role: &str| AccountChange::Leave { role: role.into() },
+        );
+        assert_eq!(sql(&clerk, join("team")).unwrap(), r#"GRANT "TEAM" TO "Clerk""#);
+        assert_eq!(sql(&clerk, leave("team")).unwrap(), r#"REVOKE "TEAM" FROM "Clerk""#);
+        assert!(sql(&team, join("team")).is_err());
+    }
+
+    #[test]
+    fn a_limited_list_only_replaces_one_that_was_refused() {
+        assert!(is_access_refused("ORA-00942: table or view does not exist"));
+        assert!(!is_access_refused("ORA-03113: end-of-file on communication channel"));
+        let user = account("O'NEIL", "");
+        for db in [DatabaseType::Postgres, DatabaseType::Mysql, DatabaseType::SqlServer, DatabaseType::Tibero] {
+            assert_eq!(limited_list_sql(db, AdminTab::Users), None);
+            assert_eq!(limited_grants_sql(db, &user), None);
+        }
+        assert_eq!(limited_list_sql(DatabaseType::Oracle, AdminTab::Sessions), None);
+        assert!(!limited_list_sql(DatabaseType::Oracle, AdminTab::Users).expect("limited").contains("DBA_"));
+        for sql in [grants_sql(DatabaseType::Oracle, &user), limited_grants_sql(DatabaseType::Oracle, &user)] {
+            assert!(sql.expect("grants").contains("= 'O''NEIL'"));
+        }
     }
 }

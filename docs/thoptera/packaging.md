@@ -35,6 +35,13 @@ Each script builds the release program unless told to use the existing one (`--s
 
 The caches take 4.0 GB of the 10 GB that are free. All jobs run at the same time, so a push is checked in about 9 minutes.
 
+| Package, thin LTO, no cache | Duration | Size |
+|---|---|---|
+| Linux arm64 | 17 min | 47.5 MB |
+| Linux x86_64 | 18 to 21 min | 50.3 MB |
+| macOS arm64 | 22 to 27 min | 48.3 MB |
+| macOS x86_64 | 59 min | |
+| Windows x86_64 | 36 min to the end of the build | No package yet |
 
 
 ## Packages built on a personal machine
