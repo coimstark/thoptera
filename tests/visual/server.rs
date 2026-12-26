@@ -38,9 +38,27 @@ impl Server {
 
     /// Asks the server without the app.
     fn ask(&self, sql: &str) -> String {
+        self.ask_in("postgres", sql)
+    }
+
+    fn ask_in(&self, database: &str, sql: &str) -> String {
         let port = self.port.to_string();
         let output = Command::new(self.bin.join("psql"))
-            .args(["-h", "127.0.0.1", "-p", &port, "-U", "postgres", "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", sql])
+            .args([
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &port,
+                "-U",
+                "postgres",
+                "-d",
+                database,
+                "-XAtq",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                sql,
+            ])
             .output()
             .expect("psql");
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -92,6 +110,8 @@ pub fn operate(folder: &Path) {
     app.wait_for("77");
     filter_and_follow(&mut app);
     build_query(&mut app);
+    foreign_key(&mut app, &server);
+    transfer(&mut app, &server);
 }
 
 /// The window is 1440 wide, and a check's buttons and fields have no text to look for.
@@ -155,10 +175,14 @@ fn checks(app: &mut Screen, server: &Server) {
     }
 }
 
+#[track_caller]
 fn wait_for_message(app: &mut Screen) {
     let end = Instant::now() + Duration::from_secs(20);
     while app.messages() == 0 {
-        assert!(Instant::now() < end, "no message was shown");
+        if Instant::now() > end {
+            app.save("no-message");
+            panic!("no message was shown, see no-message.png");
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -277,4 +301,89 @@ fn build_query(app: &mut Screen) {
     app.wait_for("14");
     app.wait_for("Big tarp's");
     app.save("builder-result");
+}
+
+/// Adds a foreign key: first one the rows refuse, then a correct one.
+fn foreign_key(app: &mut Screen, server: &Server) {
+    let stored = || {
+        server.ask(
+            "SELECT string_agg(conname || ' ' || pg_get_constraintdef(oid), '; ' ORDER BY conname)
+             FROM pg_constraint WHERE conrelid = 'rentals'::regclass AND contype = 'f'",
+        )
+    };
+    let table = app.wait_for_at("rentals", |at| at.x < px(TREE));
+    app.press_mouse(table, MouseButton::Right, 1);
+    app.click_at(table + point(px(40.), px(36.))); // "Design Table"
+    app.click("Foreign Keys");
+    app.wait_for("rentals_tent_id_fkey");
+    app.click("Add Foreign Key");
+    // The fields of the new key, under the row of the existing one.
+    let fill = |app: &mut Screen, x: f32, value: &str| {
+        let row = app.wait_for("rentals_tent_id_fkey");
+        app.click_at(point(px(x), row.y + px(31.)));
+        app.press("cmd-a");
+        app.type_text(value);
+    };
+    fill(app, 500., "nr"); // There is no tent 501.
+    fill(app, 718., "tents");
+    fill(app, 835., "id");
+    // The existing key says the same, one row higher.
+    let row = app.wait_for("rentals_tent_id_fkey");
+    let action = app.wait_for_at("ON DELETE NO ACTION", |at| at.y > row.y + px(10.));
+    app.click_at(action);
+    app.wait_for("ON DELETE CASCADE");
+    while app.messages() > 0 {}
+    app.click("Save (1)");
+    wait_for_message(app);
+    app.save("key-refused");
+    assert_eq!(stored(), "rentals_tent_id_fkey FOREIGN KEY (tent_id) REFERENCES tents(id)");
+
+    while app.messages() > 0 {}
+    fill(app, 500., "tent_id");
+    app.click("Save (1)");
+    app.wait_for("fk_rentals_1");
+    app.save("key-added");
+    assert_eq!(
+        stored(),
+        "fk_rentals_1 FOREIGN KEY (tent_id) REFERENCES tents(id) ON DELETE CASCADE; \
+         rentals_tent_id_fkey FOREIGN KEY (tent_id) REFERENCES tents(id)"
+    );
+}
+
+/// Copies a table to another database, with one column under another name and one left out.
+fn transfer(app: &mut Screen, server: &Server) {
+    server.ask("CREATE DATABASE annex");
+    while app.messages() > 0 {}
+    app.click("Transfer");
+    let from = app.wait_for("From");
+    app.click_at(point(px(660.), from.y - px(28.)));
+    app.press("down");
+    app.press("enter");
+    for (x, value) in [(648., "annex"), (784., "public")] {
+        app.click_at(point(px(x), from.y));
+        app.press("cmd-a");
+        app.type_text(value);
+    }
+    app.click("Choose Tables\u{2026}");
+    let table = app.wait_for_at("rentals", |at| at.x > px(TREE) && at.x < px(TABLES) && at.y > from.y);
+    app.click_at(table);
+    app.click("Map Columns\u{2026}");
+    app.wait_for("Target column");
+    for (column, name) in [("days", Some("length_days")), ("tent_id", None)] {
+        let row = app.wait_for_at(column, |at| at.x > px(TREE) && at.y > from.y);
+        app.click_at(point(px(760.), row.y));
+        app.press("cmd-a");
+        match name {
+            Some(name) => app.type_text(name),
+            None => app.press("backspace"),
+        }
+    }
+    app.save("transfer-map");
+    app.click("Run Transfer");
+    app.wait_for("Copied 2 rows in 1 table.");
+    app.save("transfer-done");
+    let copied = "SELECT string_agg(r::text, ' ' ORDER BY nr) FROM rentals r";
+    assert_eq!(server.ask_in("annex", copied), "(501,77) (502,14)");
+    let columns = "SELECT string_agg(attname, ' ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'rentals'::regclass AND attnum > 0";
+    assert_eq!(server.ask_in("annex", columns), "nr length_days");
 }

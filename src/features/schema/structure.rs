@@ -744,7 +744,8 @@ fn key_field(input: &Entity<InputState>, width: f32, cx: &App) -> impl IntoEleme
 }
 
 fn key_text(text: impl Into<SharedString>, width: f32) -> impl IntoElement {
-    div().w(px(width)).flex_shrink_0().overflow_hidden().child(Text::new(text.into()))
+    // Gives way in a narrow window, so that the buttons after it stay in the row.
+    div().w(px(width)).min_w_0().overflow_hidden().child(Text::new(text.into()).truncate())
 }
 
 fn key_list(id: &'static str, hint: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {

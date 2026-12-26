@@ -638,7 +638,13 @@ impl ThopteraWorkspace {
                             let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| async move {
                                 let done =
                                     run_database_transfer(state, source, target, tables, replace, columns).await?;
-                                Ok(format!("Copied {} rows in {} tables.", done.rows_transferred, done.total_tables))
+                                let (rows, tables) = (done.rows_transferred, done.total_tables);
+                                let plural = |count: bool| if count { "s" } else { "" };
+                                Ok(format!(
+                                    "Copied {rows} row{} in {tables} table{}.",
+                                    plural(rows != 1),
+                                    plural(tables != 1)
+                                ))
                             });
                             let tr = tr.clone();
                             window

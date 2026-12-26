@@ -673,12 +673,14 @@ fn render_column_map(
             .h(px(ROW * count.min(12) as f32)),
         )
         .when_some(problem, |d, text| d.child(Banner::new(Status::Warning, text)))
-        .child(Button::new("tr-map-reset", "Discard Mapping").ghost().small().on_click(move |_, _, cx| {
-            close.update(cx, |t, cx| {
-                t.column_map = None;
-                cx.notify();
-            });
-        }))
+        .child(div().flex().child(Button::new("tr-map-reset", "Discard Mapping").ghost().small().on_click(
+            move |_, _, cx| {
+                close.update(cx, |t, cx| {
+                    t.column_map = None;
+                    cx.notify();
+                });
+            },
+        )))
         .into_any_element()
 }
 
