@@ -1483,6 +1483,12 @@ impl ThopteraWorkspace {
                     let _ = this.update(cx, |ws, cx| ws.open_data_compare_tab(db, schema, table, window, cx));
                 }
             }),
+            on_drop_tables: Rc::new({
+                let this = this.clone();
+                move |dragged, place, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.open_transfer_of(&dragged, &place, window, cx));
+                }
+            }),
             on_open_sql: Rc::new({
                 let this = this.clone();
                 move |sql, window, cx| {
@@ -2714,6 +2720,102 @@ mod tests {
             assert!(del.hidden_columns.contains(&2));
             assert_eq!(del.frozen_columns, 2);
         });
+    }
+
+    /// Tables leave the tree for the text, the query builder and other databases.
+    #[gpui_kit::test]
+    fn tables_are_dragged_out_of_the_tree(cx: &mut gpui_kit::TestAppContext) {
+        use super::DocumentTab;
+        use crate::features::query::builder_view::{BuilderCatalog, QueryBuilderState, tests::drag};
+        use dbx_types::models::connection::DatabaseType;
+        use gpui_kit::{AppContext as _, Modifiers, VisualTestContext, px, size};
+        use std::{cell::RefCell, rc::Rc};
+
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        let workspace = Rc::new(RefCell::new(None));
+        let slot = workspace.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let ws = cx.new(|cx| ThopteraWorkspace::with_fixture(FixtureKind::SqlWorkspace, window, cx));
+            *slot.borrow_mut() = Some(ws.clone());
+            gpui_kit::component::Root::new(ws, window, cx)
+        });
+        cx.simulate_resize(size(px(1400.0), px(900.0)));
+        let ws = workspace.borrow().clone().expect("workspace");
+        let query = cx.update(|_, cx| {
+            let Some(DocumentTab::Query(query)) = ws.read(cx).tabs.first().cloned() else { panic!("no query") };
+            query
+        });
+        cx.update(|window, cx| {
+            query.update(cx, |st, cx| st.editor.update(cx, |ed, cx| ed.set_value("", window, cx)));
+        });
+        cx.run_until_parked();
+        let center = |cx: &mut VisualTestContext, name: &'static str| cx.debug_bounds(name).expect(name).center();
+
+        // One object into the text.
+        let (from, text) = (center(cx, "nav-table-customers"), center(cx, "query-text"));
+        drag(cx, from, text);
+        let written =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| query.read(cx).editor.read(cx).value().to_string());
+        let one = written(cx);
+        assert!(one.contains("customers") && !one.contains("public"), "{one}");
+
+        // Several selected ones into the builder.
+        cx.update(|window, cx| {
+            query.update(cx, |st, cx| {
+                let builder = cx.new(|cx| QueryBuilderState::new(DatabaseType::Postgres, "public".into(), window, cx));
+                builder.update(cx, |st, cx| {
+                    let (seq, schema) = st.begin_loading(cx);
+                    let columns = ["invoices", "customers"].map(|name| (name.to_string(), Vec::new())).into();
+                    let schemas = vec![schema.clone()];
+                    st.loaded(
+                        seq,
+                        Ok(BuilderCatalog { schemas, schema, columns, keys: Default::default(), problem: None }),
+                        cx,
+                    );
+                });
+                st.builder = Some(builder);
+                st.builder_open = true;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        let (first, second) = (center(cx, "nav-table-invoices"), center(cx, "nav-table-customers"));
+        cx.simulate_click(first, Modifiers::default());
+        let toggle = cx.update(|_, cx| Modifiers::secondary_key(cx));
+        cx.simulate_click(second, toggle);
+        cx.run_until_parked();
+        let canvas = center(cx, "qb-drop");
+        drag(cx, second, canvas);
+        let mut names = cx.update(|_, cx| {
+            let builder = query.read(cx).builder.clone().expect("a builder");
+            builder.read(cx).model.tables.iter().map(|table| table.name.clone()).collect::<Vec<_>>()
+        });
+        names.sort();
+        assert_eq!(names, ["customers", "invoices"]);
+
+        // Where they already are, nothing happens.
+        let tabs = |cx: &mut VisualTestContext| cx.update(|_, cx| ws.read(cx).tabs.len());
+        let before = tabs(cx);
+        let home = center(cx, "nav-place-public");
+        drag(cx, second, home);
+        assert_eq!(tabs(cx), before);
+
+        // Another schema, then another server: a transfer is filled in, and not started.
+        for (place, target) in
+            [("nav-place-audit", ("fx-pg", "billing", "audit")), ("nav-place-fx-mysql", ("fx-mysql", "catalog", ""))]
+        {
+            let to = center(cx, place);
+            drag(cx, second, to);
+            cx.update(|_, cx| {
+                let Some(DocumentTab::Transfer(tr)) = ws.read(cx).tabs.last() else { panic!("no transfer") };
+                let tr = tr.read(cx);
+                let (source, to) = (tr.endpoint(false, cx).expect("source"), tr.endpoint(true, cx).expect("target"));
+                assert_eq!((source.database.as_str(), source.schema.as_str()), ("billing", "public"));
+                assert_eq!((to.connection_id.as_str(), to.database.as_str(), to.schema.as_str()), target);
+                assert_eq!(tr.tables(cx).len(), 2);
+                assert!(!tr.running);
+            });
+        }
     }
 
     #[test]

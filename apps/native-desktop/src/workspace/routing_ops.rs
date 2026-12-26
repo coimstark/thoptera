@@ -22,7 +22,7 @@ use crate::features::administration::{
     AccountCommand, AdministrationCallbacks, AdministrationState, render_administration_view,
 };
 use crate::features::backup::{BackupCallbacks, BackupWorkbenchState, render_backup_view};
-use crate::features::explorer::ExplorerFamily;
+use crate::features::explorer::{DraggedTables, DropPlace, ExplorerFamily};
 use crate::features::monitoring::{MonitoringCallbacks, MonitoringState, render_monitoring_view};
 use crate::features::objects::ObjectDetailItem;
 use crate::features::transfer::{TransferCallbacks, TransferWorkbenchState, render_transfer_view};
@@ -509,6 +509,26 @@ impl ThopteraWorkspace {
         let database = self.active_document_database(cx);
         let active = self.active_document_connection_id(cx);
         let tr = cx.new(|cx| TransferWorkbenchState::new(&self.connections, active.as_deref(), database, window, cx));
+        self.show_transfer_tab(tr, cx);
+    }
+
+    /// Fills in a transfer for tables dropped on another place. The user starts it.
+    pub fn open_transfer_of(
+        &mut self,
+        dragged: &DraggedTables,
+        place: &DropPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tr = cx.new(|cx| {
+            let mut tr = TransferWorkbenchState::new(&self.connections, Some(&dragged.connection_id), None, window, cx);
+            tr.fill_dropped(dragged, place, window, cx);
+            tr
+        });
+        self.show_transfer_tab(tr, cx);
+    }
+
+    fn show_transfer_tab(&mut self, tr: Entity<TransferWorkbenchState>, cx: &mut Context<Self>) {
         self.tabs.push(DocumentTab::Transfer(tr));
         self.active_tab = self.tabs.len() - 1;
         self.active_surface = WorkspaceSurface::Workspace;

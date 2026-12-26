@@ -6,9 +6,9 @@ use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Render, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use prism_ui::materials::{Material, SurfaceRole};
 use prism_ui::prelude::*;
@@ -635,6 +635,79 @@ fn selected_tables(rows: &[NavOutlineRow], ids: &[String]) -> Vec<(ObjectKey, Ob
     found.into_iter().map(|(_, object)| object).collect()
 }
 
+/// The selected objects of one schema, in the order of the tree.
+fn tables_in(rows: &[NavOutlineRow], ids: &[String], database: &str, schema: &str) -> Vec<String> {
+    let name = |row: &NavOutlineRow| match &row.kind {
+        NavOutlineRowKind::Table { id, database: db, schema: sc, table, .. } => {
+            (db == database && sc == schema && ids.contains(id)).then(|| table.clone())
+        }
+        _ => None,
+    };
+    rows.iter().filter_map(name).collect()
+}
+
+/// Tables and views on their way out of the tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraggedTables {
+    pub connection_id: String,
+    pub database: String,
+    pub schema: String,
+    pub tables: Vec<String>,
+}
+
+impl Render for DraggedTables {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = match self.tables.as_slice() {
+            [table] => table.clone(),
+            tables => format!("{} objects", tables.len()),
+        };
+        drag_label(label, cx)
+    }
+}
+
+/// What follows the pointer during a drag.
+pub fn drag_label(label: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let c = *cx.prism().colors();
+    div()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(4.0))
+        .bg(c.surface.hsla())
+        .border_1()
+        .border_color(c.separator.hsla())
+        .child(Text::caption(label))
+}
+
+/// Where tables can be dropped to copy them: a connection, and what is known of the place in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropPlace {
+    pub connection_id: String,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+}
+
+impl DropPlace {
+    /// Tables are not copied to where they are.
+    fn accepts(&self, dragged: &DraggedTables) -> bool {
+        let same = |place: &Option<String>, from: &String| place.as_ref().is_none_or(|place| place == from);
+        self.connection_id != dragged.connection_id
+            || !same(&self.database, &dragged.database)
+            || !same(&self.schema, &dragged.schema)
+    }
+}
+
+type OnDropTables = crate::features::UiFn2<DraggedTables, DropPlace>;
+
+fn takes_tables(row: Stateful<Div>, place: DropPlace, on_drop: &OnDropTables, highlight: Rgba) -> Stateful<Div> {
+    let on_drop = on_drop.clone();
+    let accepting = place.clone();
+    let name = place.schema.clone().or(place.database.clone()).unwrap_or(place.connection_id.clone());
+    row.debug_selector(move || format!("nav-place-{name}"))
+        .can_drop(move |dragged, _, _| dragged.downcast_ref().is_some_and(|dragged| accepting.accepts(dragged)))
+        .drag_over::<DraggedTables>(move |s, _, _, _| s.bg(highlight.with_alpha(0.35).hsla()))
+        .on_drop::<DraggedTables>(move |dragged, window, cx| on_drop(dragged.clone(), place.clone(), window, cx))
+}
+
 pub struct ExplorerSidebarProps<'a> {
     pub explorer: &'a Entity<ExplorerState>,
     pub connections: &'a [ConnectionConfig],
@@ -675,6 +748,7 @@ pub struct ExplorerCallbacks {
     pub on_open_er_diagram: crate::features::UiFn2<String, String>,
     pub on_open_schema_diff: crate::features::UiFn,
     pub on_open_data_compare: crate::features::UiFn3<String, String, String>,
+    pub on_drop_tables: OnDropTables,
     pub on_load_database: crate::features::UiFn1<String>,
     pub on_load_schema: crate::features::UiFn2<String, String>,
     pub on_open_sql: crate::features::UiFn1<String>,
@@ -787,6 +861,9 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
         let cb_er = callbacks.on_open_er_diagram.clone();
         let cb_diff = callbacks.on_open_schema_diff.clone();
         let cb_dc = callbacks.on_open_data_compare.clone();
+        let cb_drop = callbacks.on_drop_tables.clone();
+        // Databases, schemas and tables are those of the active connection.
+        let active_id = props.active_connection.map(|c| c.id.clone()).unwrap_or_default();
         let cb_load_db = callbacks.on_load_database.clone();
         let cb_load_sc = callbacks.on_load_schema.clone();
 
@@ -859,8 +936,9 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     let key_chev = key.clone();
                                     let (on_open, cfg_open) = (on_conn.clone(), cfg.clone());
 
-                                    div()
-                                        .id(("nav-row", ix))
+                                    let place =
+                                        DropPlace { connection_id: cfg.id.clone(), database: None, schema: None };
+                                    takes_tables(div().id(("nav-row", ix)), place, &cb_drop, pal.object_row_selected)
                                         .cursor_pointer()
                                         .w_full()
                                         .h(px(23.0))
@@ -1036,8 +1114,12 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     let on_ldb = cb_load_db.clone();
                                     let on_er = cb_er.clone();
                                     let on_diff = cb_diff.clone();
-                                    div()
-                                        .id(("nav-row", ix))
+                                    let place = DropPlace {
+                                        connection_id: active_id.clone(),
+                                        database: Some(database.clone()),
+                                        schema: None,
+                                    };
+                                    takes_tables(div().id(("nav-row", ix)), place, &cb_drop, pal.object_row_selected)
                                         .cursor_pointer()
                                         .w_full()
                                         .h(px(22.0))
@@ -1096,8 +1178,12 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     let on_lsc = cb_load_sc.clone();
                                     let on_er = cb_er.clone();
                                     let on_diff = cb_diff.clone();
-                                    div()
-                                        .id(("nav-row", ix))
+                                    let place = DropPlace {
+                                        connection_id: active_id.clone(),
+                                        database: Some(database.clone()),
+                                        schema: Some(schema.clone()),
+                                    };
+                                    takes_tables(div().id(("nav-row", ix)), place, &cb_drop, pal.object_row_selected)
                                         .cursor_pointer()
                                         .w_full()
                                         .h(px(22.0))
@@ -1209,6 +1295,18 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         vec![ObjectDetailItem::table(&database, &schema, &table, &table_type)]
                                     };
                                     let many = menu_items.len() > 1;
+                                    // A drag is about one schema, so what is selected in others stays behind. The
+                                    // label under the pointer says how many come along.
+                                    let mut tables = vec![table.clone()];
+                                    if is_sel {
+                                        tables = tables_in(&rows, &selected, &database, &schema);
+                                    }
+                                    let dragged = DraggedTables {
+                                        connection_id: active_id.clone(),
+                                        database: database.clone(),
+                                        schema: schema.clone(),
+                                        tables,
+                                    };
                                     let (rows_click, exp_right) = (rows.clone(), exp_c.clone());
                                     let (id_right, on_right) = (id.clone(), cb_sel_obj.clone());
                                     let key_right = ObjectKey::new(&database, &schema, &table);
@@ -1232,8 +1330,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     let ctx_query = cb_new_q.clone();
                                     let ctx_dc = cb_dc.clone();
 
+                                    let selector = format!("nav-table-{table}");
                                     div()
                                         .id(("nav-row", ix))
+                                        .debug_selector(move || selector)
                                         .cursor_pointer()
                                         .w_full()
                                         .h(px(22.0))
@@ -1246,6 +1346,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .flex()
                                         .items_center()
                                         .gap(px(5.0))
+                                        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                                         .when(!is_sel, |row| {
                                             row.on_mouse_down(MouseButton::Right, move |_, w, cx| {
                                                 exp_right.update(cx, |e, cx| {

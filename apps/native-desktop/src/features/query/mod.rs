@@ -3,6 +3,7 @@ use std::sync::{Arc, RwLock};
 
 use dbx_core::db::QueryResult;
 use dbx_core::query::ExecuteMultiResult;
+use dbx_sql::data_grid_sql::qualified_table_name;
 use dbx_sql::query_execution_sql::supports_sql_query;
 use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::Sizable as _;
@@ -18,7 +19,7 @@ use prism_ui::prelude::*;
 use crate::app::failed_statement;
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
 use crate::features::data_grid::{GridTableDelegate, InspectedCell};
-use crate::features::explorer::dialect_badge_name;
+use crate::features::explorer::{DraggedTables, dialect_badge_name};
 use crate::theme::NavicatPalette;
 
 pub mod builder;
@@ -147,6 +148,24 @@ impl QueryTabState {
     /// and the tab's currently bound connection.
     pub fn accepts_execution_result(&self, seq: u64, conn_id: &str) -> bool {
         execution_result_matches(self.execution_seq, self.connection_id.as_deref(), seq, conn_id)
+    }
+
+    /// Whether statements of this tab can name these tables.
+    pub fn is_place_of(&self, dragged: &DraggedTables) -> bool {
+        self.connection_id.as_ref() == Some(&dragged.connection_id) && self.database == dragged.database
+    }
+
+    /// Writes the names of dropped tables at the cursor, with their schema where the tab has another.
+    fn insert_names(&mut self, dragged: &DraggedTables, window: &mut Window, cx: &mut Context<Self>) {
+        let schema = Some(dragged.schema.as_str()).filter(|schema| *schema != self.schema);
+        let names = dragged.tables.iter().map(|table| qualified_table_name(Some(self.db_type), schema, table));
+        let names = names.collect::<Vec<_>>().join(", ");
+        self.editor.update(cx, |editor, cx| {
+            editor.insert(names, window, cx);
+            editor.focus(window, cx);
+        });
+        self.dirty = true;
+        cx.notify();
     }
 
     pub fn supports_manual_tx(db_type: DatabaseType) -> bool {
@@ -862,11 +881,22 @@ pub fn render_query_workspace(
         .child(drawer_body);
 
     let builder = state.builder.clone().filter(|_| state.builder_open);
-    let editor = state.editor.clone();
+    let (place, names) = (query.clone(), query.clone());
+    let text = div()
+        .id("query-text")
+        .debug_selector(|| "query-text".into())
+        .size_full()
+        .can_drop(move |dragged, _, cx| {
+            dragged.downcast_ref().is_some_and(|dragged| place.read(cx).is_place_of(dragged))
+        })
+        .on_drop::<DraggedTables>(move |dragged, window, cx| {
+            names.update(cx, |st, cx| st.insert_names(dragged, window, cx));
+        })
+        .child(CodeEditor::new(&state.editor));
     let body = match builder {
         Some(builder) => builder_view::render_query_builder(query, &builder, callbacks.on_builder_load, cx),
         None => v_resizable("query-vsplit")
-            .child(resizable_panel().child(div().size_full().child(CodeEditor::new(&editor))))
+            .child(resizable_panel().child(text))
             .child(resizable_panel().size(px(280.0)).child(drawer))
             .into_any_element(),
     };

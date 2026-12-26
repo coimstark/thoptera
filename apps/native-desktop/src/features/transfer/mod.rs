@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use dbx_sql::sql_dialect::is_schema_aware;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -11,6 +12,7 @@ use prism_ui::prelude::*;
 
 use crate::app::{ColumnMapping, ImportPlan, TransferColumns, TransferEndpoint};
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
+use crate::features::explorer::{DraggedTables, DropPlace};
 use crate::features::schema::diff::ConnectionChoice;
 use crate::theme::NavicatPalette;
 
@@ -204,6 +206,36 @@ impl TransferWorkbenchState {
             select.update(cx, |select, cx| select.set_selected_index(row, window, cx));
         }
         (self.available, self.column_map) = (None, None);
+        cx.notify();
+    }
+
+    /// Fills in both sides for tables that were dropped on another place.
+    pub fn fill_dropped(
+        &mut self,
+        dragged: &DraggedTables,
+        place: &DropPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What the tree calls a schema is the database itself on engines without schemas.
+        let schema_in = |id: &str, schema: &str| {
+            let aware = self.conn_types.get(id).copied().is_some_and(is_schema_aware);
+            if aware { schema.to_string() } else { String::new() }
+        };
+        let source = (dragged.database.clone(), schema_in(&dragged.connection_id, &dragged.schema));
+        let target = self.connections.iter().find(|c| c.id == place.connection_id);
+        let (database, schema) = target.map(default_scope).unwrap_or_default();
+        let named = place.schema.as_ref().map(|schema| schema_in(&place.connection_id, schema));
+        let target = (place.database.clone().unwrap_or(database), named.unwrap_or(schema));
+        for (scope, (database, schema)) in [(&self.source_scope, source), (&self.target_scope, target)] {
+            scope.database.update(cx, |input, cx| input.set_value(database, window, cx));
+            scope.schema.update(cx, |input, cx| input.set_value(schema, window, cx));
+        }
+        let row = self.connections.iter().position(|c| c.id == place.connection_id);
+        let row = row.map(|row| gpui_kit::component::IndexPath::default().row(row));
+        self.target_select.update(cx, |select, cx| select.set_selected_index(row, window, cx));
+        self.target_conn_id = Some(place.connection_id.clone());
+        self.tables_input.update(cx, |input, cx| input.set_value(dragged.tables.join(", "), window, cx));
         cx.notify();
     }
 
