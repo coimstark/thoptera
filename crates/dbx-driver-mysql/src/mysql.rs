@@ -6025,6 +6025,29 @@ fn list_check_constraints_sql(database: &str, table: &str, mariadb: bool, no_bac
     )
 }
 
+/// MySQL 8 writes the condition as the content of a string, `(`a` = _utf8mb4\'x\')`, which it does not
+/// accept back. A quote that opens a string has no backslash before it in any other form.
+fn plain_check_clause(clause: String) -> String {
+    if !clause.split_once('\'').is_some_and(|(before, _)| before.ends_with('\\')) {
+        return clause;
+    }
+    let mut plain = String::with_capacity(clause.len());
+    let mut characters = clause.chars();
+    while let Some(character) = characters.next() {
+        plain.push(match character {
+            '\\' => match characters.next() {
+                Some('0') => '\0',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some(escaped) => escaped,
+                None => '\\',
+            },
+            other => other,
+        });
+    }
+    plain
+}
+
 /// The checks of a table; empty for a server that has none yet (before MySQL 8.0.16 and
 /// MariaDB 10.2.22).
 pub async fn list_check_constraints(
@@ -6047,7 +6070,7 @@ pub async fn list_check_constraints(
         .map(|row| ConstraintInfo {
             name: get_str_by_name(row, "CONSTRAINT_NAME"),
             constraint_type: "CHECK".to_string(),
-            definition: get_str_by_name(row, "CHECK_CLAUSE"),
+            definition: plain_check_clause(get_str_by_name(row, "CHECK_CLAUSE")),
             columns: Vec::new(),
             ref_schema: None,
             ref_table: None,
@@ -10061,6 +10084,16 @@ pub async fn list_triggers(pool: &MySqlPool, database: &str, table: &str) -> Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_check_of_mysql_8_reads_as_it_was_written() {
+        let plain = |text: &str| plain_check_clause(text.to_string());
+        assert_eq!(plain(r"((`a` <> _utf8mb4\')\') or (`b` = 1))"), "((`a` <> _utf8mb4')') or (`b` = 1))");
+        // A quote and a backslash inside the string are escaped twice.
+        assert_eq!(plain(r"(`a` = _utf8mb4\'it\\\'s \\\\\')"), r"(`a` = _utf8mb4'it\'s \\')");
+        assert_eq!(plain("(`a` > 0)"), "(`a` > 0)");
+        assert_eq!(plain(r"(`a` = 'it\'s')"), r"(`a` = 'it\'s')");
+    }
+
     #[test]
     fn stateless_http_pool_does_not_claim_a_persistent_client_session() {
         let mut pool = super::MySqlPool::new("mysql://root@127.0.0.1:3306", 1);
