@@ -8,7 +8,7 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 | `cargo test -p thoptera-desktop --test integration` | Real SQLite (1 M rows), PostgreSQL and Redis: values, saves, structure, transfer, backup, cancel | PostgreSQL and Redis binaries, a non-root user. `THOPTERA_TEST_PG_BIN` overrides discovery |
 | the same with `-- --include-ignored` | Adds a real MariaDB server: values, structure, locks, dump and restore | `mariadbd`, `THOPTERA_TEST_MYSQL_BIN` |
 | | It also runs PostgreSQL behind a real SSH server and an HTTP proxy, and checks certificates on PostgreSQL, MariaDB and Redis | `sshd`, `ssh-keygen`, `openssl` |
-| `… --test integration -- --ignored container_` | MySQL 8.4, and MongoDB with TLS, in containers | Docker. CI runs it on Linux |
+| `… --test integration -- --ignored container_` | MySQL 8.4, and MongoDB with TLS and with documents, in containers | Docker. CI runs it on Linux |
 | `cargo test -p thoptera-desktop --test visual` | Rendered fixture screens. Fixtures, not live data | macOS. It skips elsewhere, and a skip is not a pass |
 | `cargo test -p dbx-driver-tibero` | SQL, DSN, the external driver as a process. No connectivity | |
 | `scripts/verify-tibero-readonly.sh` | Live Tibero, read-only; with `THOPTERA_TIBERO_DRIVER` through the external driver | Linux x86_64, vendor library, server access |
