@@ -22,6 +22,63 @@ use dbx_sql::schema_diff::{
 use dbx_sql::sql_dialect::DialectKind;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 
+use crate::features::objects::{ObjectDetailItem, object_schema};
+
+/// A statement that changes one database object.
+#[derive(Clone, Debug)]
+pub struct ObjectStatement {
+    schema: String,
+    /// The table it changes, or `None` for other objects.
+    table: Option<String>,
+    pub sql: String,
+}
+
+impl ObjectStatement {
+    pub fn new(db_type: DatabaseType, item: &ObjectDetailItem, sql: String) -> Self {
+        Self {
+            schema: object_schema(db_type, item).unwrap_or_default(),
+            table: item.is_table().then(|| item.name.clone()),
+            sql,
+        }
+    }
+}
+
+/// Runs the statements together: views and routines first, which may use the tables, then the tables,
+/// those that refer to others before those they refer to.
+pub async fn change_objects(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    statements: Vec<ObjectStatement>,
+) -> Result<(), String> {
+    let count = statements.len();
+    let mut ordered = Vec::with_capacity(count);
+    let mut tables: BTreeMap<String, HashMap<String, String>> = BTreeMap::new();
+    for ObjectStatement { schema, table, sql } in statements {
+        match table {
+            Some(table) => drop(tables.entry(schema).or_default().insert(table, sql)),
+            None => ordered.push(sql),
+        }
+    }
+    for (schema, mut by_name) in tables {
+        let mut names: Vec<String> = by_name.keys().cloned().collect();
+        names.sort();
+        let sorted =
+            dbx_core::transfer::sort_tables_by_fk_dependency(&state, &connection_id, &database, &schema, &names, false)
+                .await?;
+        ordered.extend(sorted.iter().filter_map(|name| by_name.remove(name)));
+    }
+    if ordered.len() != count {
+        return Err(format!("Nothing was changed: {count} objects were chosen, but {} were found.", ordered.len()));
+    }
+    super::apply_dml_statements(state, connection_id, database, ordered).await.map(drop).map_err(|error| {
+        if count == 1 {
+            return error;
+        }
+        format!("{error}\n\nOther objects may have been changed before this failure. The list shows what is there now.")
+    })
+}
+
 pub async fn list_schemas(
     state: Arc<AppState>,
     connection_id: String,

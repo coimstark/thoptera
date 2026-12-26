@@ -143,7 +143,8 @@ pub struct ThopteraWorkspace {
     pub object_category: ToolbarCategory,
     pub objects_view_mode: ObjectsViewMode,
     pub objects_filter_input: Entity<InputState>,
-    pub selected_object: Option<ObjectKey>,
+    /// The first is the one that the information pane describes.
+    pub selected_objects: Vec<ObjectKey>,
     pub info_pane_tab: InfoPaneTab,
     pub nav_active_only: bool,
     pub nav_favorites_only: bool,
@@ -215,7 +216,7 @@ impl ThopteraWorkspace {
             object_category: ToolbarCategory::Table,
             objects_view_mode: ObjectsViewMode::Detail,
             objects_filter_input,
-            selected_object: None,
+            selected_objects: Vec::new(),
             info_pane_tab: InfoPaneTab::General,
             nav_active_only: false,
             nav_favorites_only: false,
@@ -1046,6 +1047,84 @@ impl ThopteraWorkspace {
         Some(cfg)
     }
 
+    fn confirm_drop(
+        &mut self,
+        database: String,
+        items: Vec<ObjectDetailItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cfg) = self.writable_connection(window, cx) else { return };
+        let mut statements = Vec::new();
+        for item in &items {
+            let Some(sql) = crate::features::objects::drop_object_sql(cfg.db_type, item) else {
+                let detail = format!("{} is not a database object.", item.name);
+                toast(window, cx, Status::Info, "Nothing to drop", Some(detail.into()));
+                return;
+            };
+            statements.push(crate::app::ObjectStatement::new(cfg.db_type, item, sql));
+        }
+        self.confirm_object_change(&cfg, database, ["Drop", "Dropped"], items, statements, window, cx);
+    }
+
+    fn confirm_empty(
+        &mut self,
+        database: String,
+        items: Vec<ObjectDetailItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cfg) = self.writable_connection(window, cx) else { return };
+        let statement = |item| {
+            let sql = crate::features::objects::empty_table_sql(cfg.db_type, item)?;
+            Some(crate::app::ObjectStatement::new(cfg.db_type, item, sql))
+        };
+        let Some(statements) = items.iter().map(statement).collect() else { return };
+        self.confirm_object_change(&cfg, database, ["Empty", "Emptied"], items, statements, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn confirm_object_change(
+        &mut self,
+        cfg: &ConnectionConfig,
+        database: String,
+        [verb, done]: [&'static str; 2],
+        items: Vec<ObjectDetailItem>,
+        statements: Vec<crate::app::ObjectStatement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = match items.as_slice() {
+            [] => return,
+            [item] => item.name.clone(),
+            many => format!("{} objects", many.len()),
+        };
+        let effect =
+            if verb == "Empty" { "This removes every row and cannot be undone." } else { "This cannot be undone." };
+        let sql: Vec<String> = statements.iter().map(|statement| statement.sql.clone()).collect();
+        let summary = format!("Connection: {}\n\n{}\n\n{effect}", cfg.name, statement_list(&sql));
+        let run = object_change(&cfg.id, &database, format!("{done} {what}"), cx);
+        confirm_destructive_sql(window, cx, format!("{verb} {what}"), summary, verb, move |window, cx| {
+            run(statements.clone(), window, cx);
+        });
+    }
+
+    fn ask_new_name(&mut self, database: String, item: ObjectDetailItem, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cfg) = self.writable_connection(window, cx) else { return };
+        let message =
+            format!("Connection: {}\n\nQueries, views and programs that use the old name may stop working.", cfg.name);
+        let run = object_change(&cfg.id, &database, format!("Renamed {}", item.name), cx);
+        let field = DialogField::new("Name", item.name.clone());
+        let renamed = cx.entity().downgrade();
+        field_dialog(window, cx, "Rename", message, vec![field], "Rename", move |values, window, cx| {
+            let sql = crate::features::objects::rename_object_sql(cfg.db_type, &item, &values[0])?;
+            run(vec![crate::app::ObjectStatement::new(cfg.db_type, &item, sql)], window, cx);
+            let key = ObjectKey { name: values[0].trim().to_string(), ..ObjectKey::of(&item) };
+            let _ = renamed.update(cx, |ws, _| ws.selected_objects = vec![key]);
+            Ok(())
+        });
+    }
+
     fn apply_structure_ddl(
         &mut self,
         s_app: &Entity<TableStructureState>,
@@ -1099,29 +1178,41 @@ impl ThopteraWorkspace {
     }
 }
 
-/// Runs a statement that changes a database object, reports `done` and reads the objects again.
+/// The statements that a confirmation shows. A long list is cut, and says so.
+fn statement_list(statements: &[String]) -> String {
+    const SHOWN: usize = 12;
+    let mut list = statements.iter().take(SHOWN).cloned().collect::<Vec<_>>().join("\n");
+    if statements.len() > SHOWN {
+        list.push_str(&format!("\n… and {} more, {} in all", statements.len() - SHOWN, statements.len()));
+    }
+    list
+}
+
+/// Runs statements that change database objects, reports `done` and reads the objects again, also after a
+/// failure: on engines that commit each statement, those before the failed one took effect.
 fn object_change(
     connection_id: &str,
     database: &str,
     done: String,
     cx: &Context<ThopteraWorkspace>,
-) -> impl Fn(String, &mut Window, &mut App) + 'static {
+) -> impl Fn(Vec<crate::app::ObjectStatement>, &mut Window, &mut App) + 'static {
     let (this, cid, database) = (cx.entity().downgrade(), connection_id.to_string(), database.to_string());
-    move |sql, window, cx| {
+    move |statements, window, cx| {
         let Ok(state) = cx.global::<crate::app::AppServices>().app_state() else { return };
         let (cid_run, db_run) = (cid.clone(), database.clone());
-        let task = cx.global::<crate::tasks::DbRuntime>().run(CancellationToken::new(), move |_| {
-            crate::app::apply_dml_statements(state, cid_run, db_run, vec![sql])
-        });
+        let task = cx
+            .global::<crate::tasks::DbRuntime>()
+            .run(CancellationToken::new(), move |_| crate::app::change_objects(state, cid_run, db_run, statements));
         let (this, cid, database, done) = (this.clone(), cid.clone(), database.clone(), done.clone());
         window
             .spawn(cx, async move |cx| {
-                if succeeded(task.await, "The object was not changed", cx).is_some() {
-                    let _ = cx.update(|window, cx| {
+                let changed = succeeded(task.await, "The change failed", cx).is_some();
+                let _ = cx.update(|window, cx| {
+                    if changed {
                         toast(window, cx, Status::Success, done, None);
-                        let _ = this.update(cx, |ws, cx| ws.fetch_schemas_for_connection(cid, database, window, cx));
-                    });
-                }
+                    }
+                    let _ = this.update(cx, |ws, cx| ws.fetch_schemas_for_connection(cid, database, window, cx));
+                });
             })
             .detach();
     }
@@ -1441,11 +1532,29 @@ impl ThopteraWorkspace {
                     });
                 }
             }),
-            on_select_object: Rc::new({
+            on_delete_objects: Rc::new({
                 let this = this.clone();
-                move |key, _, cx| {
+                move |database, items, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.confirm_drop(database, items, window, cx));
+                }
+            }),
+            on_empty_tables: Rc::new({
+                let this = this.clone();
+                move |database, items, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.confirm_empty(database, items, window, cx));
+                }
+            }),
+            on_rename_object: Rc::new({
+                let this = this.clone();
+                move |database, item, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.ask_new_name(database, item, window, cx));
+                }
+            }),
+            on_select_objects: Rc::new({
+                let this = this.clone();
+                move |keys, _, cx| {
                     let _ = this.update(cx, |ws, cx| {
-                        ws.selected_object = Some(key);
+                        ws.selected_objects = keys;
                         cx.notify();
                     });
                 }
@@ -1737,7 +1846,7 @@ impl ThopteraWorkspace {
             &objects_filter_str,
         );
         let selected_object =
-            self.selected_object.as_ref().and_then(|key| key.find(&object_items)).map(|ix| object_items[ix].clone());
+            self.selected_objects.first().and_then(|key| key.find(&object_items)).map(|ix| object_items[ix].clone());
 
         let er_diagram_for_objects = if self.objects_tab_active && self.objects_view_mode == ObjectsViewMode::ErDiagram
         {
@@ -1749,11 +1858,11 @@ impl ThopteraWorkspace {
         let objects_body = if self.objects_tab_active {
             let db_for_er = active_db.clone().unwrap_or_else(|| "main".to_string());
             let obj_cb = ObjectsBrowserCallbacks {
-                on_select_object: Rc::new({
+                on_select_objects: Rc::new({
                     let this = this.clone();
-                    move |it: ObjectDetailItem, _, cx| {
+                    move |keys, _, cx| {
                         let _ = this.update(cx, |ws, cx| {
-                            ws.selected_object = Some(ObjectKey::of(&it));
+                            ws.selected_objects = keys;
                             cx.notify();
                         });
                     }
@@ -1784,55 +1893,18 @@ impl ThopteraWorkspace {
                         let _ = this.update(cx, |ws, cx| ws.open_new_query_tab(None, window, cx));
                     }
                 }),
-                on_delete_object: Rc::new({
+                on_delete_objects: Rc::new({
                     let this = this.clone();
                     let database = active_db.clone().unwrap_or_else(|| "main".to_string());
-                    move |it: ObjectDetailItem, window, cx| {
-                        let _ = this.update(cx, |ws, cx| {
-                            let Some(cfg) = ws.writable_connection(window, cx) else { return };
-                            let Some(sql) = crate::features::objects::drop_object_sql(cfg.db_type, &it) else {
-                                let detail = format!("{} is not a database object.", it.name);
-                                toast(window, cx, Status::Info, "Nothing to drop", Some(detail.into()));
-                                return;
-                            };
-                            let summary = format!("Connection: {}\n\n{sql}\n\nThis cannot be undone.", cfg.name);
-                            let run = object_change(&cfg.id, &database, format!("Dropped {}", it.name), cx);
-                            confirm_destructive_sql(window, cx, "Drop Object", summary, "Drop", move |window, cx| {
-                                run(sql.clone(), window, cx);
-                            });
-                        });
+                    move |items, window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.confirm_drop(database.clone(), items, window, cx));
                     }
                 }),
                 on_rename_object: Rc::new({
                     let this = this.clone();
                     let database = active_db.clone().unwrap_or_else(|| "main".to_string());
-                    move |it: ObjectDetailItem, window, cx| {
-                        let _ = this.update(cx, |ws, cx| {
-                            let Some(cfg) = ws.writable_connection(window, cx) else { return };
-                            let message = format!(
-                                "Connection: {}\n\nQueries, views and programs that use the old name may stop working.",
-                                cfg.name
-                            );
-                            let run = object_change(&cfg.id, &database, format!("Renamed {}", it.name), cx);
-                            let field = DialogField::new("Name", it.name.clone());
-                            let renamed = this.clone();
-                            field_dialog(
-                                window,
-                                cx,
-                                "Rename",
-                                message,
-                                vec![field],
-                                "Rename",
-                                move |values, window, cx| {
-                                    let sql =
-                                        crate::features::objects::rename_object_sql(cfg.db_type, &it, &values[0])?;
-                                    run(sql, window, cx);
-                                    let key = ObjectKey { name: values[0].trim().to_string(), ..ObjectKey::of(&it) };
-                                    let _ = renamed.update(cx, |ws, _| ws.selected_object = Some(key));
-                                    Ok(())
-                                },
-                            );
-                        });
+                    move |item, window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.ask_new_name(database.clone(), item, window, cx));
                     }
                 }),
                 on_duplicate_table: Rc::new({
@@ -1843,22 +1915,11 @@ impl ThopteraWorkspace {
                             this.update(cx, |ws, cx| ws.duplicate_table(it, database.clone(), with_data, window, cx));
                     }
                 }),
-                on_empty_table: Rc::new({
+                on_empty_tables: Rc::new({
                     let this = this.clone();
                     let database = active_db.clone().unwrap_or_else(|| "main".to_string());
-                    move |it: ObjectDetailItem, window, cx| {
-                        let _ = this.update(cx, |ws, cx| {
-                            let Some(cfg) = ws.writable_connection(window, cx) else { return };
-                            let Some(sql) = crate::features::objects::empty_table_sql(cfg.db_type, &it) else { return };
-                            let summary = format!(
-                                "Connection: {}\n\n{sql}\n\nThis removes every row and cannot be undone.",
-                                cfg.name
-                            );
-                            let run = object_change(&cfg.id, &database, format!("Emptied {}", it.name), cx);
-                            confirm_destructive_sql(window, cx, "Empty Table", summary, "Empty", move |window, cx| {
-                                run(sql.clone(), window, cx);
-                            });
-                        });
+                    move |items, window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.confirm_empty(database.clone(), items, window, cx));
                     }
                 }),
                 on_ask_ai: Rc::new({
@@ -1928,7 +1989,7 @@ impl ThopteraWorkspace {
                     explorer: &active_exp,
                     category: self.object_category,
                     view_mode: self.objects_view_mode,
-                    selected: self.selected_object.as_ref(),
+                    selected: &self.selected_objects,
                     filter_input: &self.objects_filter_input,
                     er_diagram_body: er_diagram_for_objects,
                 },
