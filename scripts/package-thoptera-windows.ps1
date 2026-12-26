@@ -54,7 +54,7 @@ New-Item -ItemType Directory -Force -Path $StageDir, $NoticesDir | Out-Null
 Copy-Item -Path $BinSrc -Destination (Join-Path $StageDir $BinName) -Force
 # Apache-2.0 requires both files to accompany the binary.
 Copy-Item -Path (Join-Path $RootDir "LICENSE"), (Join-Path $RootDir "NOTICE") -Destination $NoticesDir -Force
-Copy-Item -Path (Join-Path $RootDir "apps/native-desktop/assets/icons/fluent/LICENSE") -Destination (Join-Path $NoticesDir "LICENSE-fluent-icons") -Force
+Copy-Item -Path (Join-Path $RootDir "assets/icons/fluent/LICENSE") -Destination (Join-Path $NoticesDir "LICENSE-fluent-icons") -Force
 $LicenseTarget = if ($Target -ne "") { $Target } else { "$Arch-pc-windows-msvc" }
 & python (Join-Path $RootDir "scripts/third-party-licenses.py") --target $LicenseTarget (Join-Path $NoticesDir "THIRD-PARTY-LICENSES.txt")
 if ($LASTEXITCODE -ne 0) {

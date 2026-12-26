@@ -1,0 +1,28 @@
+/target/
+/dist/
+__pycache__/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Agents and tools
+.claude/
+.codex/
+.mcp.json
+
+# Screenshots of other products and of real servers stay on the computer they were made on
+/docs/references/
+/docs/screenshots/
+/docs/thoptera/references/
+/docs/thoptera/screenshots/
+
+# Credentials
+.env
+.env.*
+
+# Never ship the vendor's client
+libtbcli*
+libtbertl*
+tibero*.tar.gz

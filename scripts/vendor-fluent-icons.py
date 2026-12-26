@@ -12,7 +12,7 @@ import shutil
 import sys
 
 VERSION = "1.1.348"
-ROOT = pathlib.Path(__file__).resolve().parent.parent / "apps/native-desktop"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets/icons/fluent"
 
 # Lucide name that PRISM and GPUI ask for -> Fluent icon that is drawn instead.

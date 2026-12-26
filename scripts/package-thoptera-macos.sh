@@ -95,10 +95,10 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-cp "${ROOT_DIR}/apps/native-desktop/app-icon/thoptera.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
+cp "${ROOT_DIR}/app-icon/thoptera.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
 # Apache-2.0 requires both files to accompany the binary.
 cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/NOTICE" "${APP_DIR}/Contents/Resources/"
-cp "${ROOT_DIR}/apps/native-desktop/assets/icons/fluent/LICENSE" "${APP_DIR}/Contents/Resources/LICENSE-fluent-icons"
+cp "${ROOT_DIR}/assets/icons/fluent/LICENSE" "${APP_DIR}/Contents/Resources/LICENSE-fluent-icons"
 python3 "${ROOT_DIR}/scripts/third-party-licenses.py" --target "${TARGET_TRIPLE:-$(rustc -vV | sed -n 's/^host: //p')}" \
   "${APP_DIR}/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 

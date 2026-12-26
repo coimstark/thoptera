@@ -7,8 +7,8 @@ The strategy costs nothing: standard GitHub runners, no Apple Developer membersh
 | System | Command | Result |
 |---|---|---|
 | macOS 14+ | `scripts/package-thoptera-macos.sh [--dmg]` | `dist/Thoptera.app`, `thoptera-VERSION-macos-ARCH.dmg` |
-| Linux | `scripts/package-thoptera-linux.sh` | `thoptera-VERSION-linux-ARCH.tar.gz` |
-| Windows | `scripts/package-thoptera-windows.ps1` | `thoptera-VERSION-windows-x86_64.zip` |
+| Linux | `scripts/package-thoptera-linux.sh` | `thoptera-VERSION-linux-ARCH.tar.gz`, and with `dpkg-deb` `thoptera_VERSION_ARCH.deb` |
+| Windows | `scripts/package-thoptera-windows.ps1` | `thoptera-VERSION-windows-x86_64.zip`, and with Inno Setup 6 `…-setup.exe` |
 
 Each script builds the release program unless told to use the existing one (`--skip-build`, `-SkipBuild`), and adds `LICENSE`, `NOTICE` and the licences of all linked crates (`scripts/third-party-licenses.py`). The Tibero client library is never included; the app loads the one that is installed.
 
@@ -16,8 +16,8 @@ Each script builds the release program unless told to use the existing one (`--s
 
 | Workflow | Runs | Does |
 |---|---|---|
-| [`thoptera-ci.yml`](../../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers and the DBX engine's own tests on Linux. A newer push cancels the older run |
-| [`thoptera-release.yml`](../../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** |
+| [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers on Linux. A newer push cancels the older run |
+| [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** |
 
 - Tests are not repeated for a release, and the packages use the binary that was just built.
 - Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary.
@@ -40,9 +40,8 @@ The caches take 4.0 GB of the 10 GB that are free. All jobs run at the same time
 | Linux arm64 | 17 min | 47.5 MB |
 | Linux x86_64 | 18 to 21 min | 50.3 MB |
 | macOS arm64 | 22 to 27 min | 48.3 MB |
-| macOS x86_64 | 59 min | |
-| Windows x86_64 | 36 min to the end of the build | No package yet |
-
+| macOS x86_64 | 59 to 61 min | 53 MB |
+| Windows x86_64 | 35 min | 41 MB, archive and installer |
 
 ## Packages built on a personal machine
 
@@ -52,6 +51,6 @@ Rust keeps source paths in the program, so a package built locally contains the 
 
 macOS packages are signed ad hoc, Windows and Linux packages not at all. What a user sees and how to verify a download is in [`public/INSTALL.md`](public/INSTALL.md). SignPath Foundation signs open-source projects for free but accepts only projects that already have a release, so the application comes after the first one: [`public/CODE_SIGNING.md`](public/CODE_SIGNING.md).
 
-## Public repository
+## Why not cargo-packager
 
-`coimstark/thoptera` is an ordinary Git repository on top of DBX's own history, with `origin` for Thoptera and `upstream` for DBX, which refuses pushes.
+Version 0.11.8 was read on 2026-12-26. It signs macOS apps with the hardened runtime, which refuses the database client libraries a user installs, adds an obsolete key to `Info.plist`, and gives the Linux desktop file a name that does not match the window. The scripts do the same work in less than a tool that has to be corrected afterwards.

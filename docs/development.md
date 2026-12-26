@@ -3,7 +3,6 @@
 ## Prerequisites
 
 - **Rust**: `1.100.0` (Edition `2024`), `rustfmt`, `clippy`
-- **Node.js**: `>= 20` (for `scripts/core-architecture.test.mjs`)
 - **macOS**: Xcode Command Line Tools (`sips`, `iconutil`, `codesign`)
 - **Linux**: `libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libssl-dev`
 - **Windows**: Visual Studio C++ Build Tools (MSVC)
@@ -12,27 +11,24 @@
 ## Repository Guardrails
 
 - Do **not** override Cargo `target-dir` or `rustc-wrapper` in the repository; the developer's global Cargo configuration manages them.
-- Never run `cargo check --workspace --all-features` (SQLite cipher features `sqlite-bundled`, `sqlite-sqlcipher`, and `sqlite-multiple-ciphers` are mutually exclusive).
-- Keep `crates/dbx-core/src/` root limited to `lib.rs` and `cc_switch.rs`. Place shared domain code inside subdirectories (`connection/`, `query/`, `schema/`, `data/`, `ai/`, `admin/`, `persistence/`, `safety/`, `host/`).
+- Never run `cargo check --all-features` (SQLite cipher features `sqlite-bundled`, `sqlite-sqlcipher`, and `sqlite-multiple-ciphers` are mutually exclusive).
+- The engine is a dependency. Change it in our fork of DBX, see [`upstream-sync.md`](upstream-sync.md).
 
 ## Common Commands
 
 ```bash
 # Run native Thoptera desktop app
-cargo run -p thoptera-desktop
+cargo run
 
 # Launch deterministic UI fixture states (connections, editor, sql, grid, er, redis, assistant, plugins, settings)
-cargo run -p thoptera-desktop -- --fixture sql
+cargo run -- --fixture sql
 
 # Run all unit, visual, and integration tests
-cargo test -p thoptera-desktop
+cargo test
 
-# Check upstream boundary & workspace manifest rules
-node --test scripts/core-architecture.test.mjs
-
-# Format & lint thoptera-desktop strictly
-cargo fmt -p thoptera-desktop -- --check
-cargo clippy -p thoptera-desktop --all-targets --no-deps -- -D warnings
+# Format and lint
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
 ```
 
 ## Shared DBX Storage Interoperability

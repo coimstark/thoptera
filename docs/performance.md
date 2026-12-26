@@ -2,7 +2,7 @@
 
 > The macOS figures below were recorded by an earlier agent on an earlier build. They were not reproduced during the takeover and `benchmarks/latest.json` is that agent's output. Linux figures measured since are in [`ledger.md`](ledger.md).
 
-All numbers below were measured on `Darwin 27.2.0` (`arm64`) from release builds generated with `cargo build --release` and collected reproducibly via [`scripts/bench-thoptera.py`](../../scripts/bench-thoptera.py) (raw output: [`benchmarks/latest.json`](benchmarks/latest.json)).
+All numbers below were measured on `Darwin 27.2.0` (`arm64`) from release builds generated with `cargo build --release` and collected reproducibly via [`scripts/bench-thoptera.py`](../scripts/bench-thoptera.py) (raw output: [`benchmarks/latest.json`](benchmarks/latest.json)).
 
 ## Measured Artifact Sizes
 

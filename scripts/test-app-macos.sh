@@ -54,7 +54,7 @@ case "${ACTION}" in
     rm -rf "${APP}"
     mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
     cp -c "${THOPTERA_BIN:-${TARGET}/debug/thoptera}" "${APP}/Contents/MacOS/${EXE}"
-    cp "${ROOT}/apps/native-desktop/app-icon/thoptera.icns" "${APP}/Contents/Resources/AppIcon.icns"
+    cp "${ROOT}/app-icon/thoptera.icns" "${APP}/Contents/Resources/AppIcon.icns"
     PLIST="${APP}/Contents/Info.plist"
     plutil -create xml1 "${PLIST}"
     set_key() { plutil -insert "$1" "-$2" "$3" "${PLIST}"; }

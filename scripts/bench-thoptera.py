@@ -21,7 +21,7 @@ META = json.loads(
 )
 TARGET_DIR = Path(META["target_directory"])
 RELEASE_DIR = TARGET_DIR / "release"
-OUT_PATH = ROOT / "docs" / "thoptera" / "benchmarks" / "latest.json"
+OUT_PATH = ROOT / "docs" / "benchmarks" / "latest.json"
 OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 

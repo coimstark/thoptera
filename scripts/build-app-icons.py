@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renders the Thoptera app icon to the formats each platform installs.
 
-Run after editing apps/native-desktop/app-icon/thoptera.svg and commit the results, so that
+Run after editing app-icon/thoptera.svg and commit the results, so that
 packaging needs no graphics tools. Requires `pip install cairosvg pillow`.
 """
 import io
@@ -11,7 +11,7 @@ from pathlib import Path
 import cairosvg
 from PIL import Image
 
-ICON_DIR = Path(__file__).resolve().parent.parent / "apps/native-desktop/app-icon"
+ICON_DIR = Path(__file__).resolve().parent.parent / "app-icon"
 SOURCE = ICON_DIR / "thoptera.svg"
 # ICNS type codes that hold PNG data, with their pixel sizes.
 ICNS_TYPES = [

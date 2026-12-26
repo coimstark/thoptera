@@ -2,7 +2,7 @@
 
 Read on 2026-12-26 from <https://www.navicat.com/en/products/navicat-premium-release-note>: Windows 18.0.10 back to 8.2, macOS 18.0.7 back to 8.1, Linux 18.0.3 back to 8.2. The whole page was read, but through extraction rather than a line-by-line inventory. Navicat's text and artwork are not copied here.
 
-The recurring kinds of defects, and where Thoptera stands. Status words are those of [`AGENTS.md`](../../AGENTS.md).
+The recurring kinds of defects, and where Thoptera stands. Status words are those of [`AGENTS.md`](../AGENTS.md).
 
 | Recurring problem | Thoptera | Evidence |
 |---|---|---|

@@ -6,8 +6,9 @@ Download from the Releases page of this repository only.
 |---|---|
 | macOS 14 or newer, Apple silicon | `thoptera-VERSION-macos-arm64.dmg` |
 | macOS 14 or newer, Intel | `thoptera-VERSION-macos-x86_64.dmg` |
-| Linux, x86-64 or ARM64 | `thoptera-VERSION-linux-ARCH.tar.gz` |
-| Windows 10 or newer, x64 | `thoptera-VERSION-windows-x86_64.zip` |
+| Debian 12, Ubuntu 22.04 or newer | `thoptera_VERSION_amd64.deb` or `_arm64.deb` |
+| Other Linux, x86-64 or ARM64 | `thoptera-VERSION-linux-ARCH.tar.gz` |
+| Windows 10 or newer, x64 | `thoptera-VERSION-windows-x86_64-setup.exe`, or the `.zip` to run without installing |
 
 ## Verify the download
 
@@ -41,11 +42,18 @@ because its signature differs, macOS may also ask again for access to passwords 
 
 ## Windows
 
-Extract the archive and start `thoptera.exe`. The program is not signed, so SmartScreen may show
+Run the installer, which needs no administrator, or extract the archive and start `thoptera.exe`.
+Neither is signed, so SmartScreen may show
 "Windows protected your PC". For a file you verified, choose More info, then Run anyway. An
 organization can forbid this.
 
 ## Linux
+
+```bash
+sudo apt install ./thoptera_VERSION_ARCH.deb
+```
+
+Or, without root and on other distributions:
 
 ```bash
 tar -xzf thoptera-VERSION-linux-ARCH.tar.gz

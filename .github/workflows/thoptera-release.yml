@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - name: The tag names the version of the app
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' apps/native-desktop/Cargo.toml | head -1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::The tag is $GITHUB_REF_NAME but the app is version $version"
             exit 1
@@ -101,7 +101,7 @@ jobs:
         shell: bash
         run: |
           start=$SECONDS
-          cargo build --release --locked -p thoptera-desktop --target ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
           echo "${{ matrix.target }}: built in $((SECONDS - start)) s, no cache" >> "$GITHUB_STEP_SUMMARY"
       - name: Package for macOS
         if: runner.os == 'macOS'

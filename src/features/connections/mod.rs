@@ -1505,7 +1505,7 @@ pub fn render_connection_editor(
                     let kind = if status.is_ready() { Status::Success } else { Status::Warning };
                     (kind, format!("{} {}", status.summary, status.guidance).trim().to_string())
                 } else {
-                    let text = "Runs thoptera-tibero-driver on the driver host over SSH, with your SSH keys or \
+                    let text = "Runs dbx-tibero-driver on the driver host over SSH, with your SSH keys or \
                                 agent. The folder above is a folder on that host.";
                     (Status::Info, text.to_string())
                 };

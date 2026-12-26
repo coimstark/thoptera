@@ -1,27 +1,42 @@
-# Upstream DBX Synchronization Strategy
+# DBX, our fork and Thoptera
 
-## Recorded Baseline
+| Repository | Holds |
+|---|---|
+| [`t8y2/dbx`](https://github.com/t8y2/dbx) | DBX itself |
+| [`coimstark/dbx`](https://github.com/coimstark/dbx) | A GitHub fork. `main` follows DBX. The branch `thoptera` adds our engine changes, one commit for each subject |
+| [`coimstark/tibero-rs`](https://github.com/coimstark/tibero-rs) | The Tibero SDK, used from crates.io |
+| `coimstark/thoptera` | This application. It uses the engine as a Git dependency pinned to one commit of `coimstark/dbx` |
 
-- **Upstream Repository**: `https://github.com/t8y2/dbx`
-- **Version Tag**: `v0.6.85` (`98d85d34`)
-- **Branch**: `main`
+A change to a driver, SQL generation, a transfer or anything else in the engine is made in the fork, never here. A change to the interface is made here.
 
-## Isolation Boundaries
+## Working on both
 
-1. **Dedicated Workspace Member**: All Thoptera application code lives under `apps/native-desktop/` (`thoptera-desktop`), registered in the root `Cargo.toml` workspace members and `deploy/Dockerfile`.
-2. **Untouched Upstream Applications**: Legacy Tauri (`src-tauri/`), `crates/dbx-cli`, `crates/dbx-mcp`, and `crates/dbx-web` are not edited. Shared crates carry additions for Tibero (manifest, dialect, driver, transaction path, plan strategy); expect merge conflicts there. Two upstream defects are fixed in place and should be offered upstream: the TLS switch that replaced `ssl-mode=verify_ca` and `verify_identity` (`dbx-types`), and MySQL views exported with the name of their database (`dbx-core/src/data/database_export.rs`). `vendor/mysql_async` carries one patch more than upstream, described in its `DBX-PATCH.md`.
-3. **Architecture Guardrail**: `node --test scripts/core-architecture.test.mjs` validates one-way crate boundaries (`dbx-types` -> `dbx-sql*`/`dbx-drivers` -> `dbx-core`), directory ownership inside `dbx-core/src/`, and full workspace manifest inclusion in `deploy/Dockerfile`.
+Put this in your own Cargo configuration (`~/.cargo/config.toml` or a folder above both checkouts), never in this repository:
 
-## Rebase / Merge Procedure
+```toml
+[patch."https://github.com/coimstark/dbx"]
+dbx-core = { path = "/path/to/dbx/crates/dbx-core" }
+# … one line for each dbx crate in Cargo.toml
+```
 
-When pulling a newer upstream DBX release (`git fetch upstream && git merge v0.x.y`):
+When the engine change is pushed to the fork, pin it here:
 
-1. Expect minimal conflict surface because `apps/native-desktop/` and `docs/thoptera/` are cleanly separated from `crates/*` and `apps/desktop/`.
-2. Resolve any root `Cargo.toml` / `Cargo.lock` dependency additions by keeping `thoptera-desktop` in `members`.
-3. Re-run:
-   - `node --test scripts/core-architecture.test.mjs`
-   - `cargo test -p thoptera-desktop --offline`
-   - `cargo check -p dbx-cli -p dbx-mcp -p dbx-web --offline`
-   - `cargo clippy -p thoptera-desktop --all-targets --no-deps --offline -- -D warnings`
-4. DBX's own workflows stay in the tree, so that merges do not conflict, and are switched off in the repository's settings: they publish DBX's packages and test programs that Thoptera does not change. Switch off the ones a merge adds: `gh workflow disable NAME`.
-5. Update `docs/thoptera/upstream-baseline.md` and `docs/thoptera/feature-parity.md` with any newly introduced DBX providers or capabilities.
+```bash
+sed -i '' "s/OLD_COMMIT/NEW_COMMIT/g" Cargo.toml     # every DBX line names the same commit
+cargo update -p dbx-core
+```
+
+Do not rewrite a commit of `thoptera` that a commit of this repository names. Cargo could no longer fetch it.
+
+## Taking over a newer DBX
+
+1. In the fork: `git fetch upstream && git switch thoptera && git merge vX.Y.Z`. Drop our version of what DBX has accepted.
+2. Run the engine's checks there: `node --test scripts/core-architecture.test.mjs`, `node scripts/sync-connection-types.mjs --check`, `RUST_MIN_STACK=33554432 cargo test -p dbx-core --lib`, and `cargo check -p dbx-cli -p dbx-mcp -p dbx-web`.
+3. Compare the `[patch]` tables of DBX's `Cargo.toml` with ours. Cargo ignores the patches of a dependency, so the ones the drivers need are repeated in our `Cargo.toml`. Left out on purpose: those for Tauri, and those that keep Windows 7 working (`ctor`, `dirs-sys`, `pageant`).
+4. Pin the new commit here, run the tests, and update [`upstream-baseline.md`](upstream-baseline.md) and [`feature-parity.md`](feature-parity.md).
+
+Cargo prints an error about `plugins/sdk/cli/templates/…/Cargo.toml` when it reads the fork for the first time. That file is a template of DBX and not a package; the build continues.
+
+## Our changes to the engine
+
+`git log v0.6.85..thoptera` in the fork lists them. Upstream gets the ones that are useful to DBX as small pull requests; the state is in [`ledger.md`](ledger.md).

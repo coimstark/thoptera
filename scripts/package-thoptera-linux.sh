@@ -77,14 +77,14 @@ Keywords=SQL;Database;Tibero;PostgreSQL;MySQL;
 StartupWMClass=uk.coim.thoptera
 DESKTOP
 
-cp "${ROOT_DIR}/apps/native-desktop/app-icon/thoptera.svg" "${STAGE_DIR}/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
+cp "${ROOT_DIR}/app-icon/thoptera.svg" "${STAGE_DIR}/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
 for size in 256 512; do
   mkdir -p "${STAGE_DIR}/share/icons/hicolor/${size}x${size}/apps"
-  cp "${ROOT_DIR}/apps/native-desktop/app-icon/thoptera-${size}.png" "${STAGE_DIR}/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png"
+  cp "${ROOT_DIR}/app-icon/thoptera-${size}.png" "${STAGE_DIR}/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png"
 done
 # Apache-2.0 requires both files to accompany the binary.
 cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/NOTICE" "${STAGE_DIR}/notices/"
-cp "${ROOT_DIR}/apps/native-desktop/assets/icons/fluent/LICENSE" "${STAGE_DIR}/notices/LICENSE-fluent-icons"
+cp "${ROOT_DIR}/assets/icons/fluent/LICENSE" "${STAGE_DIR}/notices/LICENSE-fluent-icons"
 python3 "${ROOT_DIR}/scripts/third-party-licenses.py" --target "${TARGET_TRIPLE:-$(rustc -vV | sed -n 's/^host: //p')}" \
   "${STAGE_DIR}/notices/THIRD-PARTY-LICENSES.txt"
 

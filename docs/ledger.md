@@ -5,7 +5,8 @@ The durable state of the takeover. Update it when something is finished, decided
 ## Baseline and commits
 
 - Upstream: DBX `v0.6.85` (`98d85d34`), merged into the `v0.6.81` baseline. No newer stable release on 2026-12-26.
-- `main` is the development branch and the one that is published: DBX's history with Thoptera's commits on top. The recovery branches of the takeover stay on the owner's Mac and are never pushed.
+- `main` is the development branch and the one that is published. Up to `53c768f6b` this repository contained all of DBX; that state and DBX's history are on the branch `archive/before-dbx-split`. `main` has a history of its own since then, with Thoptera's commits only: see [`upstream-baseline.md`](upstream-baseline.md). Commits named below up to `53c768f6b` are those of the archive. The recovery branches of the takeover stay on the owner's Mac and are never pushed.
+- Entries below that name `dbx-core` tests, the architecture test, the companion programs or `-p thoptera-desktop` were made in that older layout. The engine is now the branch `thoptera` of `coimstark/dbx`, pinned in `Cargo.toml`.
 
 ## Decisions
 
@@ -17,7 +18,9 @@ The durable state of the takeover. Update it when something is finished, decided
 - Changing an index or a foreign key replaces it. What the form cannot show is kept, and an incomplete change is refused instead of becoming a drop.
 - `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
 - Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
-- Commits carry no AI attribution. The public repository is an ordinary Git repository on DBX's history.
+- Commits carry no AI attribution.
+- Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
+- Useful engine changes are offered to DBX in small pull requests, which the owner opens. This application does not wait for them.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
 ## Defects fixed at their source
@@ -81,6 +84,8 @@ The durable state of the takeover. Update it when something is finished, decided
 | The macOS and Linux packaging scripts were not executable | The documented command failed |
 | MySQL 8 returns check constraints with escaped quotes (DBX) | An unedited table proposed DDL. Found by the MySQL 8.4 container on the first complete CI run |
 | In a narrow window the end of the query toolbar was cut off | Commit and Rollback of a manual transaction could be out of reach |
+| Starting with a file while the profile could not be opened ended the program, because the notice was requested before its window was ready | A crash in place of the reason |
+| The toolbar kept marking Model, Transfer or Monitor after another tab came to the front; the diagram counted views as tables | False information. Both found on the pictures for the README |
 | The licence script used the code page of the system for UTF-8 text | No Windows package |
 
 ## Evidence
@@ -184,6 +189,35 @@ In the window, on a throwaway PostgreSQL: a role was created, granted `SELECT` a
 | `--lib` and `--test integration` | 81 and 10 passed, 3 need Docker. `mariadb_certificates_are_checked` failed once, when `mariadb-install-db` failed while the visual suite ran beside it. It passed in the two runs after that; the cause is not known |
 | `--test visual` | 104 captures, now with accounts and documents, no findings |
 | Clippy `-D warnings --no-deps`, app, all targets | Clean |
+
+### The separate application, macOS, 2026-12-26
+
+The application was built outside its old repository, with DBX only as the pinned Git dependency.
+
+| Check | Result |
+|---|---|
+| A new clone of the files, `cargo metadata --locked` | 1,254 packages. The only local path is the application itself |
+| `cargo test --lib` · `--test integration`, in that clone | 83 passed · 10 passed, 3 need Docker. The clone was new; the compiled dependencies came from the computer's cache, so the public CI is the proof from nothing |
+| `--test visual` | 104 captures, no findings, and the pictures of the README from the whole app on an SQLite file |
+| Clippy `-D warnings`, all targets · fmt | Clean · clean |
+| Licences of the linked crates | 933 packages; 101 name a licence but contain no text |
+| Engine, branch `thoptera` of the fork at `a680a3456`: `dbx-core`, `dbx-types`, `dbx-sql-core`, `dbx-sql-dialect`, `dbx-sql-schema`, `dbx-driver-tibero` | 6,906 passed, 26 ignored |
+| Architecture test · connection types, in the fork | 29 passed · current |
+| DBX's own programs, in the fork | `make cargo-check-fast` (with the Tauri app), and `cargo check -p dbx-cli -p dbx-mcp -p dbx-web`: compiled |
+| Live Tibero checks | Not repeated since the driver's program and its environment variables were renamed |
+| Check constraints in the running app | Tried, not verified: the window was covered, and macOS does not draw a covered window |
+
+### Offered to DBX
+
+One commit each on `t8y2/dbx@c6ff16de0`, pushed to `coimstark/dbx`. No pull request was opened.
+
+| Branch | Tests of the change | `make check` · `make cargo-check-fast` |
+|---|---|---|
+| `fix/mysql-view-export-database-name` | 252 passed. The defect was reproduced on MariaDB 10.11.6 | Passed · passed |
+| `fix/tunnel-port-without-ipv6` | 29 and 116 passed; the new tests also with IPv6 refused by a sandbox | Passed when repeated. The first run, beside a compiler, failed in the frontend tests, and its output was not kept · passed |
+| `feat/sqlite-result-column-types` | 64 passed, 1 ignored | Passed · passed |
+
+Kept in our branch: column mapping in transfers (another contributor has claimed the request), check constraints (DBX has no screen for them), the Tibero driver (needs the maintainer's agreement first), and the public parser for SQL Server parameters.
 
 ## Not verified
 

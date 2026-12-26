@@ -1,8 +1,8 @@
 # Feature parity: DBX v0.6.85 to Thoptera
 
-Derived from source. `core` is `crates/dbx-core/src`, `app` is `apps/native-desktop/src/app`, `ui` is `apps/native-desktop/src/features`.
+Derived from source. `core` is `crates/dbx-core/src` of DBX, `app` is `src/app`, `ui` is `src/features`.
 
-Status words are defined in [`AGENTS.md`](../../AGENTS.md). "Inherited" marks code from before the takeover that compiles but was not exercised since.
+Status words are defined in [`AGENTS.md`](../AGENTS.md). "Inherited" marks code from before the takeover that compiles but was not exercised since.
 
 | Capability | DBX source | Thoptera entry point and path | Status and evidence | Gaps |
 |---|---|---|---|---|
