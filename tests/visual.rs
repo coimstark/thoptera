@@ -1,8 +1,16 @@
+#[path = "visual/shop.rs"]
+mod shop;
+
 use prism_ui::prelude::*;
 use prism_visual::{Rule, Scene, Suite};
 use thoptera_desktop::workspace::{FixtureKind, ThopteraWorkspace};
 
 fn main() {
+    // First: it must not start with the shared state that the invented screens below leave.
+    if cfg!(target_os = "macos") {
+        shop::capture();
+    }
+
     // The JSON column is the last one, and at 1440 the grid shows all but 3 px of it: the table is
     // scrolled, the text itself ends in an ellipsis. At 1500 the column fits.
     let mut suite = Suite::new("thoptera").allow(Rule::CutText, "{\"plan\"");

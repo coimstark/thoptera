@@ -1,0 +1,32 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove passwords, host names and real data before you paste anything.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What did you do, what happened, and what did you expect? Quote the message of the app.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Thoptera version or commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and processor
+      placeholder: macOS 15.2, Apple silicon
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database and version
+      placeholder: PostgreSQL 17.2
