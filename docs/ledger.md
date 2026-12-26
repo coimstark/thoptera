@@ -135,7 +135,8 @@ Linux package `dist/thoptera-linux-x86_64.tar.gz`: 35 MB, program 99 MB. The unp
 | CI on `fa12a9fe6`: format, clippy, tests on Linux x64, macOS arm64 and Windows x64 | **Passed on all three systems.** Linux also ran 4,876 tests of `dbx-core`, MySQL 8.4 and MongoDB with TLS in containers |
 | Packages of `fe06e9026`, built without a release | Built for macOS arm64 and x86_64 and Linux x86_64 and arm64. Windows failed on OpenSSL, corrected afterwards. None of them was downloaded or started |
 | Packages of `fa12a9fe6`, built without a release | Built again for Linux x86_64 and arm64 and macOS arm64. On Windows the program was compiled and linked, then the script that collects the licences read UTF-8 as the Windows code page and failed. Corrected; CI now runs that script on all three systems |
-| CI on `1eafc3dd5` | Passed on all three systems |
+| CI on `1eafc3dd5` and `6b0d2ec1f` | Passed on all three systems |
+| CI on `afa9429bf`: the above, and documents in a MongoDB 8.0 container | Passed on all three systems. 3 container tests ran on Linux |
 | `cargo test -p thoptera-desktop --lib`, macOS | 77 passed. The query builder and dragging out of the tree are driven with mouse and keyboard events in a headless window |
 | `--test visual`, macOS | 88 captures, no findings that count as defects |
 | `--test integration`, macOS, before the last changes of the interface | 10 passed, 2 need Docker |
@@ -174,13 +175,23 @@ With SDK 0.4.0 and the external driver, on macOS:
 
 Oracle users, roles and privileges were added afterwards, with the statements DBX uses. 79 unit and 10 integration tests passed on macOS. **No Oracle server was used**: the tests check the text of the statements.
 
+The document screen showed the first 100 documents without a sign that there were more. It now pages with a total, and edits and deletes MongoDB documents.
+
+In the window, on a throwaway PostgreSQL: a role was created, granted `SELECT` and added to another role, each confirmed on the server. That showed two defects, corrected: the last buttons of the account toolbar were out of reach at 1440 px, and User and Backup led to a list with one row. The corrections were checked with the visual suite and a headless test, not in the running app: the window was covered, and macOS does not draw a covered window.
+
+| Check, macOS, after these changes | Result |
+|---|---|
+| `--lib` and `--test integration` | 81 and 10 passed, 3 need Docker. `mariadb_certificates_are_checked` failed once, when `mariadb-install-db` failed while the visual suite ran beside it. It passed in the two runs after that; the cause is not known |
+| `--test visual` | 104 captures, now with accounts and documents, no findings |
+| Clippy `-D warnings --no-deps`, app, all targets | Clean |
+
 ## Not verified
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
-- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks and role membership, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
+- **macOS, tested but never operated in the running app:** transfer mapping (typed into in a headless window), column moves, locks, schema fields in the structure comparison, restore of a server backup, foreign key editing, cancelling a backup. In the window, also copy and paste in the grid, the cell menu by right-click and picking a tab from the list. Keychain access.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Query builder and dragging:** menus, dragging and inserting were not operated in the running app.
-- TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, documents in MongoDB, vector, KV and messaging services.
+- TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent, SOCKS5 proxies and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
 - Administration and lock statements for SQL Server, Oracle, Tibero and DuckDB.
 - The login job on macOS (launchd), Linux (systemd) and Windows (Task Scheduler).
 
