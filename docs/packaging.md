@@ -1,6 +1,6 @@
 # Packaging and distribution
 
-The strategy costs nothing: standard GitHub runners, no Apple Developer membership, no bought certificate. Which packages were built and started is recorded in [`ledger.md`](ledger.md). A configured CI job is not a result: **no CI run has happened**.
+The strategy costs nothing: standard GitHub runners, no Apple Developer membership, no bought certificate. Which packages were built and started is recorded in [`ledger.md`](ledger.md). A configured CI job is not a result.
 
 ## Packages
 
@@ -20,8 +20,22 @@ Each script builds the release program unless told to use the existing one (`--s
 | [`thoptera-release.yml`](../../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** |
 
 - Tests are not repeated for a release, and the packages use the binary that was just built.
-- Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary. Cold and warm durations are therefore **unmeasured** until the first runs.
+- Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary.
 - Releases do not use a cache. They use thin LTO, because the arm64 macOS runners have 7 GB of memory.
+
+### Measured on the public runners, 2026-12-26
+
+| CI job | Empty cache | With cache |
+|---|---|---|
+| Format | 22 s | 23 s |
+| Clippy | 7 min 46 s | 3 min 14 s |
+| macOS arm64 | about 19 min | 5 min 18 s |
+| Linux x64, with containers | | 8 min 42 s |
+| Windows x64 | 22 min 54 s | 8 min 50 s |
+
+The caches take 4.0 GB of the 10 GB that are free. All jobs run at the same time, so a push is checked in about 9 minutes.
+
+PACKAGES
 
 ## Packages built on a personal machine
 
