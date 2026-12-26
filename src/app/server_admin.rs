@@ -97,7 +97,10 @@ pub fn list_sql(db_type: DatabaseType, tab: AdminTab) -> Option<&'static str> {
             "SELECT name, setting, unit, category, short_desc FROM pg_settings ORDER BY name"
         }
         (Family::MySql, Sessions) => "SHOW FULL PROCESSLIST",
-        (Family::MySql, Users) => "SELECT User AS user, Host AS host, plugin FROM mysql.user ORDER BY User, Host",
+        (Family::MySql, Users) => {
+            // Only MariaDB reads what is behind M!: there a role is another kind of account.
+            "SELECT User AS user, Host AS host, plugin /*M!, is_role */ FROM mysql.user ORDER BY User, Host"
+        }
         (Family::MySql, Variables) => "SHOW GLOBAL VARIABLES",
         (Family::SqlServer, Sessions) => {
             "SELECT s.session_id, s.login_name, DB_NAME(s.database_id) AS db, s.host_name, s.program_name, s.status, \
@@ -172,11 +175,13 @@ fn whole_number(value: &serde_json::Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|id| *id > 0)
 }
 
-/// An account: a PostgreSQL role, or a MySQL user at a host.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An account: a PostgreSQL role, a MySQL user at a host, or a SQL Server login or server role.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Account {
     pub name: String,
     pub host: String,
+    /// A role of MariaDB or SQL Server. The other engines do not tell roles from users.
+    pub is_role: bool,
 }
 
 impl Account {
@@ -184,8 +189,11 @@ impl Account {
     pub fn from_row(db_type: DatabaseType, row: &[serde_json::Value]) -> Option<Self> {
         let text = |ix: usize| row.get(ix).and_then(|v| v.as_str()).map(str::to_string);
         match family(db_type)? {
-            Family::Postgres => Some(Self { name: text(0)?, host: String::new() }),
-            Family::MySql => Some(Self { name: text(0)?, host: text(1)? }),
+            Family::Postgres => Some(Self { name: text(0)?, ..Self::default() }),
+            Family::MySql => Some(Self { name: text(0)?, host: text(1)?, is_role: text(3).as_deref() == Some("Y") }),
+            Family::SqlServer => {
+                Some(Self { name: text(0)?, is_role: text(1).as_deref() == Some("SERVER_ROLE"), ..Self::default() })
+            }
             _ => None,
         }
     }
@@ -195,8 +203,12 @@ impl Account {
     }
 }
 
-/// Accounts can only be changed where DBX has verified statements for it.
 pub fn can_manage_accounts(db_type: DatabaseType) -> bool {
+    matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql | DatabaseType::SqlServer)
+}
+
+/// Privileges on objects. A SQL Server login has none itself, only its user in each database.
+pub fn can_grant_privileges(db_type: DatabaseType) -> bool {
     matches!(db_type, DatabaseType::Postgres | DatabaseType::Mysql)
 }
 
@@ -212,6 +224,7 @@ pub enum AccountChange {
     SetPassword {
         password: String,
     },
+    CreateRole,
     Drop,
     Grant {
         privileges: String,
@@ -223,18 +236,22 @@ pub enum AccountChange {
         database: String,
         table: String,
     },
-    /// Makes the account a member of a role. PostgreSQL only.
+    /// Makes the account a member of a role.
     Join {
         role: String,
     },
     Leave {
         role: String,
     },
+    /// Makes a granted role active when the account logs in. MySQL and MariaDB only.
+    DefaultRole {
+        role: String,
+    },
 }
 
-/// MySQL and MariaDB write roles differently, and MySQL also has to activate them.
-pub fn has_role_membership(db_type: DatabaseType) -> bool {
-    db_type == DatabaseType::Postgres
+/// Elsewhere a membership counts as soon as the member logs in.
+pub fn has_default_roles(db_type: DatabaseType) -> bool {
+    db_type == DatabaseType::Mysql
 }
 
 pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountChange) -> Result<String, String> {
@@ -245,7 +262,12 @@ pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountCha
         return Err("Enter a name.".into());
     }
     let mysql = db_type == DatabaseType::Mysql;
-    let who = if mysql {
+    let sql_server = db_type == DatabaseType::SqlServer;
+    let who = if sql_server {
+        mssql_name(&account.name)
+    } else if mysql && account.is_role {
+        mysql_text(&account.name)
+    } else if mysql {
         let host = if account.host.trim().is_empty() { "%" } else { account.host.trim() };
         format!("{}@{}", mysql_text(&account.name), mysql_text(host))
     } else {
@@ -258,34 +280,77 @@ pub fn account_sql(db_type: DatabaseType, account: &Account, change: &AccountCha
         AccountChange::Create { password } if mysql => {
             format!("CREATE USER {who} IDENTIFIED BY {}", mysql_text(password))
         }
+        AccountChange::Create { password } if sql_server => {
+            format!("CREATE LOGIN {who} WITH PASSWORD = {}", mssql_text(password))
+        }
+        AccountChange::SetPassword { password } if sql_server => {
+            format!("ALTER LOGIN {who} WITH PASSWORD = {}", mssql_text(password))
+        }
         AccountChange::Create { password } => format!("CREATE ROLE {who} LOGIN PASSWORD {}", pg_text(password)),
         AccountChange::SetPassword { password } if mysql => {
             format!("ALTER USER {who} IDENTIFIED BY {}", mysql_text(password))
         }
         AccountChange::SetPassword { password } => format!("ALTER ROLE {who} PASSWORD {}", pg_text(password)),
-        AccountChange::Drop => format!("DROP {} {who}", if mysql { "USER" } else { "ROLE" }),
+        AccountChange::CreateRole => format!("CREATE {} {who}", if sql_server { "SERVER ROLE" } else { "ROLE" }),
+        AccountChange::Drop => {
+            let kind = match (mysql, sql_server, account.is_role) {
+                (true, _, false) => "USER",
+                (_, true, false) => "LOGIN",
+                (_, true, true) => "SERVER ROLE",
+                _ => "ROLE",
+            };
+            format!("DROP {kind} {who}")
+        }
+        AccountChange::Grant { .. } | AccountChange::Revoke { .. } if !can_grant_privileges(db_type) => {
+            return Err("Privileges of this database cannot be changed here.".into());
+        }
         AccountChange::Grant { privileges, database, table } => {
             format!("GRANT {} ON {} TO {who}", privilege_list(privileges)?, target(mysql, database, table)?)
         }
         AccountChange::Revoke { privileges, database, table } => {
             format!("REVOKE {} ON {} FROM {who}", privilege_list(privileges)?, target(mysql, database, table)?)
         }
-        AccountChange::Join { role } | AccountChange::Leave { role } if role.trim().is_empty() => {
+        AccountChange::Join { role } | AccountChange::Leave { role } | AccountChange::DefaultRole { role }
+            if role.trim().is_empty() =>
+        {
             return Err("Enter a role.".into());
         }
-        AccountChange::Join { .. } | AccountChange::Leave { .. } if !has_role_membership(db_type) => {
-            return Err("Role membership of this database cannot be changed here.".into());
+        AccountChange::Join { role } if sql_server => {
+            format!("ALTER SERVER ROLE {} ADD MEMBER {who}", mssql_name(role.trim()))
         }
-        AccountChange::Join { role } => format!("GRANT {} TO {who}", pg_name(role.trim())),
-        AccountChange::Leave { role } => format!("REVOKE {} FROM {who}", pg_name(role.trim())),
+        AccountChange::Leave { role } if sql_server => {
+            format!("ALTER SERVER ROLE {} DROP MEMBER {who}", mssql_name(role.trim()))
+        }
+        AccountChange::Join { role } => format!("GRANT {} TO {who}", role_name(mysql, role.trim())),
+        AccountChange::Leave { role } => format!("REVOKE {} FROM {who}", role_name(mysql, role.trim())),
+        AccountChange::DefaultRole { role } if !has_default_roles(db_type) || role.contains("*/") => {
+            return Err("This role cannot be made a default role here.".into());
+        }
+        // MySQL activates all roles that were granted, MariaDB knows one default role.
+        // Each reads its own of the two comments.
+        AccountChange::DefaultRole { role } => {
+            format!("SET DEFAULT ROLE /*!80000 ALL TO */ /*M! {} FOR */ {who}", mysql_text(role.trim()))
+        }
     })
 }
 
 /// Everything granted directly to the account.
 pub fn grants_sql(db_type: DatabaseType, account: &Account) -> Option<String> {
     match db_type {
+        DatabaseType::Mysql if account.is_role => Some(format!("SHOW GRANTS FOR {}", mysql_text(&account.name))),
         DatabaseType::Mysql => {
             Some(format!("SHOW GRANTS FOR {}@{}", mysql_text(&account.name), mysql_text(&account.host)))
+        }
+        DatabaseType::SqlServer => {
+            let who = mssql_text(&account.name);
+            Some(format!(
+                "SELECT 'member of' AS kind, r.name AS object, 'MEMBER' AS privileges FROM sys.server_role_members m \
+                 JOIN sys.server_principals r ON r.principal_id = m.role_principal_id \
+                 JOIN sys.server_principals p ON p.principal_id = m.member_principal_id WHERE p.name = {who} \
+                 UNION ALL SELECT 'server', g.permission_name, g.state_desc FROM sys.server_permissions g \
+                 JOIN sys.server_principals p ON p.principal_id = g.grantee_principal_id WHERE p.name = {who} \
+                 ORDER BY kind, object"
+            ))
         }
         DatabaseType::Postgres => {
             let who = pg_text(&account.name);
@@ -332,6 +397,23 @@ fn target(mysql: bool, database: &str, table: &str) -> Result<String, String> {
     })
 }
 
+/// MySQL keeps roles as accounts: `reader`, or `reader@host`. MariaDB's have no host.
+fn role_name(mysql: bool, role: &str) -> String {
+    match role.rsplit_once('@') {
+        Some((name, host)) if mysql => format!("{}@{}", mysql_text(name), mysql_text(host)),
+        _ if mysql => mysql_text(role),
+        _ => pg_name(role),
+    }
+}
+
+fn mssql_name(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
+fn mssql_text(text: &str) -> String {
+    format!("N'{}'", text.replace('\'', "''"))
+}
+
 fn pg_name(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -355,7 +437,7 @@ mod tests {
     use serde_json::json;
 
     fn account(name: &str, host: &str) -> Account {
-        Account { name: name.into(), host: host.into() }
+        Account { name: name.into(), host: host.into(), is_role: false }
     }
 
     #[test]
@@ -416,6 +498,20 @@ mod tests {
         let join = |role: &str| AccountChange::Join { role: role.into() };
         assert_eq!(sql(DatabaseType::Postgres, &user, join("a\"b")), r#"GRANT "a""b" TO "u""#);
         assert!(account_sql(DatabaseType::Postgres, &user, &join(" ")).is_err());
-        assert!(account_sql(DatabaseType::Mysql, &user, &join("r")).is_err());
+        assert_eq!(sql(DatabaseType::Mysql, &user, join("r")), "GRANT 'r' TO 'u'@'%'");
+        assert_eq!(sql(DatabaseType::Mysql, &user, join("r@local'")), "GRANT 'r'@'local''' TO 'u'@'%'");
+        let sql_server = |change| sql(DatabaseType::SqlServer, &account("a]b", ""), change);
+        assert_eq!(sql_server(join("r]")), "ALTER SERVER ROLE [r]]] ADD MEMBER [a]]b]");
+        assert_eq!(sql_server(AccountChange::Drop), "DROP LOGIN [a]]b]");
+        assert_eq!(
+            sql_server(AccountChange::Create { password: "p'w".into() }),
+            "CREATE LOGIN [a]]b] WITH PASSWORD = N'p''w'"
+        );
+        assert!(account_sql(DatabaseType::SqlServer, &user, &grant("SELECT", "")).is_err());
+        let role = Account { is_role: true, ..account("r", "") };
+        assert_eq!(sql(DatabaseType::Mysql, &role, AccountChange::Drop), "DROP ROLE 'r'");
+        let default = |role: &str| AccountChange::DefaultRole { role: role.into() };
+        assert!(account_sql(DatabaseType::Mysql, &user, &default("*/ x")).is_err());
+        assert!(account_sql(DatabaseType::Postgres, &user, &default("r")).is_err());
     }
 }
