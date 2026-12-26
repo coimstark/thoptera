@@ -1,4 +1,4 @@
-The first version of Thoptera, a native database manager for macOS, Linux and Windows. It is built on the engine of [DBX](https://github.com/t8y2/dbx) 0.6.85.
+The first public preview of Thoptera, a native database manager for macOS, Linux and Windows. It is built on the engine of [DBX](https://github.com/t8y2/dbx) 0.6.85.
 
 ## What it does
 
@@ -18,18 +18,26 @@ The first version of Thoptera, a native database manager for macOS, Linux and Wi
 | Other Linux with glibc 2.35 | `…-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz` |
 | Windows 10 or newer, x64 | `…-setup.exe`, or `….zip` to run without installing |
 
-**No package is signed with a paid certificate.** macOS refuses the first start until you allow it in System Settings, and Windows may show SmartScreen. [How to verify a download, and what to do then](https://github.com/coimstark/thoptera/blob/main/docs/public/INSTALL.md).
+**No package is signed with a paid certificate.** macOS refuses the first start until you allow it in System Settings, and Windows may show SmartScreen. [How to install it, and what to do then](https://github.com/coimstark/thoptera/blob/main/docs/public/INSTALL.md).
+
+The packages were built by this repository on GitHub. This proves it for the file you downloaded:
+
+```bash
+gh attestation verify FILE --repo coimstark/thoptera
+```
+
+`SHA256SUMS` holds the checksums, `provenance.sigstore.json` the same proof as a file.
 
 ## Know before you use it
 
-- It is a 0.x version. Keep backups, and read the SQL before you save.
+- It is a preview, and things will change. Keep backups, and read the SQL before you save.
 - It was used by hand on macOS. On Windows and Linux its tests pass and the packages start, but nobody has worked with it there yet.
 - PostgreSQL, MariaDB and SQLite were checked most, then MySQL 8.4, Redis and MongoDB 8. **Tibero was checked for reading only.** SQL Server, Oracle and the other databases in the list come from the engine and were not tried in this app.
 - The table designer changes triggers of PostgreSQL, MySQL and MariaDB. An existing trigger of SQL Server or Oracle can only be dropped, enabled and disabled there, untried against a server.
 - Column privileges are managed on PostgreSQL, MySQL and MariaDB, and on Oracle untried against a server. MySQL and MariaDB have no grant option for a single column, and Oracle takes one back only where nothing else is lost. SQL Server has no screen for them.
 - A subquery in the query builder cannot refer to the row of the query around it, and there is no `INTERSECT` or `EXCEPT`. A statement you wrote is not read back into the builder.
 - An aggregation shows its first 100 documents and says when there are more.
-- Scheduled backups while the app is closed use a login job, which was only tested on Linux.
+- Scheduled backups while the app is closed need a login job. Setting that job up was not tried on any system; only the program it starts was, on Linux.
 - There is no automatic update.
 
 [Every function, how it was checked and what is missing](https://github.com/coimstark/thoptera/blob/main/docs/feature-parity.md)

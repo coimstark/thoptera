@@ -21,7 +21,7 @@ Browse and edit tables, write and build queries, design tables, and move data be
 The engine is **[DBX](https://github.com/t8y2/dbx)**, an open-source database tool. DBX connects to the databases, writes the SQL and moves the data. Thoptera is a separate project that puts a native interface on it.
 
 > [!NOTE]
-> Thoptera is at 0.x and has no release yet. Keep backups, and read the SQL it shows before you save.
+> Thoptera is a public preview at 0.x. Keep backups, and read the SQL it shows before you save.
 
 ## What you can do
 
@@ -70,7 +70,7 @@ GitHub's runners build the five packages and start each one. The app was used by
 
 ## Build and run
 
-There are no downloads yet. You need [Rust](https://rustup.rs) 1.100 or newer.
+Packages are on the [Releases page](https://github.com/coimstark/thoptera/releases). To build it yourself, you need [Rust](https://rustup.rs) 1.100 or newer.
 
 ```bash
 git clone --single-branch https://github.com/coimstark/thoptera
@@ -109,7 +109,6 @@ Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https:
 
 ## What is next
 
-- The first release, from the packages above.
 - Tibero: writes, once there is a database to test them on.
 - SQL Server and Oracle: checks against real servers.
 - Column privileges on SQL Server. The definition of an existing SQL Server or Oracle trigger is changed in a query; the table designer only drops, enables and disables it.

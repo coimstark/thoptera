@@ -1,6 +1,6 @@
 # Install
 
-Download from the Releases page of this repository only.
+Download from the [Releases page](https://github.com/coimstark/thoptera/releases) of this repository only.
 
 | System | File |
 |---|---|
