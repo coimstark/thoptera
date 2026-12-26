@@ -42,8 +42,8 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - Keep DBX crate names, `LICENSE`, `NOTICE` and attribution. Keep `src-tauri`, `dbx-cli`, `dbx-mcp` and `dbx-web` building.
 - Tibero always runs on the owner's native Rust SDK, [`tibero-rs`](https://github.com/coimstark/tibero-rs), through `crates/dbx-driver-tibero`. Owner's decision, not open to reinterpretation:
   - No Java, JDBC, JVM, Gradle, JAR, ODBC or home-made wire protocol for Tibero, not even as a fallback, an option or a test aid. DBX's JDBC providers for other databases stay as they are.
-  - `tibero-rs` is an independent public SDK, meant for crates.io. It is not restricted material: the driver belongs in the public repository, and there is no separate public and private variant of either.
-  - The SDK is an ordinary Cargo dependency: its public Git repository, and the crates.io release once there is one. To work on both at once, use a `[patch]` in your own Cargo configuration, not in this repository. Fix its limits in the SDK, not with workarounds here. Do not copy it into this repository.
+  - `tibero-rs` is an independent public SDK, published on crates.io as `tibero` and `tibero-sys`. It is not restricted material: the driver belongs in the public repository, and there is no separate public and private variant of either.
+  - The SDK is an ordinary Cargo dependency from crates.io. To work on both at once, use a `[patch]` in your own Cargo configuration, not in this repository. Fix its limits in the SDK, not with workarounds here. Do not copy it into this repository.
   - Where the vendor client cannot load (macOS, ARM), use the external driver `thoptera-tibero-driver`: the same SDK behind DBX's external-driver protocol, on a computer that has the client.
   - Do not regress the live-verified checks. A diagnostic stub is not Tibero support.
 - An instruction that seems to need a change to a decision recorded here or in the ledger is a reason to ask the owner, not to choose a different architecture.

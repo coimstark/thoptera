@@ -15,7 +15,7 @@ The durable state of the takeover. Update it when something is finished, decided
 - Edits are staged and committed explicitly. Transfers append by default. Structure changes that drop something always ask.
 - Backups with the app closed run through a login job the user switches on, as upstream does it.
 - Changing an index or a foreign key replaces it. What the form cannot show is kept, and an incomplete change is refused instead of becoming a drop.
-- `tibero-rs` is an independent public SDK for crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
+- `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
 - Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
 - Commits carry no AI attribution. The public repository is an ordinary Git repository on DBX's history.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
@@ -160,6 +160,15 @@ With SDK 0.4.0 and the external driver, on macOS:
 | `cargo test -p dbx-sql-schema --lib` | 982 passed, 3 ignored |
 | `cargo check -p dbx-cli -p dbx-mcp -p dbx-web` | Compiled |
 
+`tibero-sys` and `tibero` 0.4.0 were published on 2026-12-26 and docs.rs built both. A new project with nothing but the published crates builds on macOS without the vendor's client and gets an ordinary error, not a crash, when it connects. Thoptera uses the published crates since then:
+
+| Check, macOS | Result |
+|---|---|
+| `cargo test -p dbx-driver-tibero` | 15 passed, 3 ignored |
+| Clippy `-D warnings --no-deps`, app and driver, all targets | Clean |
+| Architecture test | 29 passed |
+| Live checks | Not repeated: the source is the same as in the 84 checks above |
+
 ## Not verified
 
 - **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
@@ -174,7 +183,6 @@ With SDK 0.4.0 and the external driver, on macOS:
 
 | Blocker | Needed from the owner |
 |---|---|
-| `tibero-sys` and `tibero` on crates.io | `cargo login`, run by the owner. The repository [`coimstark/tibero-rs`](https://github.com/coimstark/tibero-rs) is public and its CI passes on Linux x86_64 and ARM64, Windows and macOS. Both names were free on 2026-12-26 |
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
 ## Next work
@@ -182,6 +190,5 @@ With SDK 0.4.0 and the external driver, on macOS:
 1. Operate in the window what is listed above as tested without it.
 2. TLS, roles, accounts and locks against a SQL Server.
 3. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
-4. After the SDK is on crates.io: replace the Git dependency with the version, in both lock files.
-5. Start the packages on each system. Building them is not a proof that they run.
-6. Oracle roles.
+4. Start the packages on each system. Building them is not a proof that they run.
+5. Oracle roles.
