@@ -24,7 +24,7 @@ The durable state of the takeover. Update it when something is finished, decided
   - SQL Server, Oracle and Dameng: no change of a definition, because no server was available to prove a safe way.
 - `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
 - Tibero never uses JDBC. The SDK speaks the server's protocol itself (owner, 2026-12-27), so nothing has to be installed. The vendor's library and the external driver stay as options until writing is proven too.
-- Saved secrets have one store (owner, 2026-12-27): encrypted in the profile, with a random key of the profile in `.dbx/secret.key`. A master password is an optional layer that seals that key; it is not another store and off by default. The credential store of the system is only read once, to move a profile of 0.1.0 or 0.1.1. This replaces the choice between keychain and master password of 0.1.1. The key beside the data does not protect from programs of the same account; the documents say so. Secrets are still read when they are first used, never at startup.
+- Saved secrets have one store (owner, 2026-12-27): encrypted in the profile, with a random key of the profile in `.dbx/secret.key`. A master password is an optional layer that seals that key; it is not another store and off by default. The credential store of the system is only read once, to move a profile of 0.1.0 or 0.1.1. This replaces the choice between keychain and master password of 0.1.1. The key beside the data does not protect from programs of the same account; the documents say so. Secrets are still read when they are first used, never at startup. Thoptera is a preview without a user base to protect: no further support for old formats, no fallback, no support for going back to an older version. The one move from 0.1.0 and 0.1.1 stays.
 - Commits carry no AI attribution.
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
 - Verified engine changes that suit DBX are offered in small pull requests, without asking the owner for each one (instruction of 2026-12-26). They are never merged by us, and this application does not wait for them. A security defect is reported privately.
@@ -105,6 +105,8 @@ The durable state of the takeover. Update it when something is finished, decided
 | Types of SQLite result columns were guessed from the values when the table declares none | Two pages of an export could differ in their types, and the export stopped. Found by the review of our pull request |
 | Error messages ended with DBX's advice to switch on a setting that Thoptera does not have | Misleading help |
 | Changing a connection that has a saved password kept the old settings, because the form was saved on top of the list entry, which has no secrets (never released) | **Every change was lost without a message**, turning "Save password" off included. Found by operating the packaged 0.1.1 candidate; that candidate was discarded |
+| The password in the URL of a MongoDB connection was shown in clear in the properties, and changes to it were ignored | A password could be read over the shoulder, and a new one was not used |
+| A password among the URL parameters was stored with "Save password" off | A secret was kept against the choice of the user |
 
 ## Evidence
 
@@ -279,11 +281,26 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 | The same program with the owner's Tibero server | Live verified, reading only, with a saved password and no library outside macOS: object list; a synthetic query with a 29-digit number, a date and `NULL`; a clear error without a network; reconnected by itself afterwards |
 | [0.1.1](https://github.com/coimstark/thoptera/releases/tag/v0.1.1) | Published by the promotion job, run 52100224950, in 56 s and without compiling. The digests of all 10 files equal those that were tested. 0.1.0 is unchanged |
 
+### 0.1.2, 2026-12-27
+
+| Check | Result |
+|---|---|
+| Engine `879239381` | Automatically tested: 93 tests of saved secrets, 509 storage tests, 1 ignored. `dbx-cli`, `dbx-mcp`, `dbx-web` and the desktop app of DBX compile |
+| Application, macOS ARM64 | 102 unit tests and 7 integration tests passed, 8 ignored; 136 window captures without a failure |
+| CI on `4d07da4e9`, run 52110746733 | Passed on all three systems, among them the move out of the Keychain, the Credential Manager and the Secret Service, each on its own system |
+| Candidate, run 52110746698 | Five packages built and started; the start pictures were looked at. Checksums and attestations match the commit. The Apple silicon job found no free runner at first and was repeated in the same run |
+| Profiles of the published 0.1.0 and 0.1.1 packages, macOS ARM64 | Live verified with invented data and a keychain of the test: starts without a question; the explanation appears at the first use; declining changes nothing; the retry moves the passwords and connects. After the old keychain item was deleted, the original password is still shown and connects |
+| A new profile made by a local ARM64 build, then used by the candidate packages for Intel (under Rosetta) and Apple silicon | Live verified: different programs and different ad-hoc signatures, no question, no keychain item, the original password is shown and connects to PostgreSQL 18 |
+| The app deleted, installed again in another folder, same profile | Live verified: the same result |
+| A profile with a master password from 0.1.1, moved, then opened by the Intel candidate | Partially verified in the app: starts without a question and asks only for the master password, at first use. Unlocking with the right password and refusing a wrong one are automatically tested |
+| Showing and removing a password, turning "Save Password" off | Live verified. Copying is automatically tested only, because it would overwrite the owner's clipboard |
+| [0.1.2](https://github.com/coimstark/thoptera/releases/tag/v0.1.2) | Published by the promotion job, run 52150086864, in 76 s and without compiling. The digests of all 10 files equal those that were tested. 0.1.0 and 0.1.1 are unchanged |
+
 ## Not verified
 
 - **Tibero:** writes, commits and grid edits; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
-- **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. Allowing access in the dialog of macOS after an update. The stores of Windows and Linux in the running app.
+- **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Dragging** tables and columns, tested in a headless window only, and editing MongoDB documents, tested in the engine only: neither was done in the whole app.
 - TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
@@ -296,13 +313,13 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of 0.1.1
+## State of 0.1.2
 
 What is open, sorted on 2026-12-27.
 
 | Class | Items |
 |---|---|
-| Defects that block a release | None known. 0.1.1 is published |
+| Defects that block a release | None known. 0.1.2 is published |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to) |
@@ -310,7 +327,7 @@ What is open, sorted on 2026-12-27.
 
 ## Next work
 
-1. Watch the first reports about 0.1.1.
+1. Watch the first reports about 0.1.2.
 2. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows. The vendor's library and the external driver can go once writing is proven.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

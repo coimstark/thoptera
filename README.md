@@ -6,7 +6,7 @@
 </p>
 <p align="center"><b>Your databases. One workspace.</b><br>
 An open-source database manager for macOS, Windows and Linux.<br>
-<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.1">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
+<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.2">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
 <p align="center">
   <a href="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml"><img src="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
@@ -29,7 +29,7 @@ Browse and edit data, write queries or draw them, design tables, compare schemas
 - **Structure.** Change columns, indexes, foreign keys and checks, and see the statements first. Compare two schemas. Draw a schema as a diagram.
 - **Moving data.** Copy tables between databases, import CSV, JSON and XLSX, back up and restore, also on a schedule.
 - **Servers.** Users and privileges, sessions, locks and settings.
-- **Connections.** SSH with host key checks, TLS with certificate checks, HTTP proxies. Passwords are stored encrypted, with the key in the system's keychain.
+- **Connections.** SSH with host key checks, TLS with certificate checks, HTTP proxies. Saved passwords are encrypted in your profile and survive every update. A master password is optional.
 
 <table>
   <tr>
@@ -59,13 +59,13 @@ Browse and edit data, write queries or draw them, design tables, compare schemas
 
 ## Download
 
-Version 0.1.1, a public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.1).
+Version 0.1.2, a public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.2).
 
 | System | Versions | Packages |
 |---|---|---|
-| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-macos-x86_64.dmg) |
-| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera_0.1.1_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera_0.1.1_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-linux-aarch64.tar.gz) |
-| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-windows-x86_64.zip) |
+| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-macos-x86_64.dmg) |
+| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera_0.1.2_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera_0.1.2_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-linux-aarch64.tar.gz) |
+| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.2/thoptera-0.1.2-windows-x86_64.zip) |
 
 GitHub's runners build the five packages and start each one. The app was used by hand on macOS only. Nothing is signed with a paid certificate, so macOS and Windows ask before the first start: [what they say and why](docs/public/INSTALL.md).
 
