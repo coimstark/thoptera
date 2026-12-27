@@ -4,8 +4,9 @@
     <img src="brand/thoptera-logo.svg" width="380" alt="Thoptera">
   </picture>
 </p>
-<p align="center">A native database manager for macOS, Linux and Windows.<br>
-<a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
+<p align="center"><b>Your databases. One workspace.</b><br>
+An open-source database manager for macOS, Windows and Linux.<br>
+<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.0">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
 <p align="center">
   <a href="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml"><img src="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
@@ -16,9 +17,7 @@
   <img src="docs/images/table-light.png" alt="A table of an invented shop, with the fields of one row beside it">
 </picture>
 
-Browse and edit tables, write and build queries, design tables, and move data between databases, in one program. It is written in Rust and drawn by the graphics card with [GPUI](https://www.gpui.rs). There is no browser inside.
-
-The engine is **[DBX](https://github.com/t8y2/dbx)**, an open-source database tool. DBX connects to the databases, writes the SQL and moves the data. Thoptera is a separate project that puts a native interface on it.
+Browse and edit data, write queries or draw them, design tables, compare schemas, move data between databases and back it up, all in one program.
 
 > [!NOTE]
 > Thoptera is a public preview at 0.x. Keep backups, and read the SQL it shows before you save.
@@ -58,19 +57,21 @@ The engine is **[DBX](https://github.com/t8y2/dbx)**, an open-source database to
 
 [`docs/feature-parity.md`](docs/feature-parity.md) says for each function how it was checked and what is missing.
 
-## Systems
+## Download
+
+Version 0.1.0, the first public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.0).
 
 | System | Versions | Packages |
 |---|---|---|
-| macOS | 14 or newer, Apple silicon and Intel | `.dmg` |
-| Linux | glibc 2.35 or newer, x86-64 and ARM64, X11 or Wayland, Vulkan | `.deb`, `.tar.gz` |
-| Windows | 10 or newer, x64 | installer, `.zip` |
+| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-macos-x86_64.dmg) |
+| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera_0.1.0_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera_0.1.0_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-linux-aarch64.tar.gz) |
+| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-windows-x86_64.zip) |
 
 GitHub's runners build the five packages and start each one. The app was used by hand on macOS only. Nothing is signed with a paid certificate, so macOS and Windows ask before the first start: [what they say and why](docs/public/INSTALL.md).
 
 ## Build and run
 
-Packages are on the [Releases page](https://github.com/coimstark/thoptera/releases). To build it yourself, you need [Rust](https://rustup.rs) 1.100 or newer.
+You need [Rust](https://rustup.rs) 1.100 or newer.
 
 ```bash
 git clone --single-branch https://github.com/coimstark/thoptera
@@ -89,6 +90,8 @@ To look around without a server, open an SQLite file:
 ```bash
 cargo run --release --locked -- --open-sqlite FILE
 ```
+
+The [website](https://coimstark.github.io/thoptera/) is in [`website/`](website), built with Astro: `npm ci && npm run dev` there. It has its own workflow and never builds the app.
 
 [Installing a package and checking where it comes from](docs/public/INSTALL.md) · [Privacy](docs/public/PRIVACY.md) · [Signing](docs/public/CODE_SIGNING.md)
 

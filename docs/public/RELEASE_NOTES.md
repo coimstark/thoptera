@@ -1,4 +1,4 @@
-The first public preview of Thoptera, a native database manager for macOS, Linux and Windows. It is built on the engine of [DBX](https://github.com/t8y2/dbx) 0.6.85.
+Your databases, one workspace. The first public preview of Thoptera, an open-source database manager for macOS, Windows and Linux. Its engine is [DBX](https://github.com/t8y2/dbx) 0.6.85.
 
 ## What it does
 
