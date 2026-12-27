@@ -34,6 +34,6 @@ scripts/test-app-macos.sh pid DIR       # before every automated action
 scripts/test-app-macos.sh stop DIR
 ```
 
-It has the bundle identifier `uk.coim.thoptera.test`, its own name, executable, profile and password key, and it cannot open the real profile however it is started. `pid` fails unless exactly one test app runs, from that folder, with that profile open. When it fails, stop. Address windows by the test identifier and window number only. On other systems set `THOPTERA_DATA_DIR` to an empty folder and `DBX_SECRET_KEY_FILE` to a file in it. Use databases started for the test, with invented data.
+It has the bundle identifier `uk.coim.thoptera.test`, its own name, executable and profile, and it cannot open the real profile however it is started. `pid` fails unless exactly one test app runs, from that folder, with that profile open. When it fails, stop. Address windows by the test identifier and window number only. On other systems set `THOPTERA_DATA_DIR` to an empty folder. Use databases started for the test, with invented data.
 
 Mouse and keyboard can be tested without a screen: see `tables_are_dragged_out_of_the_tree` in `workspace/mod.rs`. It proves what the app does with an event, not how it looks.

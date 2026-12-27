@@ -39,9 +39,10 @@ checked it, so macOS refuses to open it the first time:
 
 Do this only for a file you verified. Do not turn Gatekeeper off. Every new version asks again.
 
-After an update, macOS also asks once whether Thoptera may read your saved passwords, because the
-signature differs. This happens when you first use a saved password, and Thoptera explains it before.
-To avoid it, set a master password in Preferences, Safety & MCP.
+Updating from 0.1.0 or 0.1.1: those versions kept the key of your saved passwords in the macOS keychain.
+When you first use a saved password, Thoptera explains this and macOS asks once whether it may read the
+key. Enter your Mac login password and choose Allow. Your passwords then belong to your profile, and
+later updates do not ask again. If you refuse, nothing is lost, and Thoptera asks the next time.
 
 ## Windows
 
@@ -75,3 +76,17 @@ connections and history stay in the profile; delete it as well if you no longer 
 | macOS | `~/Library/Application Support/thoptera` |
 | Linux | `~/.local/share/thoptera` |
 | Windows | `%APPDATA%\thoptera` |
+
+## Your data
+
+Connections, saved passwords, history and settings are in your profile folder, apart from the program:
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/thoptera` |
+| Windows | `%APPDATA%\thoptera` |
+| Linux | `~/.local/share/thoptera` |
+
+Updating, reinstalling or moving the program does not touch it. To move to another computer, quit
+Thoptera and copy the whole folder. It contains the hidden folder `.dbx` with the key of your saved
+passwords, so keep such a copy as safe as the passwords themselves, or set a master password first.

@@ -1,5 +1,5 @@
-//! Explains why a saved password needs permission before the system asks for it, and asks for
-//! the master password of a profile that has one.
+//! Asks for the master password of a profile that has one, and explains the one time that the
+//! system asks for the key an earlier version kept in its credential store.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,12 +27,12 @@ pub fn install_secret_prompts(storage: &Storage, window: &mut Window, cx: &mut A
 
 fn show(request: SecretAccessRequest, window: &mut Window, cx: &mut App) {
     let (title, message, fields, ok) = match request.question {
-        SecretAccessQuestion::PlatformStore => (
-            "Allow Access to Your Saved Passwords",
-            "Your saved passwords are encrypted, and their key is in your macOS keychain. macOS asks before an app \
-             that was just installed or updated may read it.\n\nmacOS now shows its own dialog. Enter your Mac login \
-             password there and choose Always Allow. It then does not ask again until the next update.\n\nTo avoid \
-             the keychain, set a master password in Preferences.",
+        SecretAccessQuestion::MigrateFromPlatformStore => (
+            "Move Your Saved Passwords, Once",
+            "An earlier version of Thoptera kept the key of your saved passwords in the macOS keychain. This version \
+             keeps it with your profile, so that updates no longer ask.\n\nTo move your passwords, macOS now shows \
+             its own dialog. Enter your Mac login password there and choose Allow. This happens once.\n\nIf you \
+             cancel, nothing is changed or lost, and Thoptera asks again when a saved password is needed.",
             Vec::new(),
             "Continue",
         ),
@@ -41,7 +41,8 @@ fn show(request: SecretAccessRequest, window: &mut Window, cx: &mut App) {
             if previous_was_wrong {
                 "That was not the master password. Try again."
             } else {
-                "Enter the master password to use your saved passwords. They stay available until you quit."
+                "Enter the master password to use your saved passwords. They stay available until you \
+                 lock them or quit."
             },
             vec![DialogField::new("Password", "").masked()],
             "Unlock",

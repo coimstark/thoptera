@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Entity, Window, div, prelude::FluentBuilder as _
 use prism_ui::prelude::*;
 use uuid::Uuid;
 
-use super::{ConnectionEditorState, editor_row};
+use super::{ConnectionEditorState, editor_row, secret_field};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProxyKind {
@@ -244,11 +244,17 @@ pub fn render_proxy_section(editor: &Entity<ConnectionEditorState>, cx: &App) ->
                     .child(div().w(px(78.0)).child(field(&form.port_input))),
             ))
             .child(editor_row("User Name", field(&form.username_input)))
-            .child(editor_row("Password", field(&form.secret_input))),
+            .child(editor_row(
+                "Password",
+                secret_field(editor, "ed-proxy-password", "proxy password", &form.secret_input, cx),
+            )),
         ProxyKind::Tunnel(protocol) => body
             .child(editor_row("Tunnel URL", field(&form.url_input)))
             // The scripts of Navicat and SQLyog take the account of the database instead.
-            .when(protocol == HttpTunnelProtocol::DbxTcp, |d| d.child(editor_row("Token", field(&form.secret_input)))),
+            .when(protocol == HttpTunnelProtocol::DbxTcp, |d| {
+                let token = secret_field(editor, "ed-tunnel-token", "token", &form.secret_input, cx);
+                d.child(editor_row("Token", token))
+            }),
     }
     .into_any_element()
 }

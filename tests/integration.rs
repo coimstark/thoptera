@@ -28,16 +28,16 @@ use thoptera_desktop::app::{
     Account, AccountChange, AdminTab, ColumnPrivilege, DocumentQuery, MongoIndexDraft, ObjectStatement, SessionAction,
     TablePageQuery, TransferEndpoint, account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection,
     begin_manual_tx, build_table_page_sql, change_objects, column_privileges_sql, commit_manual_tx, compare_schemas,
-    connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert, duplicate_table,
-    ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql, export_table_csv,
-    failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns, get_table_ddl, granted_cells,
-    grants_sql, has_default_roles, import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys,
-    list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog,
-    load_connections, load_table_structure, load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete,
-    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key,
-    redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
-    run_backup_now, run_database_transfer, run_import, save_connection, session_result, session_sql,
-    start_backup_worker,
+    completed, connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert,
+    duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql,
+    export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns,
+    get_table_ddl, granted_cells, grants_sql, has_default_roles, import_sql_file, list_column_privileges_sql,
+    list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas, list_sql,
+    list_tables, load_builder_catalog, load_connections, load_table_structure, load_transfer_columns, mongo_aggregate,
+    mongo_create_index, mongo_delete, mongo_drop_index, mongo_replace, mongo_stats_and_indexes, plan_import,
+    read_column_privileges, redis_delete_key, redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog,
+    restore_sqlite_connection, rollback_manual_tx, run_backup_now, run_database_transfer, run_import, save_connection,
+    session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
@@ -3269,6 +3269,41 @@ async fn assert_mariadb_backup_can_be_restored(state: &Arc<AppState>, cfg: &Conn
     assert_eq!(parents[0][0].to_string().trim_matches('"'), "5", "the original was not written to");
 }
 
+/// 0.1.0 and 0.1.1 kept the key in the credential store of the system. This uses the real one, which
+/// other programs share, so it runs on the throwaway machines of the CI only.
+#[test]
+#[ignore = "writes to the credential store of the system"]
+fn credential_store_of_the_system_is_left_behind() {
+    assert!(std::env::var_os("CI").is_some(), "for the CI only");
+    ensure_dialects_registered();
+    let dir = TempDir::new().expect("profile");
+    let rt = DbRuntime::new().expect("DbRuntime");
+    rt.block_on(async {
+        let open = async |policy| {
+            let storage = Storage::open_unmigrated(&dir.path().join("dbx.db")).await.expect("open storage");
+            Arc::new(AppState::new_with_plugin_dir(storage.with_secret_key_policy(policy), dir.path().join("plugins")))
+        };
+        let mut cfg = default_connection_config(DatabaseType::Postgres, "Saved by 0.1.1");
+        cfg.username = "u".into();
+        cfg.password = "invented password".into();
+        save_connection(open(SecretKeyPolicy::PlatformDefault).await, cfg.clone()).await.expect("save");
+        let key = dir.path().join(".dbx").join("secret.key");
+        assert!(!key.exists(), "the key is in the system's store");
+
+        for start in ["the update", "the next start"] {
+            let state = open(SecretKeyPolicy::ProfileStore).await;
+            let listed = load_connections(state.clone()).await.expect("list").remove(0);
+            assert!(listed.password.is_empty());
+            let opened = completed(&state, listed).await.expect(start);
+            assert_eq!(opened.password, cfg.password, "{start}");
+            assert!(key.exists(), "{start}");
+        }
+        // A version that looks in the old place must not take the profile for one of its own.
+        let old = open(SecretKeyPolicy::PlatformDefault).await;
+        assert!(old.storage.load_connection(&cfg.id).await.is_err());
+    });
+}
+
 struct ServerGuard(Child);
 
 impl Drop for ServerGuard {
@@ -3281,7 +3316,7 @@ impl Drop for ServerGuard {
 /// A read-only live check that also prepares a profile for the running application.
 ///
 /// `DBX_TIBERO_ENV_FILE` names the connection file, `THOPTERA_LIVE_DIR` a directory made by
-/// `scripts/test-app-macos.sh`, and `DBX_SECRET_KEY_FILE` its key. The connection of the profile leads
+/// `scripts/test-app-macos.sh`. The connection of the profile leads
 /// through a proxy in this process, so the application shows no real address, and the network can be
 /// interrupted without touching the server: an existing file `cut` in the directory means no network,
 /// and `end` ends the test. Nothing here prints a value or a message of the server.
@@ -3290,7 +3325,7 @@ impl Drop for ServerGuard {
 fn tibero_from_a_saved_connection() {
     let variable = |name: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| panic!("set {name}"));
     let dir = variable("THOPTERA_LIVE_DIR");
-    assert!(dir.join(".thoptera-test").exists() && variable("DBX_SECRET_KEY_FILE") == dir.join("key"));
+    assert!(dir.join(".thoptera-test").exists());
     let text = std::fs::read_to_string(variable("DBX_TIBERO_ENV_FILE")).unwrap_or_else(|_| panic!("connection file"));
     let value = move |name: &str| {
         let line = text.lines().find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='));
@@ -3335,6 +3370,7 @@ fn tibero_from_a_saved_connection() {
         let profile = dir.join("profile");
         let open = async || {
             let storage = Storage::open_unmigrated(&profile.join("dbx.db")).await.expect("open storage");
+            let storage = storage.with_secret_key_policy(SecretKeyPolicy::ProfileStore);
             Arc::new(AppState::new_with_plugin_and_agent_dir_and_app_version(
                 storage,
                 profile.join("plugins"),

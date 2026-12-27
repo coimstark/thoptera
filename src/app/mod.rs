@@ -72,12 +72,12 @@ impl AppServices {
                 .with_context(|| format!("could not adopt the earlier database {}", legacy_db.display()))?;
         }
         let state = runtime.block_on(async move {
-            // Nothing here may read a saved secret: the system would ask for permission
-            // before the user has done anything that needs one.
+            // Nothing here may read a saved secret: the user would be asked for the master
+            // password before doing anything that needs one.
             let storage = Storage::open_unmigrated(&db_path)
                 .await
                 .map_err(anyhow::Error::msg)?
-                .with_secret_key_policy(SecretKeyPolicy::PlatformDefault);
+                .with_secret_key_policy(SecretKeyPolicy::ProfileStore);
             finish_migration(&storage).await;
             let _desktop_settings = storage.load_desktop_settings().await.unwrap_or_default();
             let plugin_dir = data_dir.join("plugins");
@@ -172,7 +172,8 @@ const LEGACY_DATABASE_FILE: &str = "coimmand.db";
 /// The old directory is renamed as a whole, which is atomic on one volume and keeps
 /// SQLite's journal files, plugins, drivers and history together. When it cannot be
 /// moved it is used where it is: starting an empty profile would look like data loss.
-/// Stored passwords are unaffected because DBX keeps their key outside this directory.
+/// Stored passwords are unaffected: their key moves with the directory, or is in the keychain
+/// under a name that does not depend on it.
 fn default_data_dir(base: &Path) -> PathBuf {
     let has_profile = |dir: &Path| dir.join("dbx.db").exists() || dir.join(LEGACY_DATABASE_FILE).exists();
     let current = base.join(DATA_DIR_NAME);

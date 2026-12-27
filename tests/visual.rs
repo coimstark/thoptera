@@ -11,13 +11,8 @@ fn main() {
     // First: it must not start with the shared state that the invented screens below leave.
     if cfg!(target_os = "macos") {
         let folder = tempfile::tempdir().expect("temporary folder");
-        let key = folder.path().join("key");
-        std::fs::write(&key, "invented-key-for-an-invented-shop-0000000000").expect("write the key");
         // SAFETY: nothing else runs yet. The app must never open the profile of whoever runs this.
-        unsafe {
-            std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile"));
-            std::env::set_var("DBX_SECRET_KEY_FILE", &key);
-        }
+        unsafe { std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile")) };
         shop::capture(folder.path());
         server::operate(folder.path());
     }

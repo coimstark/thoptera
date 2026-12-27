@@ -5,26 +5,54 @@ Thoptera enforces credential protection, write isolation, risk classification, a
 ## 1. Credential & Local Storage Encryption
 
 - `AppServices::open_real` (`src/app/mod.rs`) opens `$DBX_DATA_DIR/dbx.db` without reading the key of the saved secrets. See [When the key is read](#when-the-key-is-read).
-- Database passwords, SSH tunnel passphrases/keys, AI provider API keys (`save_ai_config` / `load_ai_config`), and MCP policies are encrypted using DBX's native keyring/secret codec.
+- Database passwords, SSH tunnel passphrases/keys, AI provider API keys (`save_ai_config` / `load_ai_config`), and MCP policies are encrypted with DBX's secret codec (AES-256-GCM).
 - `ConnectionEditorState` uses masked `InputState` fields (`masked(true)`) for passwords, SSH secrets, and AI API keys (`src/features/connections/mod.rs`, `features/assistant/mod.rs`). Secrets are never persisted into `WorkspaceSession` (`persistence/mod.rs`) or logged in test outputs.
 
-- The secret-store identifiers belong to DBX and do not change with the product name, so existing passwords stay readable.
+- The identifiers of the keychain item belong to DBX and do not change with the product name, so passwords saved by 0.1.0 and 0.1.1 can still be read and moved.
 - If the profile cannot be opened, Thoptera shows the error. It does not continue with an empty or sample profile.
 - TLS without a certificate check only encrypts, and the form says so. A CA file always implies the check. The SSL tab offers what the driver of each engine can do.
 - An unknown SSH server key needs the user's consent and is then stored in `known_hosts` in the profile. A changed key asks again, with both fingerprints. A changed key in `~/.ssh/known_hosts` is always refused.
-- With "Save password" off, every secret of the connection is removed before the profile is written: database, SSH, proxy and tunnel, and passwords inside a connection URL or provider settings. They are asked for when connecting and kept in memory until the app quits.
+- With "Save password" off, every secret of the connection is removed before the profile is written: database, SSH, proxy and tunnel, and passwords inside a connection URL, URL parameters or provider settings. They are asked for when connecting and kept in memory until the app quits.
 - Statements that contain a new password are not written to the query history, and the password is masked in error messages.
 - A pasted connection URI is cleared after parsing, because it can contain the password.
 
-### When the key is read
+### Saved secrets
 
-Saved secrets are encrypted in `dbx.db` with one key. By default that key is in the credential store of the system.
+There is one store. Saved secrets are encrypted in `dbx.db` with a random 256-bit key that belongs to this profile only. The key is in the profile as well, in one of two forms:
 
-- Starting the app, listing connections and saving a connection without a password never read the key. Connections are listed without their secrets (`src/app/saved_secrets.rs`); the first action that needs one opens the store. The key then stays in memory until the app quits.
-- macOS ties the permission to read a keychain item to the signature of the app. Ours is ad hoc and differs in every build, so macOS asks once after each update. This cannot be avoided without a certificate. The engine first tries a read that is not allowed to show a dialog. Only if macOS would ask does Thoptera explain why, and only if the user continues does the system's dialog appear. A refusal leaves everything as it was, and the next attempt asks again.
-- The background backup never asks. It reports that access is missing.
-- **Master password** (Preferences, Safety & MCP): the alternative to the system's store. The key is then kept in `master-key.json` in the profile, encrypted with AES-256-GCM under a key that Argon2id (64 MiB, 3 passes, random salt) derives from the password. The saved data is not rewritten. Without the password nobody can read the saved secrets, and nobody can recover it. A copy that was already in the system's store stays there, because other DBX programs may use it. DBX's own programs cannot open the saved secrets of such a profile once that copy is gone.
-- We do not loosen access lists in the keychain, and we never store the key unprotected beside the data.
+| | Where the key is | What opens it |
+|---|---|---|
+| Default | `.dbx/secret.key`, readable for the owner's account only (on Windows by the access rights of the user's profile folder) | Nothing to enter |
+| With a master password | `master-key.json`, encrypted with AES-256-GCM under a key that Argon2id (64 MiB, 3 passes, random salt) derives from the password. `.dbx/secret.key` does not exist | The master password, once after each start or lock |
+
+Neither form depends on the program: not on its signature, version, place or content. An update, a reinstallation or a move of the app therefore changes nothing, as long as the profile folder stays.
+
+**What this protects, and what it does not.**
+
+- The default protects a copy of `dbx.db` on its own: a synchronized file, an attachment, a backup without the key. It does **not** protect against a program that already runs under your account, or a person who can read your files: they can read the key like Thoptera does. The same is true of a copy of the whole profile folder. Full-disk encryption protects a computer that is switched off.
+- With a master password, the files alone are not enough. While the store is locked, nobody can read the saved secrets without the password. While it is open, the key is in the memory of Thoptera, and a program that can read that memory can read the key.
+- Backups and copies of the profile made before the master password was set still contain the key. Setting it does not change them.
+- The names, addresses and user names of connections are not encrypted, and neither is what you type into URL parameters. The form warns about a password there.
+
+**How it behaves.**
+
+- Starting the app and listing connections read no secret (`src/app/saved_secrets.rs`). The first action that needs one opens the store.
+- Connection properties hide a secret until you press the eye. Showing and copying work with the value that was saved. While the store is locked, both ask for the master password first. A copied password is on the clipboard like any other text, and other programs can read it there.
+- Removing a password, or switching "Save password" off, deletes the stored secret when the connection is saved. SQLite is told to overwrite deleted content (`secure_delete`), and its log is emptied.
+- Setting, changing or removing the master password encrypts the key again, not the secrets. Every saved password stays.
+- "Lock Now" forgets the key and the saved passwords in memory. Connections that are open stay open. An open properties window hides its passwords again.
+- **A forgotten master password cannot be recovered.** There is no second key and no way around it. "Delete Saved Passwords" in Preferences deletes them and starts again without a master password; the connections stay.
+- If the key is missing or does not fit, Thoptera says so and changes nothing. It never makes a new key for data that an old one encrypted. Restore `.dbx/secret.key` from a backup of the profile, or delete the saved passwords.
+- Several processes can use one profile. Changes of the key hold a file lock, and new files are written beside the old ones and renamed.
+- The background backup never asks. With a master password it cannot read the saved passwords, so backups run only while Thoptera is open and unlocked.
+- Exports, the query history and error messages contain no saved secret. DBX's MCP server hands out no passwords, and showing them in the window did not change that. A `dbx-mcp` or `dbx-cli` that is pointed at this profile uses its key as before; with a master password it reports that one is required.
+
+**Moving from 0.1.0 and 0.1.1.** Those versions kept one key in the credential store of the system: macOS Keychain, Windows Credential Manager or the Secret Service of Linux. 0.1.1 could also use a master password.
+
+- The move happens once, when a saved password is first needed. On macOS the system asks for permission a last time, because the item was created by a program with another signature. Thoptera explains this first. A profile with a master password asks for that password.
+- The new key is written first. Then all secrets are encrypted again in one transaction, and read back before the old way in is given up. If you refuse, or the move is interrupted or fails, the profile opens as before and the next attempt starts again. A secret that could not be read is left as it is.
+- The old key in the credential store is neither changed nor deleted, because DBX and other profiles may use it. It no longer opens anything in the moved profile.
+- 0.1.0 and 0.1.1 cannot read the saved passwords of a profile that was moved, and they do not damage it: 0.1.0 refuses to open the profile and names a key that does not fit; 0.1.1 lists the connections and asks for a master password, although none was set. Going back to them is not supported. To be able to, copy the profile folder before updating.
 
 ## 2. Execution-Boundary Policies
 

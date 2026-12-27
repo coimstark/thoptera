@@ -107,7 +107,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config \
-            mold postgresql redis-server mariadb-server openssh-server
+            mold postgresql redis-server mariadb-server openssh-server gnome-keyring
           sudo mkdir -p /run/sshd
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -149,13 +149,23 @@ jobs:
           RUST_MIN_STACK: "33554432"
         run: |
           ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --lib
+      # Moving the saved passwords of 0.1.x out of Keychain, Credential Manager and Secret Service.
+      - name: Move saved passwords out of the system's store
+        shell: bash
+        run: |
+          run="cargo test --locked --test integration -- --ignored credential_store_"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- bash -c "printf invented | gnome-keyring-daemon --unlock --components=secrets && mold -run $run"
+          else
+            $run
+          fi
       - name: Integration tests against real servers
         if: matrix.servers
         env:
           THOPTERA_TEST_MYSQL_BIN: /usr/sbin
         run: |
           mold -run cargo test --locked \
-            --test integration -- --include-ignored --skip container_ --skip tibero_
+            --test integration -- --include-ignored --skip container_ --skip tibero_ --skip credential_store_
       # MySQL 8 and MongoDB with TLS. The runner has Docker.
       - name: Integration tests against servers in containers
         if: matrix.servers

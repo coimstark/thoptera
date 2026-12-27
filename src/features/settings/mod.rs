@@ -51,6 +51,7 @@ pub struct SettingsViewProps {
     pub mcp_policy: McpGlobalPolicy,
     pub safety: SafetyPreferences,
     pub uses_master_password: bool,
+    pub saved_passwords_locked: bool,
     pub default_page_size: usize,
     pub custom_width_tables: usize,
     pub has_workspace_tabs: bool,
@@ -64,6 +65,8 @@ pub struct SettingsCallbacks {
     pub on_safety_changed: crate::features::UiFn1<SafetyPreferences>,
     pub on_set_master_password: crate::features::UiFn,
     pub on_remove_master_password: crate::features::UiFn,
+    pub on_lock_saved_passwords: crate::features::UiFn,
+    pub on_delete_saved_passwords: crate::features::UiFn,
     pub on_page_size_changed: crate::features::UiFn1<usize>,
     pub on_reset_column_widths: crate::features::UiFn,
     pub on_open_connections: crate::features::UiFn,
@@ -319,6 +322,9 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
             let on_m3 = callbacks.on_mcp_changed.clone();
             let on_set_password = callbacks.on_set_master_password.clone();
             let on_remove_password = callbacks.on_remove_master_password.clone();
+            let on_lock = callbacks.on_lock_saved_passwords.clone();
+            let on_delete = callbacks.on_delete_saved_passwords.clone();
+            let is_locked = props.saved_passwords_locked;
             let has_password = props.uses_master_password;
 
             div()
@@ -359,13 +365,13 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                     Text::caption("Saved Passwords").weight(prism_ui::tokens::Weight::SEMIBOLD).tone(Tone::Secondary),
                 )
                 .child(pref_row(
-                    "Protected By",
+                    "Master Password",
                     if has_password {
-                        "A master password. Thoptera asks for it when a saved password is first needed. If you \
-                         forget it, the saved passwords cannot be recovered."
+                        "On. Thoptera asks for it once, when a saved password is first needed. If you forget it, \
+                         the saved passwords cannot be recovered."
                     } else {
-                        "The credential store of this computer. The system can ask for permission after an update. \
-                         Set a master password to avoid that."
+                        "Off. Saved passwords are encrypted on this computer and used without a question. A master \
+                         password also protects them from other programs that run under your account."
                     },
                     div()
                         .flex()
@@ -373,7 +379,7 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                         .child(
                             Button::new(
                                 "set-master-password",
-                                if has_password { "Change Master Password…" } else { "Set Master Password…" },
+                                if has_password { "Change…" } else { "Set Master Password…" },
                             )
                             .outline()
                             .small()
@@ -381,13 +387,33 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                         )
                         .when(has_password, |row| {
                             row.child(
-                                Button::new("remove-master-password", "Use the System's Store")
-                                    .ghost()
+                                Button::new("remove-master-password", "Remove…")
+                                    .outline()
                                     .small()
                                     .on_click(move |_, window, cx| on_remove_password(window, cx)),
                             )
                         }),
                 ))
+                .when(has_password, |list| {
+                    list.child(pref_row(
+                        "Lock Saved Passwords",
+                        "Asks for the master password again when a saved password is next needed. Connections that \
+                         are open stay open.",
+                        Button::new("lock-saved-passwords", if is_locked { "Locked" } else { "Lock Now" })
+                            .outline()
+                            .small()
+                            .disabled(is_locked)
+                            .on_click(move |_, window, cx| on_lock(window, cx)),
+                    ))
+                    .child(pref_row(
+                        "Forgotten Master Password",
+                        "Deletes every saved password and starts without a master password. Connections stay.",
+                        Button::new("delete-saved-passwords", "Delete Saved Passwords…")
+                            .destructive()
+                            .small()
+                            .on_click(move |_, window, cx| on_delete(window, cx)),
+                    ))
+                })
                 .child(div().h(px(1.0)).my(px(4.0)).bg(pal.separator.hsla()))
                 .child(
                     Text::caption("External Agents & MCP Policy")

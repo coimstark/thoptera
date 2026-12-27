@@ -12,8 +12,7 @@ DIST="$1" SHOT="${2:-}"
 ICONS="$(cd "$(dirname "$0")/../app-icon" && pwd)"
 WORK="$(mktemp -d)"
 LOG="${WORK}/log"
-export THOPTERA_DATA_DIR="${WORK}/profile" DBX_SECRET_KEY_FILE="${WORK}/key"
-head -c 32 /dev/urandom | base64 | tr -d '=\n' > "${DBX_SECRET_KEY_FILE}"
+export THOPTERA_DATA_DIR="${WORK}/profile"
 
 case "$(uname -s)" in
   Darwin)
@@ -38,7 +37,6 @@ case "$(uname -s)" in
     ;;
   *)
     THOPTERA_DATA_DIR="$(cygpath -w "${THOPTERA_DATA_DIR}")"
-    DBX_SECRET_KEY_FILE="$(cygpath -w "${DBX_SECRET_KEY_FILE}")"
     # The runners have no `unzip`, and Git's own `tar` reads no zip files.
     "$(cygpath "${SYSTEMROOT}")/System32/tar.exe" -xf "$(cygpath -w "${DIST}"/*.zip)" -C "$(cygpath -w "${WORK}")"
     # Both packages hold the same program. The installed one is started.

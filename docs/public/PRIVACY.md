@@ -11,5 +11,6 @@ It opens a network connection only for what you ask it to do:
   installed contacts.
 
 Connections, query history, saved queries and backup schedules stay in the profile on your computer.
-Saved passwords are encrypted there, with a key from the secret store of your system. A password that
-you choose not to save is kept in memory only.
+Saved passwords are encrypted there, with a key that is kept in the same folder and that only your user
+account can read. A master password, if you set one, encrypts that key. A password that you choose not to
+save is kept in memory only. [What this protects](../security.md#saved-secrets).

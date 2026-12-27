@@ -53,7 +53,8 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - An instruction that seems to need a change to a decision recorded here or in the ledger is a reason to ask the owner, not to choose a different architecture.
 - Nothing may read a saved secret while the app starts. Secrets are read when they are used, through `src/app/saved_secrets.rs`; see [`security.md`](docs/security.md).
 - Saved connections, credentials, history and workspaces must survive upgrades. If a profile cannot be opened, show an error. Never create an empty profile in its place.
-- The secret-store identifiers (`com.dbx.app…`) belong to DBX. Renaming them would orphan saved passwords.
+- Saved secrets have one store: encrypted in the profile, with a key of the profile, and an optional master password over that key. Normal use must not touch Keychain or any other store of the system, or ask a question. The old key there is read once, to move a profile of 0.1.0 or 0.1.1, and never changed. A missing key is an error, never a reason for a new one.
+- The identifiers of that old key (`com.dbx.app…`) belong to DBX. Renaming them would orphan the passwords that were not moved yet.
 - Do not upgrade dependencies without a concrete reason.
 
 ## Interface

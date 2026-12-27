@@ -586,6 +586,7 @@ impl ThopteraWorkspace {
             mcp_policy: self.mcp_policy.clone(),
             safety: self.safety_prefs.clone(),
             uses_master_password: self.uses_master_password(cx),
+            saved_passwords_locked: self.saved_passwords_locked(cx),
             default_page_size: self.default_page_size,
             custom_width_tables: self.grid_column_widths.len(),
             has_workspace_tabs: true,
@@ -641,6 +642,18 @@ impl ThopteraWorkspace {
                 let this = this.clone();
                 move |window, cx| {
                     let _ = this.update(cx, |ws, cx| ws.remove_master_password(window, cx));
+                }
+            }),
+            on_lock_saved_passwords: Rc::new({
+                let this = this.clone();
+                move |window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.lock_saved_passwords(window, cx));
+                }
+            }),
+            on_delete_saved_passwords: Rc::new({
+                let this = this.clone();
+                move |window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.delete_saved_passwords(window, cx));
                 }
             }),
             on_page_size_changed: Rc::new({

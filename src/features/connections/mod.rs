@@ -1,8 +1,10 @@
 mod proxy;
+mod secret_field;
 mod tls;
 mod type_chooser;
 
 pub use self::proxy::{ProxyForm, proxy_summary, render_proxy_section};
+use self::secret_field::secret_field;
 pub use self::tls::{CertificateCheck, with_certificate_files};
 use self::tls::{certificate_files, certificate_files_in, other_params};
 use std::collections::{HashMap, HashSet};
@@ -24,7 +26,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 use uuid::Uuid;
 
-use crate::app::default_connection_config;
+use crate::app::{default_connection_config, has_secret_params, url_encoded, with_url_password, without_url_password};
 use crate::components::{ProviderIcon, env_badge};
 use crate::persistence::ConnectionGroupEntry;
 use crate::theme::{ConnectionEnv, NavicatPalette};
@@ -112,7 +114,8 @@ pub struct ConnectionEditorState {
 }
 
 impl ConnectionEditorState {
-    pub fn from_config(config: &ConnectionConfig, is_new: bool, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub fn from_config(saved: &ConnectionConfig, is_new: bool, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let config = &with_fields_of_url(saved);
         let mut options: Vec<ProviderOption> = database_manifest::entries()
             .iter()
             .map(|e| ProviderOption { db_type: e.db_type, label: SharedString::from(type_label(e.db_type)) })
@@ -126,7 +129,8 @@ impl ConnectionEditorState {
         let uri_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Paste URI (postgres://user:pass@host:5432/db, redis://, sqlite:///path.db)")
-                .default_value(config.connection_string.clone().unwrap_or_default())
+                // The password is in the masked field.
+                .default_value(config.connection_string.as_deref().map(without_url_password).unwrap_or_default())
         });
         let name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("e.g. Orders Primary").default_value(config.name.clone())
@@ -270,7 +274,7 @@ impl ConnectionEditorState {
             Self {
                 is_new,
                 original_id: config.id.clone(),
-                base: (!is_new).then(|| config.clone()),
+                base: (!is_new).then(|| saved.clone()),
                 db_type: config.db_type,
                 provider_select,
                 tab: 0,
@@ -405,6 +409,31 @@ impl ConnectionEditorState {
                 self.uri_error = Some(err.into());
                 cx.notify();
             }
+        }
+    }
+
+    /// The fields that hold a password or token.
+    fn secret_inputs(&self) -> [&Entity<InputState>; 4] {
+        [&self.password_input, &self.ssh_password_input, &self.ssh_passphrase_input, &self.proxy.secret_input]
+    }
+
+    pub fn mask_secrets(&self, window: &mut Window, cx: &mut App) {
+        for input in self.secret_inputs() {
+            input.update(cx, |input, cx| input.set_masked(true, window, cx));
+        }
+    }
+
+    /// What will happen to the password when the form is saved.
+    fn save_password_note(&self, cx: &App) -> &'static str {
+        let has_saved =
+            self.base.as_ref().is_some_and(|c| c.save_password && !with_fields_of_url(c).password.is_empty());
+        match (self.save_password, has_saved) {
+            (true, true) if self.password_input.read(cx).value().is_empty() => {
+                "The saved password is deleted when you save the connection"
+            }
+            (true, _) => "Saved encrypted on this computer",
+            (false, true) => "The saved password is deleted when you save the connection. You are then asked for it.",
+            (false, false) => "You will be asked when connecting. Kept in memory until you quit.",
         }
     }
 
@@ -554,8 +583,64 @@ impl ConnectionEditorState {
         }
         cfg.read_only = self.read_only;
         cfg.is_production = self.is_production;
+        self.apply_to_url(&mut cfg);
         cfg
     }
+
+    /// Keeps the URL that some connections are saved with in step with the form. The engine
+    /// connects to what the URL says, so an old one would undo the changes.
+    fn apply_to_url(&self, cfg: &mut ConnectionConfig) {
+        let Some(url) = cfg.connection_string.take().filter(|url| !url.trim().is_empty()) else { return };
+        let Some(base) = self.base.as_ref().filter(|base| base.db_type == cfg.db_type) else { return };
+        let shown = with_fields_of_url(base);
+        let params = |c: &ConnectionConfig| c.url_params.clone().unwrap_or_default();
+        let address = |c: &ConnectionConfig| (c.host.clone(), c.port, c.database.clone(), c.username.clone(), c.ssl);
+        let same_params = other_params(cfg.db_type, cfg.url_params.as_deref())
+            == other_params(cfg.db_type, shown.url_params.as_deref())
+            && CertificateCheck::from_params(cfg.db_type, cfg.url_params.as_deref())
+                == CertificateCheck::from_params(cfg.db_type, shown.url_params.as_deref());
+        if !is_url_only(base) || (address(cfg) == address(&shown) && same_params) {
+            // The password is the only thing that both hold.
+            cfg.connection_string = Some(with_url_password(&url, &cfg.password));
+            if is_url_only(base) {
+                (cfg.host, cfg.port) = (base.host.clone(), base.port);
+                (cfg.database, cfg.username) = (base.database.clone(), base.username.clone());
+                cfg.url_params = base.url_params.clone();
+            }
+        } else if url.trim().to_ascii_lowercase().starts_with(SRV_SCHEME) && !cfg.host.contains(':') {
+            // The fields cannot say that the servers are looked up by name.
+            let user = if cfg.username.is_empty() { String::new() } else { format!("{}@", url_encoded(&cfg.username)) };
+            let database = cfg.database.as_deref().map(url_encoded).unwrap_or_default();
+            let params = Some(params(cfg)).filter(|p| !p.is_empty()).map(|p| format!("?{p}")).unwrap_or_default();
+            let url = format!("{SRV_SCHEME}{user}{}/{database}{params}", cfg.host);
+            cfg.connection_string = Some(with_url_password(&url, &cfg.password));
+        }
+    }
+}
+
+const SRV_SCHEME: &str = "mongodb+srv://";
+
+/// Whether the engine connects to the URL of this connection and ignores the fields.
+fn is_url_only(config: &ConnectionConfig) -> bool {
+    config.db_type == DatabaseType::MongoDb
+        && config.connection_string.as_deref().is_some_and(|url| parse_connection_uri(url).is_ok())
+}
+
+/// `config` as the form shows it: with the values of its URL, where those are what counts.
+fn with_fields_of_url(config: &ConnectionConfig) -> ConnectionConfig {
+    let mut shown = config.clone();
+    if is_url_only(config)
+        && let Some(Ok(parsed)) = config.connection_string.as_deref().map(parse_connection_uri)
+    {
+        shown.host = parsed.host;
+        shown.port = parsed.port.unwrap_or(config.port);
+        shown.database = parsed.database;
+        shown.username = parsed.username.unwrap_or_default();
+        shown.password = parsed.password.unwrap_or_default();
+        shown.url_params = Some(parsed.params).filter(|params| !params.is_empty());
+        shown.ssl = parsed.ssl;
+    }
+    shown
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1470,7 +1555,7 @@ pub fn render_connection_editor(
             })
             .child(editor_row(
                 if is_file { "Passphrase" } else { "Password" },
-                control_sized(Input::new(&ed.password_input), ControlSize::Small, cx),
+                secret_field(editor_entity, "ed-password", "password", &ed.password_input, cx),
             ))
             .child(editor_row(
                 "Save Password",
@@ -1492,14 +1577,7 @@ pub fn render_connection_editor(
                                 }
                             }),
                     )
-                    .child(
-                        Text::caption(if ed.save_password {
-                            "Saved encrypted on this computer"
-                        } else {
-                            "You will be asked when connecting. Kept in memory until you quit."
-                        })
-                        .tone(Tone::Secondary),
-                    ),
+                    .child(Text::caption(ed.save_password_note(cx)).tone(Tone::Secondary)),
             ))
             .child(editor_row(
                 "Quick URI",
@@ -1522,6 +1600,12 @@ pub fn render_connection_editor(
                 d.child(editor_row(
                     "URL Parameters",
                     control_sized(Input::new(&ed.params_input), ControlSize::Small, cx),
+                ))
+            })
+            .when(ed.save_password && has_secret_params(&ed.params_input.read(cx).value()), |d| {
+                d.child(Banner::new(
+                    Status::Warning,
+                    "URL parameters are saved without encryption. Put the password in the password field instead.",
                 ))
             })
             .child(editor_row("Comments", control_sized(Input::new(&ed.note_input), ControlSize::Small, cx)))
@@ -1646,11 +1730,11 @@ pub fn render_connection_editor(
                 ))
                 .child(editor_row(
                     "Key Passphrase",
-                    control_sized(Input::new(&ed.ssh_passphrase_input), ControlSize::Small, cx),
+                    secret_field(editor_entity, "ed-ssh-passphrase", "passphrase", &ed.ssh_passphrase_input, cx),
                 ))
                 .child(editor_row(
                     "Password",
-                    control_sized(Input::new(&ed.ssh_password_input), ControlSize::Small, cx),
+                    secret_field(editor_entity, "ed-ssh-password", "SSH password", &ed.ssh_password_input, cx),
                 ))
             })
             .into_any_element(),
@@ -1950,7 +2034,7 @@ pub fn connection_subtitle(cfg: &ConnectionConfig) -> String {
     if database_manifest::entry(&cfg.db_type).is_some_and(|e| e.local_file) {
         if cfg.host.trim().is_empty() { ":memory:".to_string() } else { cfg.host.clone() }
     } else if let Some(url) = cfg.connection_string.as_deref().filter(|s| !s.trim().is_empty()) {
-        url.to_string()
+        without_url_password(url)
     } else if cfg.port == 0 {
         cfg.host.clone()
     } else {
@@ -2135,6 +2219,53 @@ mod tests {
             assert_eq!(paste("postgres://ops@two/audit"), row("two", "ops", "", Some("audit")));
             assert_eq!(paste("mysql://three"), row("three", "", "", None));
             assert_eq!(paste("sqlite:////tmp/a.db"), row("/tmp/a.db", "", "", None));
+        });
+    }
+
+    /// The engine connects to the URL of such a connection, so the form must show and change it.
+    #[gpui_kit::test]
+    fn a_connection_saved_as_a_url_follows_the_form(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| prism_ui::init(Default::default(), cx));
+        let cx = cx.add_empty_window();
+        let mut config = default_connection_config(DatabaseType::MongoDb, "Cluster");
+        config.connection_string = Some("mongodb://app:s%40fe@h1:1,h2:2/shop?replicaSet=rs0".into());
+        assert!(!connection_subtitle(&config).contains("s%40fe"));
+        cx.update(|window, cx| {
+            let open = |config: &ConnectionConfig, window: &mut Window, cx: &mut App| {
+                ConnectionEditorState::from_config(config, false, window, cx)
+            };
+            let editor = open(&config, window, cx);
+            {
+                let form = editor.read(cx);
+                assert!(!form.uri_input.read(cx).value().contains("s%40fe"));
+                assert_eq!(form.password_input.read(cx).value().as_ref(), "s@fe");
+                assert_eq!(form.username_input.read(cx).value().as_ref(), "app");
+            }
+            // Nothing was edited: the same address, with the password in its own field too.
+            let same = editor.read(cx).build_config(cx);
+            assert_eq!(same, ConnectionConfig { password: "s@fe".into(), ..config.clone() });
+
+            let set = |editor: &Entity<ConnectionEditorState>, text: &str, window: &mut Window, cx: &mut App| {
+                let input = editor.read(cx).password_input.clone();
+                input.update(cx, |input, cx| input.set_value(text.to_string(), window, cx));
+                editor.read(cx).build_config(cx)
+            };
+            let url = |config: ConnectionConfig| config.connection_string.unwrap_or_default();
+            assert_eq!(url(set(&editor, "new", window, cx)), "mongodb://app:new@h1:1,h2:2/shop?replicaSet=rs0");
+            assert_eq!(url(set(&editor, "", window, cx)), "mongodb://app@h1:1,h2:2/shop?replicaSet=rs0");
+
+            // Another server: the fields count from now on, with the parameters of the URL.
+            let host = editor.read(cx).host_input.clone();
+            host.update(cx, |input, cx| input.set_value("h3", window, cx));
+            let moved = set(&editor, "new", window, cx);
+            assert_eq!((moved.connection_string, moved.host.as_str(), moved.password.as_str()), (None, "h3", "new"));
+            assert_eq!(moved.url_params.as_deref(), Some("replicaSet=rs0"));
+
+            config.connection_string = Some("mongodb+srv://app:old@cluster.example/shop".into());
+            let editor = open(&config, window, cx);
+            let user = editor.read(cx).username_input.clone();
+            user.update(cx, |input, cx| input.set_value("other", window, cx));
+            assert!(url(set(&editor, "new", window, cx)).starts_with("mongodb+srv://other:new@cluster.example/shop"));
         });
     }
 }

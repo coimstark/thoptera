@@ -6,9 +6,9 @@
 #   scripts/test-app-macos.sh stop DIR
 #
 # The test app has its own bundle identifier, name and executable, so no tool can mistake it
-# for the installed app. Its profile and the key for its passwords are in DIR and are named in
+# for the installed app. Its profile, with the key for its passwords, is in DIR and is named in
 # the bundle itself: started from Finder, `open` or an automation tool, it still cannot open the
-# real profile, and it never asks the keychain. Build first: cargo build -p thoptera-desktop
+# real profile. Build first: cargo build -p thoptera-desktop
 set -euo pipefail
 
 BUNDLE_ID="uk.coim.thoptera.test"
@@ -50,7 +50,6 @@ case "${ACTION}" in
   start)
     [[ -z "$(running)" ]] || fail "A test app is already running: $(running)"
     TARGET="$(cd "${ROOT}" && cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
-    [[ -s "${DIR}/key" ]] || (umask 077 && openssl rand -base64 32 | tr -d '=\n' > "${DIR}/key")
     rm -rf "${APP}"
     mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
     cp -c "${THOPTERA_BIN:-${TARGET}/debug/thoptera}" "${APP}/Contents/MacOS/${EXE}"
@@ -70,7 +69,6 @@ case "${ACTION}" in
     set_key NSPrincipalClass string NSApplication
     set_key LSEnvironment json '{}'
     set_key LSEnvironment.THOPTERA_DATA_DIR string "${DIR}/profile"
-    set_key LSEnvironment.DBX_SECRET_KEY_FILE string "${DIR}/key"
     codesign --force --sign - "${APP}" 2>/dev/null
     # In the background: the owner of the computer keeps the keyboard.
     open -n -g "${APP}" ${1:+--args "$@"}

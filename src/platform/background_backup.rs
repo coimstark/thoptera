@@ -73,9 +73,8 @@ fn run_worker(data_dir: PathBuf) -> Result<(), String> {
     let result = runtime.block_on(async {
         crate::app::ensure_dialects_registered();
         // The window owns migrations; a background process must not change the schema.
-        let storage =
-            Storage::open_unmigrated(&database).await?.with_secret_key_policy(SecretKeyPolicy::PlatformDefault);
-        // Nobody can answer a question here. Access that the window obtained earlier still works.
+        let storage = Storage::open_unmigrated(&database).await?.with_secret_key_policy(SecretKeyPolicy::ProfileStore);
+        // Nobody can answer a question here. With a master password, backups run in the window only.
         storage.install_secret_access_gateway(tokio::sync::mpsc::channel(1).0);
         if let Some(reason) = crate::app::backups_blocked(&storage).await {
             return Err(reason);

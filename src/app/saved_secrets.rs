@@ -1,14 +1,16 @@
 //! Saved connections and their secrets.
 //!
-//! The secrets are encrypted in the profile, and their key is in the credential store of the
-//! system, which may ask the user before it hands the key out. Connections are therefore listed
-//! without secrets. [`completed`] adds them when a connection is really used.
+//! The secrets are encrypted in the profile. Opening them can need the user: for the master
+//! password, or once for the keychain that earlier versions kept the key in. Connections are
+//! therefore listed without secrets. [`completed`] adds them when a connection is really used.
 
 use std::sync::Arc;
 
 use dbx_core::connection::AppState;
 use dbx_core::models::connection::{ConnectionConfig, TransportLayerConfig};
-use dbx_core::persistence::secret_access::{MASTER_PASSWORD_REQUIRED, SECRET_ACCESS_DECLINED};
+use dbx_core::persistence::secret_access::{
+    ENCRYPTED_DATA_KEY_MISSING, MASTER_PASSWORD_REQUIRED, MASTER_PASSWORD_WRONG, SECRET_ACCESS_DECLINED,
+};
 use dbx_types::database_manifest;
 
 /// Marks a listed connection that has saved secrets. The value is the id they are saved under,
@@ -40,15 +42,22 @@ pub fn secret_error(error: String) -> String {
     match code {
         SECRET_ACCESS_DECLINED => "Access to the saved password was not allowed. Try again to be asked again.",
         MASTER_PASSWORD_REQUIRED => "This profile is protected by a master password, which must be entered first.",
+        MASTER_PASSWORD_WRONG => "That is not the master password.",
         "KEYRING_ACCESS_FAILED" => {
-            "The system did not hand out the key of the saved passwords. Try again and allow it, or set a master \
-             password in Preferences."
+            "macOS did not hand out the key that an earlier version of Thoptera kept in the keychain. Nothing was \
+             changed. Try again and allow it. This is needed once."
         }
-        "KEY_PROVIDER_UNAVAILABLE" | "KEY_FILE_UNAVAILABLE" => {
-            "The key of the saved passwords was not found on this computer. The saved data was not changed."
+        "KEY_PROVIDER_UNAVAILABLE" => {
+            "The key that an earlier version of Thoptera kept in the credential store of this computer was not found. \
+             The saved data was not changed."
+        }
+        ENCRYPTED_DATA_KEY_MISSING | "KEY_FILE_UNAVAILABLE" => {
+            "The key of the saved passwords is missing from the profile folder. The saved data was not changed. \
+             Restore the file .dbx/secret.key from a backup, or delete the saved passwords in Preferences and enter \
+             them again."
         }
         "SECRET_KEY_MISMATCH" | "SECRET_KEY_INVALID" | "SECRET_RECORD_UNREADABLE" => {
-            "The key found on this computer does not open the saved passwords. The saved data was not changed."
+            "The key in the profile folder does not open the saved passwords. The saved data was not changed."
         }
         _ => return error,
     }
@@ -84,6 +93,23 @@ pub async fn completed(state: &AppState, mut config: ConnectionConfig) -> Result
         config.password = typed;
     }
     Ok(config)
+}
+
+/// Forgets the key and every saved secret in memory. Passwords that were never saved stay for the
+/// session, because nothing could bring them back.
+pub async fn lock_saved_secrets(state: &AppState) -> Result<(), String> {
+    state.storage.lock_secret_store();
+    let mut listed = state.storage.load_connections_without_secrets().await?;
+    {
+        let live = state.configs.read().await;
+        for (config, sealed) in &mut listed {
+            if !*sealed && let Some(live) = live.get(&config.id) {
+                *config = live.clone();
+            }
+        }
+    }
+    state.replace_configs_sealed(listed.into_iter().map(|(c, sealed)| (c.canonicalized(), sealed)).collect()).await;
+    Ok(())
 }
 
 pub async fn save_connection(state: Arc<AppState>, config: ConnectionConfig) -> Result<Vec<ConnectionConfig>, String> {
@@ -127,7 +153,10 @@ pub fn storable_connection(config: &ConnectionConfig) -> ConnectionConfig {
     stored.password.clear();
     stored.redis_sentinel_password.clear();
     stored.connection_secrets.clear();
-    stored.connection_string = stored.connection_string.as_deref().map(without_url_password);
+    stored.connection_string =
+        stored.connection_string.as_deref().map(|url| without_secret_params(&without_url_password(url)));
+    stored.url_params = stored.url_params.as_deref().map(without_secret_params);
+    stored.agent_java_options.retain(|option| !names_a_secret(option));
     for layer in &mut stored.transport_layers {
         match layer {
             TransportLayerConfig::Ssh(ssh) => {
@@ -179,23 +208,99 @@ fn user_info(url: &str) -> Option<(&str, &str, &str)> {
     Some((&url[..start], &url[start..end], &url[end..]))
 }
 
-fn without_url_password(url: &str) -> String {
+pub fn without_url_password(url: &str) -> String {
+    if let Some((user, rest)) = url.strip_prefix(ORACLE_THIN).and_then(|account| account.split_once('/'))
+        && let Some((_, server)) = rest.split_once('@')
+        && !user.contains('@')
+    {
+        return format!("{ORACLE_THIN}{user}@{server}");
+    }
     match user_info(url) {
         Some((scheme, info, rest)) => format!("{scheme}{}{rest}", info.split(':').next().unwrap_or_default()),
         None => url.to_string(),
     }
 }
 
-fn with_url_password(url: &str, password: &str) -> String {
-    match user_info(url) {
-        Some((scheme, user, rest)) if !user.is_empty() && !user.contains(':') => {
-            format!("{scheme}{user}:{}{rest}", percent_encoded(password))
+/// `jdbc:oracle:thin:user/password@server`
+const ORACLE_THIN: &str = "jdbc:oracle:thin:";
+
+/// Puts `password` in place of the one in `url`. An empty one removes it.
+pub fn with_url_password(url: &str, password: &str) -> String {
+    let bare = without_url_password(url);
+    match user_info(&bare) {
+        Some((scheme, user, rest)) if !password.is_empty() => {
+            format!("{scheme}{user}:{}{rest}", url_encoded(password))
         }
-        _ => url.to_string(),
+        _ => bare,
     }
 }
 
-fn percent_encoded(text: &str) -> String {
+/// Whether the name in `name=value` says that the value is a secret.
+fn names_a_secret(parameter: &str) -> bool {
+    const ENDINGS: [&str; 12] = [
+        "password",
+        "passwd",
+        "pwd",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "credentials",
+        "privatekey",
+        "apikey",
+        "accesskey",
+        "secretkey",
+    ];
+    let Some((name, value)) = parameter.split_once('=') else { return false };
+    let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    !value.is_empty() && ENDINGS.iter().any(|ending| name.ends_with(ending))
+}
+
+/// The parts of `scheme://host?a=b&c=d`, `a=b&c=d` or `a=b;c={d;e}`, each with the character in
+/// front of it. A value in braces may contain anything.
+fn parameters(text: &str) -> Vec<(Option<char>, &str)> {
+    let (mut parts, mut start, mut lead, mut in_braces) = (Vec::new(), 0, None, false);
+    let mut chars = text.char_indices().peekable();
+    let mut previous = None;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '{' if previous == Some('=') => in_braces = true,
+            // `}}` stands for a brace inside the value.
+            '}' if in_braces && chars.next_if(|(_, next)| *next == '}').is_none() => in_braces = false,
+            '?' | '&' | ';' if !in_braces => {
+                parts.push((lead, &text[start..at]));
+                (lead, start) = (Some(c), at + 1);
+            }
+            _ => {}
+        }
+        previous = Some(c);
+    }
+    parts.push((lead, &text[start..]));
+    parts
+}
+
+pub fn has_secret_params(text: &str) -> bool {
+    parameters(text).iter().any(|(_, part)| names_a_secret(part))
+}
+
+pub fn without_secret_params(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut taken_over = None;
+    for (lead, part) in parameters(text) {
+        if names_a_secret(part) {
+            // What follows moves up to the start of the parameters.
+            if lead.is_none() || lead == Some('?') {
+                taken_over.get_or_insert(lead);
+            }
+            continue;
+        }
+        out.extend(taken_over.take().unwrap_or(lead));
+        out.push_str(part);
+    }
+    out
+}
+
+pub fn url_encoded(text: &str) -> String {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
     text.bytes().map(|b| if plain(b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -206,6 +311,7 @@ mod tests {
     use crate::app::default_connection_config;
     use dbx_core::models::connection::DatabaseType;
     use dbx_core::persistence::secret_access::SecretAccessRequest;
+    use dbx_core::persistence::secret_codec::SecretKeyPolicy;
     use dbx_core::persistence::storage::Storage;
 
     #[test]
@@ -220,6 +326,26 @@ mod tests {
         assert_eq!(without_url_password("mongodb://u:p@ss@h/db"), "mongodb://u@h/db");
         assert_eq!(with_url_password("mongodb://u@h1:1,h2:2/db", "p@ss"), "mongodb://u:p%40ss@h1:1,h2:2/db");
         assert_eq!(with_url_password("mongodb://h/db", "p"), "mongodb://h/db");
+        assert_eq!(with_url_password("mongodb://u:old@h/db", "new"), "mongodb://u:new@h/db");
+        assert_eq!(with_url_password("redis://:old@h", "new"), "redis://:new@h");
+        assert_eq!(with_url_password("mongodb://u:old@h/db", ""), "mongodb://u@h/db");
+        assert_eq!(without_url_password("jdbc:oracle:thin:u/p@//h:1/s"), "jdbc:oracle:thin:u@//h:1/s");
+        assert_eq!(without_url_password("jdbc:oracle:thin:@//h:1/s"), "jdbc:oracle:thin:@//h:1/s");
+    }
+
+    #[test]
+    fn secrets_among_the_parameters_are_taken_out() {
+        for (full, bare) in [
+            ("jdbc:postgresql://h/db?user=u&password=p&ssl=true", "jdbc:postgresql://h/db?user=u&ssl=true"),
+            ("mysql://h/db?password=p&ssl=true", "mysql://h/db?ssl=true"),
+            ("password=p&a=b&sslPassword=q", "a=b"),
+            ("jdbc:sqlserver://h;user=u;password={a;b}}c;d};encrypt=true", "jdbc:sqlserver://h;user=u;encrypt=true"),
+            ("access_token=x", ""),
+            ("sslkey=/a/key.pem&tokenizer=1", "sslkey=/a/key.pem&tokenizer=1"),
+        ] {
+            assert_eq!(without_secret_params(full), bare);
+            assert_eq!(has_secret_params(full), full != bare);
+        }
     }
 
     #[test]
@@ -229,6 +355,8 @@ mod tests {
         config.redis_sentinel_password = "SECRET".into();
         config.connection_string = Some("redis://u:SECRET@h".into());
         config.connection_secrets.insert("token".into(), "SECRET".into());
+        config.url_params = Some("password=SECRET&db=1".into());
+        config.agent_java_options = vec!["-Djavax.net.ssl.keyStorePassword=SECRET".into()];
         config.external_config = Some(serde_json::json!({
             "auth": {"kind": "basic", "username": "u", "password": "SECRET"}, "tls": {"keystore_password": "SECRET"}
         }));
@@ -240,20 +368,90 @@ mod tests {
         assert_eq!(stored.external_config.expect("settings")["auth"]["username"], "u");
     }
 
+    async fn open_profile(dir: &std::path::Path) -> Arc<AppState> {
+        let storage = Storage::open_unmigrated(&dir.join("dbx.db")).await.expect("storage");
+        let storage = storage.with_secret_key_policy(SecretKeyPolicy::ProfileStore);
+        Arc::new(AppState::new_with_plugin_dir(storage, dir.join("plugins")))
+    }
+
+    /// The default: no question anywhere, and what is shown is what was saved.
+    #[tokio::test]
+    async fn a_password_is_saved_replaced_and_removed_without_a_question() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut config = default_connection_config(DatabaseType::MongoDb, "Example");
+        config.username = "u".into();
+        config.password = "p@ss w\u{f6}rd".into();
+        config.connection_string = Some(with_url_password("mongodb://u:x@h/db", &config.password));
+        let first = open_profile(dir.path()).await;
+        save_connection(first.clone(), config.clone()).await.expect("save");
+        assert!(!first.storage.uses_master_password());
+
+        let reopen = async || {
+            let state = open_profile(dir.path()).await;
+            let (tx, questions) = tokio::sync::mpsc::channel::<SecretAccessRequest>(1);
+            state.storage.install_secret_access_gateway(tx);
+            let listed = load_connections(state.clone()).await.expect("list").remove(0);
+            (state, listed, questions)
+        };
+        let (state, listed, mut questions) = reopen().await;
+        let mut shown = completed(&state, listed).await.expect("open");
+        assert_eq!((&shown.password, &shown.connection_string), (&config.password, &config.connection_string));
+
+        shown.password = "second".into();
+        shown.connection_string = shown.connection_string.map(|url| with_url_password(&url, "second"));
+        save_connection(state, shown).await.expect("replace");
+        let (state, listed, _) = reopen().await;
+        let mut shown = completed(&state, listed).await.expect("open");
+        assert_eq!(shown.password, "second");
+        assert_eq!(shown.connection_string.as_deref(), Some("mongodb://u:second@h/db"));
+
+        // Removed, although "Save password" stays on.
+        shown.password.clear();
+        shown.connection_string = shown.connection_string.map(|url| with_url_password(&url, ""));
+        save_connection(state, shown).await.expect("remove");
+        let (state, listed, _) = reopen().await;
+        let shown = completed(&state, listed).await.expect("open");
+        assert_eq!((shown.password.as_str(), shown.connection_string.as_deref()), ("", Some("mongodb://u@h/db")));
+        assert!(questions.try_recv().is_err(), "nothing may ask");
+    }
+
+    #[tokio::test]
+    async fn locking_forgets_saved_passwords_only() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let state = open_profile(dir.path()).await;
+        let mut saved = default_connection_config(DatabaseType::Postgres, "Saved");
+        saved.password = "saved".into();
+        let mut typed = default_connection_config(DatabaseType::Postgres, "Typed");
+        (typed.password, typed.save_password) = ("typed".into(), false);
+        for config in [&saved, &typed] {
+            save_connection(state.clone(), config.clone()).await.expect("save");
+        }
+        state.storage.set_master_password("correct horse").await.expect("master password");
+        lock_saved_secrets(&state).await.expect("lock");
+        assert!(state.storage.is_secret_store_locked());
+        let configs = state.configs.read().await;
+        assert_eq!((configs[&saved.id].password.as_str(), configs[&typed.id].password.as_str()), ("", "typed"));
+        drop(configs);
+        // Nobody answers here, so access is refused until the password is given.
+        let listed = list_connections(&state).await.expect("list");
+        let sealed = listed.into_iter().find(|c| c.id == saved.id).expect("listed");
+        completed(&state, sealed.clone()).await.expect_err("locked");
+        state.storage.unlock_with_master_password("wrong horse").await.expect_err("wrong password");
+        completed(&state, sealed.clone()).await.expect_err("still locked");
+        state.storage.unlock_with_master_password("correct horse").await.expect("unlock");
+        assert_eq!(completed(&state, sealed).await.expect("open").password, "saved");
+    }
+
     /// Restart, list, connect, edit, duplicate: the saved password must survive all of it, and
     /// only using it may ask.
     #[tokio::test]
     async fn saved_passwords_are_read_when_they_are_used_and_never_lost() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let open = async || {
-            let storage = Storage::open_unmigrated(&dir.path().join("dbx.db")).await.expect("storage");
-            Arc::new(AppState::new_with_plugin_dir(storage, dir.path().join("plugins")))
-        };
+        let open = async || open_profile(dir.path()).await;
         let mut config = default_connection_config(DatabaseType::Postgres, "Example");
         config.username = "u".into();
         config.password = "saved".into();
         let first = open().await;
-        // A profile with its own key, so that the test does not touch the system's key store.
         first.storage.set_master_password("correct horse").await.expect("master password");
         save_connection(first, config.clone()).await.expect("save");
 
@@ -296,8 +494,7 @@ mod tests {
     #[tokio::test]
     async fn an_unsaved_password_is_remembered_for_the_session_only() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let storage = Storage::open_unmigrated(&dir.path().join("dbx.db")).await.expect("storage");
-        let state = Arc::new(AppState::new_with_plugin_dir(storage, dir.path().join("plugins")));
+        let state = open_profile(dir.path()).await;
         let mut config = default_connection_config(DatabaseType::Postgres, "Example");
         config.username = "u".into();
         config.save_password = false;
