@@ -1,4 +1,4 @@
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 export const REPO = 'https://github.com/coimstark/thoptera';
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const doc = (path: string) => `${REPO}/blob/main/${path}`;
