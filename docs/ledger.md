@@ -28,6 +28,8 @@ The durable state of the takeover. Update it when something is finished, decided
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
 - Verified engine changes that suit DBX are offered in small pull requests, without asking the owner for each one (instruction of 2026-12-26). They are never merged by us, and this application does not wait for them. A security defect is reported privately.
 - The mark and wordmark follow the brand board the owner approved on 2026-12-26. The board itself stays on the owner's Mac and is ignored by Git. `app-icon/*.svg` and `brand/*.svg` are the sources; `scripts/build-app-icons.py` renders the rest. The interface keeps its own colours and icons.
+- Releases are built once (owner, 2026-12-27). The candidate that was built, started and attested is what gets published; a tag compiles nothing. Files of different runs are never mixed.
+- The website leads with workflows, databases and usability; the technology stands under "Under the hood" (owner, 2026-12-27). It is a separate Astro project in `website/` with its own workflow.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
 ## Defects fixed at their source
@@ -233,6 +235,11 @@ The application was built outside its old repository, with DBX only as the pinne
 | Triggers on `4a6af1398` of the engine, 2026-12-27 | Automatically tested on PostgreSQL 18 and MariaDB 10.11: definer, SQL mode, order, firing state and comment kept; refused, late-refused and stale changes leave the old trigger. In the headless whole app on PostgreSQL: added, refused, dropped. Engine: 42 planner tests and 3 driver tests passed. App: 84 unit tests passed, 112 captures without findings |
 | CI and packages before the last three functions, 2026-12-27 | CI 51988055917 on `2cffd5817`: passed on all three systems. Packages 51981786208 on `7a49a125f`: all five built and started; the macOS ARM64 image was checked for checksum, attestation, signature and icon. Not the release candidate |
 | Column privileges, MongoDB aggregation and indexes, query builder over schemas with subqueries and unions, 2026-12-27 | No engine change: DBX has every MongoDB call. On the owner's Mac: 92 unit tests; the PostgreSQL 18 and MariaDB 10.11 tests, which grant, read back, use and revoke column privileges and run the combined queries; a union and a column privilege in the headless whole app. MongoDB 8.0 and MySQL 8.4 run in the CI only and passed on Linux in run 51994759761 |
+| CI on the release commit `8996c805a`, run 51996472613, 2026-12-27 | Passed on all three systems, after macOS had waited for a runner; the slowest job took 5 min 22 s |
+| Release candidate, run 52001228319 on `8996c805a` | Five packages built, each started on another runner, start pictures looked at. The Intel macOS package was built in a second attempt: the first found no runner. 8 checksums and the attestations of 9 files match the commit, the run and the workflow. macOS ARM64 image: signature valid (ad hoc), icon identical to `app-icon/thoptera.icns` |
+| [0.1.0](https://github.com/coimstark/thoptera/releases/tag/v0.1.0), published 2026-12-27 | Tag `v0.1.0` is `8996c805a`. The files are those of run 52001228319; GitHub's digests of all 10 equal the verified ones. All 10 links answer without a login, with the right sizes. The second build that the tag had started was cancelled and used for nothing |
+| Promotion of a candidate by a tag | Implemented. Its lookup and verification steps were run by hand against run 52001228319 and refuse a wrong commit. The job itself has not run on GitHub yet: the next version is its first use |
+| Website, run 52033779447 | Built and deployed; no other workflow started. On the live page: no accessibility findings (axe, light and dark, 1440 and 390 pixels), no sideways scrolling at 320, no console errors, usable without JavaScript, first load 214 KB |
 
 ### Offered to DBX
 
@@ -267,13 +274,13 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of the release candidate
+## State of 0.1.0
 
 What is open, sorted on 2026-12-27.
 
 | Class | Items |
 |---|---|
-| Defects that block a release | None known |
+| Defects that block a release | None known. 0.1.0 is published |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to); the Tibero client on Windows (needs the vendor's file) |
@@ -281,7 +288,7 @@ What is open, sorted on 2026-12-27.
 
 ## Next work
 
-1. The owner decides about the release: [`packaging.md`](packaging.md) says how a tag becomes a draft.
+1. Watch the first reports about 0.1.0. The next version is the first to go through the promotion job: [`packaging.md`](packaging.md).
 2. Operate in the window what is listed above as tested without it.
 3. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
 4. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
