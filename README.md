@@ -6,7 +6,7 @@
 </p>
 <p align="center"><b>Your databases. One workspace.</b><br>
 An open-source database manager for macOS, Windows and Linux.<br>
-<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.0">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
+<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.1">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
 <p align="center">
   <a href="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml"><img src="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
@@ -52,20 +52,20 @@ Browse and edit data, write queries or draw them, design tables, compare schemas
 |---|---|
 | PostgreSQL, MariaDB, SQLite | Reading, editing, structure, transfer, backup, on real servers |
 | MySQL 8.4, Redis, MongoDB 8 | The main functions, on real servers |
-| Tibero 7 | Reading only |
+| Tibero 7 | Reading, on a real server. Nothing to install |
 | Others in the list | Offered by DBX, not tried in this app |
 
 [`docs/feature-parity.md`](docs/feature-parity.md) says for each function how it was checked and what is missing.
 
 ## Download
 
-Version 0.1.0, the first public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.0).
+Version 0.1.1, a public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.1).
 
 | System | Versions | Packages |
 |---|---|---|
-| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-macos-x86_64.dmg) |
-| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera_0.1.0_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera_0.1.0_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-linux-aarch64.tar.gz) |
-| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.0/thoptera-0.1.0-windows-x86_64.zip) |
+| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-macos-x86_64.dmg) |
+| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera_0.1.1_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera_0.1.1_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-linux-aarch64.tar.gz) |
+| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.1/thoptera-0.1.1-windows-x86_64.zip) |
 
 GitHub's runners build the five packages and start each one. The app was used by hand on macOS only. Nothing is signed with a paid certificate, so macOS and Windows ask before the first start: [what they say and why](docs/public/INSTALL.md).
 
@@ -97,7 +97,7 @@ The [website](https://coimstark.github.io/thoptera/) is in [`website/`](website)
 
 ## Tibero
 
-Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https://github.com/coimstark/tibero-rs), our Rust client. It uses the client library of the vendor, which you install yourself. The vendor has none for macOS or ARM; there, a small program on a Linux computer does the talking. See [`docs/tibero-integration.md`](docs/tibero-integration.md).
+Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https://github.com/coimstark/tibero-rs), our Rust client. It speaks Tibero's network protocol itself, so you enter host, port, database, user and password, and install nothing. Reading was checked on a Tibero 7 server. Writing was not, so use a test database first. See [`docs/tibero-integration.md`](docs/tibero-integration.md).
 
 ## How it fits together
 

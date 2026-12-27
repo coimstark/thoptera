@@ -1,6 +1,6 @@
 # Install
 
-Download from the [Releases page](https://github.com/coimstark/thoptera/releases) of this repository only. The newest version is [0.1.0](https://github.com/coimstark/thoptera/releases/tag/v0.1.0).
+Download from the [Releases page](https://github.com/coimstark/thoptera/releases) of this repository only. The newest version is [0.1.1](https://github.com/coimstark/thoptera/releases/tag/v0.1.1).
 
 | System | File |
 |---|---|
@@ -37,8 +37,11 @@ checked it, so macOS refuses to open it the first time:
 2. Open System Settings, Privacy & Security, and scroll to Security.
 3. Next to the message about Thoptera, choose Open Anyway and confirm.
 
-Do this only for a file you verified. Do not turn Gatekeeper off. Every new version asks again, and
-because its signature differs, macOS may also ask again for access to passwords saved in the keychain.
+Do this only for a file you verified. Do not turn Gatekeeper off. Every new version asks again.
+
+After an update, macOS also asks once whether Thoptera may read your saved passwords, because the
+signature differs. This happens when you first use a saved password, and Thoptera explains it before.
+To avoid it, set a master password in Preferences, Safety & MCP.
 
 ## Windows
 

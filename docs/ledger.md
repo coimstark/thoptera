@@ -241,7 +241,7 @@ The application was built outside its old repository, with DBX only as the pinne
 | CI on the release commit `8996c805a`, run 51996472613, 2026-12-27 | Passed on all three systems, after macOS had waited for a runner; the slowest job took 5 min 22 s |
 | Release candidate, run 52001228319 on `8996c805a` | Five packages built, each started on another runner, start pictures looked at. The Intel macOS package was built in a second attempt: the first found no runner. 8 checksums and the attestations of 9 files match the commit, the run and the workflow. macOS ARM64 image: signature valid (ad hoc), icon identical to `app-icon/thoptera.icns` |
 | [0.1.0](https://github.com/coimstark/thoptera/releases/tag/v0.1.0), published 2026-12-27 | Tag `v0.1.0` is `8996c805a`. The files are those of run 52001228319; GitHub's digests of all 10 equal the verified ones. All 10 links answer without a login, with the right sizes. The Windows installer was not downloaded in full from its public link: a virus scanner in the test network holds back its last kilobyte. What arrived was identical. The second build that the tag had started was cancelled and used for nothing |
-| Promotion of a candidate by a tag | Implemented. Its lookup and verification steps were run by hand against run 52001228319 and refuse a wrong commit. The job itself has not run on GitHub yet: the next version is its first use |
+| Promotion of a candidate by a tag | Implemented. Its lookup and verification steps were run by hand against run 52001228319 and refuse a wrong commit. Its first use on GitHub was 0.1.1, below |
 | Website, run 52033779447 | Built and deployed; no other workflow started. On the live page: no accessibility findings (axe, light and dark, 1440 and 390 pixels), no sideways scrolling at 320, no console errors, usable without JavaScript, first load 214 KB |
 
 ### Offered to DBX
@@ -268,10 +268,22 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 - Application: 97 unit tests, 7 integration tests and the window tests passed on macOS ARM64. `tibero_from_a_saved_connection` passed live: save, restart, connect with the saved password, query, no network, reconnect by itself.
 - Found on the way: edits staged while a commit was still under way were dropped when it returned. The grid now waits for the answer.
 
+### 0.1.1, 2026-12-27
+
+| Check | Result |
+|---|---|
+| CI on `5b30d8e04`, run 52077758310 | Passed on all three systems |
+| Candidate, run 52077758180 | Five packages built and started; the start pictures were looked at. Checksums and attestations match the commit. A first candidate, run 52070117482, was discarded because of the lost connection settings |
+| Packaged macOS ARM64 program, new profile, own keychain, PostgreSQL 18 | Live verified: starts without a question; a connection from a URI is saved encrypted and connects; restarts without a question; turning "Save password" off in the properties removes the stored password; after the next restart the app asks for it |
+| The same program on a profile of 0.1.0 | Live verified: starts without a question and lists the connection; on first use Thoptera explains the keychain; declining is reported and leaves the stored data identical. The dialog of macOS itself was not answered |
+| The same program with the owner's Tibero server | Live verified, reading only, with a saved password and no library outside macOS: object list; a synthetic query with a 29-digit number, a date and `NULL`; a clear error without a network; reconnected by itself afterwards |
+| [0.1.1](https://github.com/coimstark/thoptera/releases/tag/v0.1.1) | Published by the promotion job, run 52100224950, in 56 s and without compiling. The digests of all 10 files equal those that were tested. 0.1.0 is unchanged |
+
 ## Not verified
 
 - **Tibero:** writes, commits and grid edits; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
-- **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list. Keychain access.
+- **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
+- **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. Allowing access in the dialog of macOS after an update. The stores of Windows and Linux in the running app.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Dragging** tables and columns, tested in a headless window only, and editing MongoDB documents, tested in the engine only: neither was done in the whole app.
 - TLS and roles on SQL Server, and accounts on Oracle (implemented, no server), SSH agent and HTTP tunnels. AI providers, marketplace plugins, document stores other than MongoDB, vector, KV and messaging services.
@@ -284,13 +296,13 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of 0.1.0
+## State of 0.1.1
 
 What is open, sorted on 2026-12-27.
 
 | Class | Items |
 |---|---|
-| Defects that block a release | None known. 0.1.0 is published |
+| Defects that block a release | None known. 0.1.1 is published |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to) |
@@ -298,8 +310,7 @@ What is open, sorted on 2026-12-27.
 
 ## Next work
 
-1. Finish the built-in Tibero client and the handling of saved secrets: tests, publication of `tibero` 0.5.0, commits in the fork, new pin here, checks with the packaged app, 0.1.1.
-2. Watch the first reports about 0.1.0. The next version is the first to go through the promotion job: [`packaging.md`](packaging.md).
+1. Watch the first reports about 0.1.1.
+2. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows. The vendor's library and the external driver can go once writing is proven.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
-5. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows.
