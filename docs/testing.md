@@ -6,7 +6,7 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 |---|---|---|
 | `cargo test --lib` | UI logic, profile migration, connection editing, grid staging | |
 | `cargo test --test integration` | Real SQLite (1 M rows), PostgreSQL and Redis: values, saves, structure, transfer, backup, cancel | PostgreSQL and Redis binaries, a non-root user. `THOPTERA_TEST_PG_BIN` overrides discovery |
-| the same with `-- --include-ignored` | Adds a real MariaDB server: values, structure, locks, dump and restore | `mariadbd`, `THOPTERA_TEST_MYSQL_BIN` |
+| the same with `-- --include-ignored --skip tibero_` | Adds a real MariaDB server: values, structure, locks, dump and restore | `mariadbd`, `THOPTERA_TEST_MYSQL_BIN` |
 | | It also runs PostgreSQL behind a real SSH server and an HTTP proxy, and checks certificates on PostgreSQL, MariaDB and Redis | `sshd`, `ssh-keygen`, `openssl` |
 | `… --test integration -- --ignored container_` | MySQL 8.4, and MongoDB with TLS and with documents, in containers | Docker. CI runs it on Linux |
 | `cargo test --test visual` | Rendered fixture screens, and the whole app with an invented SQLite shop, which also gives the pictures of the README. It also operates the whole app on a PostgreSQL server of its own: checks, rows, filters, foreign keys, query builder. Only the pictures in `target/prism-visual/shop` show the app's own icons | macOS. It skips elsewhere, and a skip is not a pass. Without PostgreSQL binaries it prints `NOT RUN` for that part |

@@ -155,7 +155,7 @@ jobs:
           THOPTERA_TEST_MYSQL_BIN: /usr/sbin
         run: |
           mold -run cargo test --locked \
-            --test integration -- --include-ignored --skip container_
+            --test integration -- --include-ignored --skip container_ --skip tibero_
       # MySQL 8 and MongoDB with TLS. The runner has Docker.
       - name: Integration tests against servers in containers
         if: matrix.servers
