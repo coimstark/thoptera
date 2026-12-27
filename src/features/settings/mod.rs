@@ -370,8 +370,8 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                         "On. Thoptera asks for it once, when a saved password is first needed. If you forget it, \
                          the saved passwords cannot be recovered."
                     } else {
-                        "Off. Saved passwords are encrypted on this computer and used without a question. A master \
-                         password also protects them from other programs that run under your account."
+                        "Off. Saved passwords are encrypted on this computer and used without a question. With a \
+                         master password, nobody can read them from your files without it."
                     },
                     div()
                         .flex()
