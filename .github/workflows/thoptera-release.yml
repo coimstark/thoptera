@@ -1,9 +1,10 @@
 name: Thoptera Release
 
-# Builds every package once and collects them in a draft release, which a person publishes.
-# Tests are not repeated: the commit must already have passed "Thoptera CI".
-# A manual run builds, starts, checksums and attests the same packages as a release candidate,
-# which stays an artifact of the run. It releases nothing.
+# Built once, then promoted.
+# By hand: builds, starts, checksums and attests every package. That is a release candidate, which
+# stays an artifact of the run for 30 days.
+# A version tag: compiles nothing. It takes the files of the successful candidate of the tagged
+# commit, verifies them and puts them in a draft release, which a person publishes.
 
 on:
   workflow_dispatch:
@@ -30,40 +31,9 @@ env:
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/STACK:8388608
 
 jobs:
-  check:
-    name: Check the tag
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - name: The tag names the version of the app
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME but the app is version $version"
-            exit 1
-          fi
-      - name: The commit passed CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow thoptera-ci.yml --commit "$GITHUB_SHA" \
-            --json conclusion --jq 'map(select(.conclusion == "success")) | length')
-          if [ "$passed" = 0 ]; then
-            echo "::error::No successful \"Thoptera CI\" run for $GITHUB_SHA"
-            exit 1
-          fi
-
   package:
     name: Package (${{ matrix.target }})
-    needs: check
-    if: ${{ !failure() && !cancelled() }}
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +101,8 @@ jobs:
   start:
     name: Start (${{ matrix.package }})
     needs: package
-    if: ${{ !cancelled() }}
+    # Also when one package is missing: the others are worth starting.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,24 +141,16 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  draft:
-    name: Collect${{ github.ref_type == 'tag' && ' and draft the release' || '' }}
-    needs: [check, package, start]
-    # `check` is skipped in a manual run.
-    if: >-
-      ${{ !cancelled() && needs.package.result == 'success' && needs.start.result == 'success'
-      && needs.check.result == (github.ref_type == 'tag' && 'success' || 'skipped') }}
+  collect:
+    name: Collect
+    needs: [package, start]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-          sparse-checkout: docs/public
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           pattern: package-*
@@ -211,10 +174,60 @@ jobs:
             dist/SHA256SUMS
             dist/provenance.sigstore.json
           retention-days: 30
-      - name: Create the draft
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+  promote:
+    name: Promote the candidate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/public
+      - name: The tag names the version of the app
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but the app is version $version"
+            exit 1
+          fi
+      - name: The commit passed CI and has a candidate
+        id: candidate
+        run: |
+          run() { gh run list --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[].databaseId' "$@"; }
+          if [ -z "$(run --workflow thoptera-ci.yml)" ]; then
+            echo "::error::No successful \"Thoptera CI\" run for $GITHUB_SHA"
+            exit 1
+          fi
+          id=$(run --workflow thoptera-release.yml --event workflow_dispatch)
+          if [ -z "$id" ]; then
+            echo "::error::No successful release candidate for $GITHUB_SHA. Run this workflow by hand on that commit, then run this job again"
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      # All files come from that one run.
+      - name: Download the candidate
+        run: |
+          gh run download "${{ steps.candidate.outputs.id }}" --dir run --pattern 'package-*' --pattern checksums
+          mkdir dist && mv run/*/* dist/
+      - name: Verify the candidate
+        working-directory: dist
+        run: |
+          [ "$(ls | wc -l)" = 10 ] && [ "$(wc -l < SHA256SUMS)" = 8 ] || { ls; echo "::error::Expected 8 packages, SHA256SUMS and the provenance"; exit 1; }
+          sha256sum --check --strict SHA256SUMS
+          for file in $(ls | grep -v '^provenance'); do
+            gh attestation verify "$file" --repo "$GH_REPO" --bundle provenance.sigstore.json --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GH_REPO/.github/workflows/thoptera-release.yml" --deny-self-hosted-runners
+          done
+      - name: Create the draft
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease --verify-tag \
             --title "Thoptera ${GITHUB_REF_NAME#v}" --notes-file docs/public/RELEASE_NOTES.md

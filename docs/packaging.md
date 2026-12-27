@@ -17,10 +17,19 @@ Each script builds the release program unless told to use the existing one (`--s
 | Workflow | Runs | Does |
 |---|---|---|
 | [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers on Linux. A newer push cancels the older run |
-| [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml) | Version tag, or by hand without a release | Refuses a commit that did not pass CI, builds five packages in parallel, writes `SHA256SUMS`, attests them, creates a **draft** with [`public/RELEASE_NOTES.md`](public/RELEASE_NOTES.md). By hand, the same packages, checksums and attestation stay artifacts of the run for 30 days: that is a release candidate |
+| [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml), by hand | On one commit | Builds the five packages in parallel, starts each on another computer, writes `SHA256SUMS`, attests everything. The result stays an artifact of the run for 30 days: a release candidate |
+| The same workflow, version tag | A push of `v*` | Compiles nothing. Refuses a tag that does not match the version, and a commit without a passed CI run or a successful candidate. Takes all files from that one run, verifies checksums and attestations against the commit, and puts them in a **draft** with [`public/RELEASE_NOTES.md`](public/RELEASE_NOTES.md) |
 | [`website.yml`](../.github/workflows/website.yml) | Changes in `website/` or `brand/`, or by hand | Builds the site with Astro and publishes it on GitHub Pages. Builds nothing of the app |
 
-- Tests are not repeated for a release, and the packages use the binary that was just built.
+To release: let the CI pass on the commit, start the candidate, look at its start pictures, push the tag, publish the draft. If GitHub has no macOS runner for a job, "Re-run failed jobs" builds only what is missing.
+
+```bash
+gh workflow run thoptera-release.yml --ref main
+git push origin COMMIT:refs/tags/vX.Y.Z
+gh release edit vX.Y.Z --draft=false
+```
+
+- What was tested is what is published: nothing is built twice.
 - Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary.
 - Releases do not use a cache. They use thin LTO, because the arm64 macOS runners have 7 GB of memory.
 
