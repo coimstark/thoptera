@@ -87,6 +87,16 @@ pub async fn completed(state: &AppState, mut config: ConnectionConfig) -> Result
 }
 
 pub async fn save_connection(state: Arc<AppState>, config: ConnectionConfig) -> Result<Vec<ConnectionConfig>, String> {
+    if let Some(saved_id) = config.connection_secrets.get(SEALED) {
+        // `completed` takes everything but the id and the name from the saved connection.
+        let listed = list_connections(&state).await?.into_iter().find(|listed| &listed.id == saved_id);
+        let copy = listed.map(|l| ConnectionConfig { id: config.id.clone(), name: config.name.clone(), ..l });
+        if copy.as_ref() != Some(&config) {
+            return Err("The changes were not saved, because the connection has a saved password that was not read. \
+                        Open its properties again and repeat them."
+                .into());
+        }
+    }
     let config = completed(&state, config).await?;
     state.storage.save_connections(&[storable_connection(&config)]).await.map_err(secret_error)?;
     let id = config.id.clone();
@@ -267,8 +277,20 @@ mod tests {
         assert_eq!(saved.expect("duplicate").len(), 2);
         copy = completed(&state, copy).await.expect("copy");
         assert_eq!((copy.password.as_str(), is_sealed(&copy)), ("saved", false));
-        assert_eq!(completed(&state, listed).await.expect("original").password, "saved");
+        assert_eq!(completed(&state, listed.clone()).await.expect("original").password, "saved");
         assert!(questions.try_recv().is_err(), "one answer is enough for the session");
+
+        // What the form edits is complete. Changes to a listed connection would be lost.
+        let sealed = ConnectionConfig { port: 1, ..listed.clone() };
+        assert!(save_connection(state.clone(), sealed).await.expect_err("refused").contains("not saved"));
+        let mut edited = completed(&state, listed).await.expect("original");
+        edited.port = 6543;
+        edited.save_password = false;
+        let saved = save_connection(state.clone(), edited.clone()).await.expect("edit");
+        let saved = saved.into_iter().find(|c| c.id == edited.id).expect("listed");
+        assert_eq!((saved.port, saved.save_password, is_sealed(&saved)), (6543, false, false));
+        let stored = state.storage.load_connection(&edited.id).await.expect("load").expect("stored");
+        assert_eq!(stored.password, "", "the saved password is gone from the profile");
     }
 
     #[tokio::test]

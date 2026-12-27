@@ -62,6 +62,9 @@ impl SelectItem for ProviderOption {
 pub struct ConnectionEditorState {
     pub is_new: bool,
     pub original_id: String,
+    /// The connection this form was opened with, secrets included. The list of connections has
+    /// none, so what is saved must be built from this.
+    base: Option<ConnectionConfig>,
     pub db_type: DatabaseType,
     pub provider_select: Entity<SelectState<SearchableVec<ProviderOption>>>,
     pub tab: usize,
@@ -267,6 +270,7 @@ impl ConnectionEditorState {
             Self {
                 is_new,
                 original_id: config.id.clone(),
+                base: (!is_new).then(|| config.clone()),
                 db_type: config.db_type,
                 provider_select,
                 tab: 0,
@@ -493,8 +497,8 @@ impl ConnectionEditorState {
         ssh.key_passphrase = read(&self.ssh_passphrase_input);
     }
 
-    pub fn build_config(&self, existing: Option<&ConnectionConfig>, cx: &App) -> ConnectionConfig {
-        let mut cfg = existing.cloned().unwrap_or_else(|| default_connection_config(self.db_type, ""));
+    pub fn build_config(&self, cx: &App) -> ConnectionConfig {
+        let mut cfg = self.base.clone().unwrap_or_else(|| default_connection_config(self.db_type, ""));
         if cfg.db_type != self.db_type {
             // Driver variants belong to the previous engine.
             cfg.driver_profile = None;
@@ -1700,7 +1704,6 @@ pub fn render_connection_editor(
             .into_any_element(),
     };
 
-    let existing_match = existing.iter().find(|c| c.id == ed.original_id).cloned();
     let editor_test = editor_entity.clone();
     let editor_save = editor_entity.clone();
     let editor_conn = editor_entity.clone();
@@ -1783,12 +1786,11 @@ pub fn render_connection_editor(
                 .small()
                 .disabled(ed.testing)
                 .on_click({
-                    let existing_match = existing_match.clone();
                     move |_: &ClickEvent, window, cx| {
                         if editor_test.update(cx, |ed, cx| ed.reject_invalid_input(cx)) {
                             return;
                         }
-                        let cfg = editor_test.read(cx).build_config(existing_match.as_ref(), cx);
+                        let cfg = editor_test.read(cx).build_config(cx);
                         editor_test.update(cx, |s, cx| {
                             s.testing = true;
                             s.test_started = Some(Instant::now());
@@ -1815,13 +1817,12 @@ pub fn render_connection_editor(
                     }
                 }))
                 .child(Button::new("ed-save-btn", "Save").tonal().small().on_click({
-                    let existing_match = existing_match.clone();
                     let on_save = on_save.clone();
                     move |_: &ClickEvent, window, cx| {
                         if editor_save.update(cx, |ed, cx| ed.reject_invalid_input(cx)) {
                             return;
                         }
-                        let cfg = editor_save.read(cx).build_config(existing_match.as_ref(), cx);
+                        let cfg = editor_save.read(cx).build_config(cx);
                         let id = cfg.id.clone();
                         on_save(cfg, window, cx);
                         if let Some(c_ent) = &center_save {
@@ -1840,7 +1841,7 @@ pub fn render_connection_editor(
                         if editor_conn.update(cx, |ed, cx| ed.reject_invalid_input(cx)) {
                             return;
                         }
-                        let cfg = editor_conn.read(cx).build_config(existing_match.as_ref(), cx);
+                        let cfg = editor_conn.read(cx).build_config(cx);
                         on_save(cfg.clone(), window, cx);
                         on_connect(cfg, window, cx);
                     },
@@ -2069,7 +2070,7 @@ mod tests {
             other => panic!("unexpected layer {other:?}"),
         };
         cx.update(|window, cx| {
-            let kept = ssh(&editor.read(cx).build_config(Some(&config), cx));
+            let kept = ssh(&editor.read(cx).build_config(cx));
             assert_eq!((kept.password.as_str(), kept.key_passphrase.as_str()), ("s3cret", "phrase"));
             assert_eq!((kept.port, kept.connect_timeout_secs, kept.auth_method.as_str()), (2222, 42, "key+password"));
 
@@ -2082,7 +2083,7 @@ mod tests {
                 ed.proxy.secret_input.update(cx, |input, cx| input.set_value("pr0xy", window, cx));
                 assert_eq!(ed.validation_error(cx), None);
             });
-            let mut proxied = editor.read(cx).build_config(Some(&config), cx);
+            let mut proxied = editor.read(cx).build_config(cx);
             let [TransportLayerConfig::Proxy(proxy), TransportLayerConfig::Ssh(hop)] = &proxied.transport_layers[..]
             else {
                 panic!("unexpected layers {:?}", proxied.transport_layers.len());
@@ -2100,7 +2101,7 @@ mod tests {
 
             // Turning the tunnel off must not forget how to turn it on again.
             editor.update(cx, |ed, _| ed.ssh_enabled = false);
-            let off = ssh(&editor.read(cx).build_config(Some(&config), cx));
+            let off = ssh(&editor.read(cx).build_config(cx));
             assert!(!off.enabled && off.password == "s3cret");
 
             editor.update(cx, |ed, cx| {
@@ -2122,7 +2123,7 @@ mod tests {
                     ed.uri_input.update(cx, |input, cx| input.set_value(uri.to_string(), window, cx));
                     ed.apply_uri(window, cx);
                 });
-                let cfg = editor.read(cx).build_config(None, cx);
+                let cfg = editor.read(cx).build_config(cx);
                 (cfg.host, cfg.username, cfg.password, cfg.database)
             };
             let row = |host: &str, user: &str, password: &str, db: Option<&str>| {

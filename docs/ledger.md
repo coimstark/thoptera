@@ -31,6 +31,7 @@ The durable state of the takeover. Update it when something is finished, decided
 - The mark and wordmark follow the brand board the owner approved on 2026-12-26. The board itself stays on the owner's Mac and is ignored by Git. `app-icon/*.svg` and `brand/*.svg` are the sources; `scripts/build-app-icons.py` renders the rest. The interface keeps its own colours and icons.
 - Releases are built once (owner, 2026-12-27). The candidate that was built, started and attested is what gets published; a tag compiles nothing. Files of different runs are never mixed.
 - The website leads with workflows, databases and usability; the technology stands under "Under the hood" (owner, 2026-12-27). It is a separate Astro project in `website/` with its own workflow.
+- `main` cannot be deleted or force-pushed, and a tag `v*` cannot be moved or deleted once it exists, here and in `tibero-rs` (GitHub rulesets, owner, 2026-12-27). Nobody can bypass them; only an administrator can change the rules. No status check is required: the CI has path filters, so a change of documents alone would wait for checks that never run. The promotion job demands a passed CI for the exact commit instead.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
 ## Defects fixed at their source
@@ -103,6 +104,7 @@ The durable state of the takeover. Update it when something is finished, decided
 | The information pane kept the value from before an edit in the grid, and its "Stage" button would have written it back | A corrected value could be undone unnoticed |
 | Types of SQLite result columns were guessed from the values when the table declares none | Two pages of an export could differ in their types, and the export stopped. Found by the review of our pull request |
 | Error messages ended with DBX's advice to switch on a setting that Thoptera does not have | Misleading help |
+| Changing a connection that has a saved password kept the old settings, because the form was saved on top of the list entry, which has no secrets (never released) | **Every change was lost without a message**, turning "Save password" off included. Found by operating the packaged 0.1.1 candidate; that candidate was discarded |
 
 ## Evidence
 

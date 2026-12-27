@@ -4,7 +4,7 @@ Your databases, one workspace. Thoptera is an open-source database manager for m
 
 - **Tibero needs nothing installed.** Enter host, port, database, user and password, as for any other database. 0.1.0 needed the vendor's client library, and on a Mac a second computer that had it. Our driver [tibero-rs](https://github.com/coimstark/tibero-rs) now speaks the protocol of Tibero itself. Reading was checked on a Tibero 7 server, writing was not.
 - **No question about your keychain at the start.** Saved passwords are read when you first use one. If macOS is about to ask for permission, Thoptera says why first. After an update macOS still asks once, because the app has no paid signature.
-- **A master password, if you prefer one.** Set it in Preferences, Safety & Agents. Your saved passwords then open with it instead of the system's store.
+- **A master password, if you prefer one.** Set it in Preferences, Safety & MCP. Your saved passwords then open with it instead of the system's store.
 - Fixed: cells you changed while a commit was still on its way could be lost. The grid now waits.
 - "Save password" off now also leaves out passwords inside a connection URL and in the settings of a provider.
 
