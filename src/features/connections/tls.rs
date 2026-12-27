@@ -22,6 +22,7 @@ enum Family {
     SqlServer,
     Redis,
     Mongo,
+    Tibero,
 }
 
 fn family(db_type: DatabaseType) -> Option<Family> {
@@ -31,6 +32,7 @@ fn family(db_type: DatabaseType) -> Option<Family> {
         DatabaseType::SqlServer => Family::SqlServer,
         DatabaseType::Redis => Family::Redis,
         DatabaseType::MongoDb => Family::Mongo,
+        DatabaseType::Tibero => Family::Tibero,
         _ => return None,
     })
 }
@@ -79,7 +81,7 @@ impl CertificateCheck {
                     _ => Self::None,
                 }
             }
-            Family::Redis => {
+            Family::Redis | Family::Tibero => {
                 let bare = split(family, params).iter().any(|part| part.eq_ignore_ascii_case("insecure"));
                 if bare || is_true(find(is_redis_insecure)) { Self::None } else { Self::Identity }
             }
@@ -106,9 +108,9 @@ impl CertificateCheck {
             (Family::Postgres | Family::MySql, Self::Identity) => Some("ssl-mode=verify_identity"),
             (Family::SqlServer, Self::None) => Some("trustServerCertificate=true"),
             (Family::SqlServer, _) => Some("trustServerCertificate=false"),
-            (Family::Redis, Self::None) => Some("insecure=true"),
+            (Family::Redis | Family::Tibero, Self::None) => Some("insecure=true"),
             (Family::Mongo, Self::None) => Some("tlsAllowInvalidCertificates=true"),
-            (Family::Redis | Family::Mongo, _) => None,
+            (Family::Redis | Family::Tibero | Family::Mongo, _) => None,
         };
         let mut parts = without_check(family, params);
         parts.extend(ours);
@@ -141,7 +143,7 @@ fn without_check(family: Family, params: Option<&str>) -> Vec<&str> {
     let is_check = match family {
         Family::Postgres | Family::MySql => is_mode,
         Family::SqlServer => |key: &str| key.trim().eq_ignore_ascii_case("trustServerCertificate"),
-        Family::Redis => is_redis_insecure,
+        Family::Redis | Family::Tibero => is_redis_insecure,
         Family::Mongo => is_mongo_insecure,
     };
     split(family, params)
@@ -158,7 +160,7 @@ fn file_params(family: Family) -> [Option<&'static str>; 3] {
         Family::MySql => [None, Some("ssl-cert"), Some("ssl-key")],
         Family::SqlServer => [Some("sslrootcert"), None, None],
         Family::Mongo => [None, Some("tlsCertificateKeyFile"), None],
-        Family::Redis => [None; 3],
+        Family::Redis | Family::Tibero => [None; 3],
     }
 }
 
@@ -166,7 +168,7 @@ fn file_params(family: Family) -> [Option<&'static str>; 3] {
 pub fn certificate_files(db_type: DatabaseType) -> [bool; 3] {
     match family(db_type) {
         Some(Family::Postgres | Family::MySql | Family::Redis) => [true; 3],
-        Some(Family::SqlServer) => [true, false, false],
+        Some(Family::SqlServer | Family::Tibero) => [true, false, false],
         // One file holds both the certificate and its key.
         Some(Family::Mongo) => [true, true, false],
         None => [true; 3],

@@ -6,8 +6,10 @@ use gpui_kit::{
     ParentElement as _, Render, Stateful, Styled as _, Subscription, WeakEntity, Window, div, size,
 };
 use prism_ui::prelude::*;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::app::{AppServices, completed, is_sealed};
 use crate::commands::{
     CloseTab, DismissModal, NewConnection, OpenAbout, OpenConnectionCenter, OpenPlugins, OpenSettings,
 };
@@ -17,6 +19,7 @@ use crate::features::connections::{
 };
 use crate::features::plugins::render_plugins_view;
 use crate::platform::secondary_window_options;
+use crate::tasks::DbRuntime;
 
 use super::ThopteraWorkspace;
 
@@ -454,6 +457,39 @@ impl ThopteraWorkspace {
         choose_type: bool,
         cx: &mut Context<Self>,
     ) {
+        // The form edits the saved secrets too, so it opens once they have been read.
+        if is_sealed(&cfg)
+            && let Ok(state) = cx.global::<AppServices>().app_state()
+        {
+            let fut = cx
+                .global::<DbRuntime>()
+                .run(CancellationToken::new(), move |_| async move { completed(&state, cfg).await });
+            cx.spawn(async move |this, cx| {
+                let result = fut.await;
+                let _ = this.update(cx, |ws, cx| match result {
+                    Ok(cfg) => ws.show_connection_editor(cfg, is_new, choose_type, cx),
+                    Err(error) => {
+                        // The main window is not this entity's to borrow while it updates itself.
+                        let main = ws.main_window;
+                        cx.defer(move |cx| {
+                            let _ = main.map(|main| {
+                                main.update(cx, |_, window, cx| {
+                                    toast(
+                                        window,
+                                        cx,
+                                        Status::Danger,
+                                        "The connection was not opened",
+                                        Some(error.into()),
+                                    );
+                                })
+                            });
+                        });
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         if let Some(old_handle) = self.secondary_windows.connection_editor.take() {
             let _ = old_handle.update(cx, |_, window, _| window.remove_window());
         }

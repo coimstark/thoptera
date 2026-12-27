@@ -18,7 +18,8 @@ The engine is tested in our fork of DBX, on the branch `thoptera`. Run these the
 | `RUST_MIN_STACK=33554432 cargo test -p dbx-core --lib` | Transfer, export, backup, debugger, AI, history | |
 | `cargo test -p dbx-types -p dbx-sql-core -p dbx-sql-dialect -p dbx-sql-schema` | Connection settings, SQL generation | |
 | `cargo test -p dbx-driver-tibero` | SQL, DSN, the external driver as a process. No connectivity | |
-| `scripts/verify-tibero-readonly.sh` | Live Tibero, read-only; with `DBX_TIBERO_DRIVER` through the external driver | Linux x86_64, vendor library, server access |
+| `cargo test -p dbx-driver-tibero --test native_tibero_read_only -- --ignored` | Live Tibero, read-only; also with the vendor's library or the external driver, see [`tibero-integration.md`](tibero-integration.md) | Server access |
+| `cargo test --test integration tibero_from_a_saved_connection -- --ignored` | Live Tibero through a saved connection, read-only, with the network cut on the way. Then it keeps serving the prepared profile to the app from `scripts/test-app-macos.sh`, so the packaged program can be tried without showing a real address | Server access; see the comment of the test |
 | `node --test scripts/core-architecture.test.mjs` | Crate boundaries | Node and `yaml` |
 | `node scripts/sync-connection-types.mjs --check` | Generated provider types are current | Node and `yaml` |
 

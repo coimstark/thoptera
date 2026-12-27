@@ -39,7 +39,7 @@ pub fn install_ssh_prompts(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-fn in_front_window(cx: &mut AsyncWindowContext, show: impl FnOnce(&mut Window, &mut App) + 'static) {
+pub(super) fn in_front_window(cx: &mut AsyncWindowContext, show: impl FnOnce(&mut Window, &mut App) + 'static) {
     let front = cx.update(|window, cx| cx.active_window().unwrap_or_else(|| window.window_handle()));
     if let Ok(front) = front {
         let _ = front.update(cx, |_, window, cx| show(window, cx));

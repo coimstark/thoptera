@@ -33,7 +33,7 @@ Status words are defined in [`AGENTS.md`](../AGENTS.md). "Inherited" marks code 
 | AI assistant | `core/ai` | AI button | Unit-tested: read-only by default, tool approval | No live provider was used |
 | Plugins | `dbx-plugin-runtime` | Others → Plugins | Unit-tested | HTML workbenches open `dbx-web` in a browser and need it to be running |
 | CLI, MCP, web | `dbx-cli`, `dbx-mcp`, `dbx-web` | Separate binaries | Compiled | They read Thoptera's profile only if `DBX_DATA_DIR` points to it |
-| Tibero 7 | not in DBX | `dbx-driver-tibero` → `tibero-rs` | See [`tibero-integration.md`](tibero-integration.md). Reads live verified on Linux x86_64; writes not | |
+| Tibero 7 | not in DBX | `dbx-driver-tibero` → `tibero-rs` | See [`tibero-integration.md`](tibero-integration.md). Reads live verified on macOS ARM64 and Linux x86_64, without a vendor library; writes not | |
 
 ## Not available in Thoptera
 

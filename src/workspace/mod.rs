@@ -61,6 +61,7 @@ use crate::theme::{ConnectionEnv, NavicatPalette};
 
 pub mod commands;
 pub mod fixtures;
+mod master_password;
 pub mod routing;
 pub mod routing_ext;
 pub mod routing_multi_model;
@@ -556,7 +557,12 @@ impl ThopteraWorkspace {
                     let _ = this.update(cx, |ws, cx| ws.open_settings_surface(cx));
                 }
             }),
-            on_open_editor: None,
+            on_open_editor: Some(Rc::new({
+                let this = this.clone();
+                move |cfg, is_new, _, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.open_connection_editor_window(cfg, is_new, cx));
+                }
+            })),
             has_workspace_tabs: true,
         };
         render_connection_center(
@@ -579,6 +585,7 @@ impl ThopteraWorkspace {
             locale: self.locale,
             mcp_policy: self.mcp_policy.clone(),
             safety: self.safety_prefs.clone(),
+            uses_master_password: self.uses_master_password(cx),
             default_page_size: self.default_page_size,
             custom_width_tables: self.grid_column_widths.len(),
             has_workspace_tabs: true,
@@ -622,6 +629,18 @@ impl ThopteraWorkspace {
                 let this = this.clone();
                 move |safety, window, cx| {
                     let _ = this.update(cx, |ws, cx| ws.update_safety_preferences(safety, window, cx));
+                }
+            }),
+            on_set_master_password: Rc::new({
+                let this = this.clone();
+                move |window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.ask_new_master_password(window, cx));
+                }
+            }),
+            on_remove_master_password: Rc::new({
+                let this = this.clone();
+                move |window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.remove_master_password(window, cx));
                 }
             }),
             on_page_size_changed: Rc::new({

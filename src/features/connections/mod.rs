@@ -223,12 +223,12 @@ impl ConnectionEditorState {
         });
         let tibero_lib_dir_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Folder with the Tibero client library")
+                .placeholder("Folder with the vendor's client library (optional)")
                 .default_value(tibero_cfg.native_lib_dir.unwrap_or_default())
         });
         let tibero_driver_host_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("user@host (only if this computer has no Tibero client)")
+                .placeholder("user@host (optional)")
                 .default_value(tibero_cfg.driver_host.unwrap_or_default())
         });
 
@@ -1490,46 +1490,13 @@ pub fn render_connection_editor(
                     )
                     .child(
                         Text::caption(if ed.save_password {
-                            "Encrypted with a key held by your system's credential store"
+                            "Saved encrypted on this computer"
                         } else {
                             "You will be asked when connecting. Kept in memory until you quit."
                         })
                         .tone(Tone::Secondary),
                     ),
             ))
-            .when(ed.db_type == DatabaseType::Tibero, |d| {
-                let dsn_val = ed.tibero_dsn_file_input.read(cx).value().to_string();
-                let lib_val = ed.tibero_lib_dir_input.read(cx).value().to_string();
-                let (banner_status, banner_text) = if ed.tibero_driver_host_input.read(cx).value().trim().is_empty() {
-                    let status = dbx_core::db::tibero::detect_runtime_status(Some(&lib_val), Some(&dsn_val));
-                    let kind = if status.is_ready() { Status::Success } else { Status::Warning };
-                    (kind, format!("{} {}", status.summary, status.guidance).trim().to_string())
-                } else {
-                    let text = "Runs dbx-tibero-driver on the driver host over SSH, with your SSH keys or \
-                                agent. The folder above is a folder on that host.";
-                    (Status::Info, text.to_string())
-                };
-                d.child(editor_row(
-                    "DSN Alias",
-                    control_sized(Input::new(&ed.tibero_dsn_alias_input), ControlSize::Small, cx),
-                ))
-                .child(file_path_field(
-                    "ed-browse-tbdsn",
-                    "DSN File (tbdsn.tbr)",
-                    &ed.tibero_dsn_file_input,
-                    "Select tbdsn.tbr file",
-                    cx,
-                ))
-                .child(editor_row(
-                    "Native Lib Dir",
-                    control_sized(Input::new(&ed.tibero_lib_dir_input), ControlSize::Small, cx),
-                ))
-                .child(editor_row(
-                    "Driver Host (SSH)",
-                    control_sized(Input::new(&ed.tibero_driver_host_input), ControlSize::Small, cx),
-                ))
-                .child(Banner::new(banner_status, banner_text))
-            })
             .child(editor_row(
                 "Quick URI",
                 div()
@@ -1729,6 +1696,7 @@ pub fn render_connection_editor(
                     ))
                     .child(Text::caption("Block writes and DDL at the execution boundary").tone(Tone::Secondary)),
             ))
+            .when(ed.db_type == DatabaseType::Tibero, |d| d.child(render_tibero_options(ed, cx)))
             .into_any_element(),
     };
 
@@ -1987,6 +1955,52 @@ pub fn connection_subtitle(cfg: &ConnectionConfig) -> String {
     } else {
         format!("{}:{}", cfg.host, cfg.port)
     }
+}
+
+/// Ways to connect to Tibero that an ordinary connection does not need.
+fn render_tibero_options(ed: &ConnectionEditorState, cx: &App) -> impl IntoElement {
+    let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+    let status = dbx_core::db::tibero::detect_runtime_status(
+        Some(&text(&ed.tibero_lib_dir_input)),
+        Some(&text(&ed.tibero_dsn_file_input)),
+    );
+    // With a driver host, both are paths on that computer and cannot be checked here.
+    let notice = if !text(&ed.tibero_driver_host_input).is_empty() {
+        Some((
+            Status::Info,
+            "Runs dbx-tibero-driver on the driver host over SSH, with your SSH keys or agent. The client library \
+             folder is a folder on that host."
+                .to_string(),
+        ))
+    } else {
+        (!status.is_ready()).then(|| (Status::Warning, format!("{} {}", status.summary, status.guidance)))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(editor_row(
+            "Tibero",
+            Text::caption("Optional. Host, port and database are enough for a normal connection.")
+                .tone(Tone::Secondary),
+        ))
+        .child(editor_row("DSN Alias", control_sized(Input::new(&ed.tibero_dsn_alias_input), ControlSize::Small, cx)))
+        .child(file_path_field(
+            "ed-browse-tbdsn",
+            "DSN File (tbdsn.tbr)",
+            &ed.tibero_dsn_file_input,
+            "Select tbdsn.tbr file",
+            cx,
+        ))
+        .child(editor_row(
+            "Native Lib Dir",
+            control_sized(Input::new(&ed.tibero_lib_dir_input), ControlSize::Small, cx),
+        ))
+        .child(editor_row(
+            "Driver Host (SSH)",
+            control_sized(Input::new(&ed.tibero_driver_host_input), ControlSize::Small, cx),
+        ))
+        .children(notice.map(|(kind, text)| Banner::new(kind, text)))
 }
 
 #[cfg(test)]

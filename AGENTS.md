@@ -44,12 +44,14 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - In the fork: follow DBX's own `CONTRIBUTING.md`, keep one commit for each subject, keep the difference to upstream small, and keep `src-tauri`, `dbx-cli`, `dbx-mcp` and `dbx-web` building. Never push to `t8y2/dbx` and never merge there. Verified improvements that suit DBX may be offered as small pull requests without asking first (owner's decision). Security defects go to DBX privately, through the owner.
 - Keep DBX crate names, `LICENSE`, `NOTICE` and attribution.
 - Tibero always runs on the owner's native Rust SDK, [`tibero-rs`](https://github.com/coimstark/tibero-rs), through `dbx-driver-tibero` in the fork. Owner's decision, not open to reinterpretation:
-  - No Java, JDBC, JVM, Gradle, JAR, ODBC or home-made wire protocol for Tibero, not even as a fallback, an option or a test aid. DBX's JDBC providers for other databases stay as they are.
+  - The default connection uses the SDK's own implementation of the Tibero protocol (owner, 2026-12-27). A user needs ordinary connection parameters and nothing else: no vendor library, container, driver host or setting of the environment.
+  - The vendor's library and the external driver stay as options until the built-in client has shown the same correctness, writing included. Do not remove them earlier.
+  - No Java, JDBC, JVM, Gradle, JAR or ODBC for Tibero, not even as a fallback, an option or a test aid. Protocol code belongs in the SDK, never here or in the fork. DBX's JDBC providers for other databases stay as they are.
   - `tibero-rs` is an independent public SDK, published on crates.io as `tibero` and `tibero-sys`. It is not restricted material: the driver is public, and there is no separate public and private variant of either.
   - The SDK is an ordinary Cargo dependency from crates.io. To work on several repositories at once, use a `[patch]` in your own Cargo configuration, not in a repository. Fix its limits in the SDK, not with workarounds here. Do not copy it into this repository.
-  - Where the vendor client cannot load (macOS, ARM), use the external driver `dbx-tibero-driver`: the same SDK behind DBX's external-driver protocol, on a computer that has the client.
-  - Do not regress the live-verified checks. A diagnostic stub is not Tibero support.
+  - Do not regress the live-verified checks. A diagnostic stub is not Tibero support, and neither is a successful login or `SELECT` alone.
 - An instruction that seems to need a change to a decision recorded here or in the ledger is a reason to ask the owner, not to choose a different architecture.
+- Nothing may read a saved secret while the app starts. Secrets are read when they are used, through `src/app/saved_secrets.rs`; see [`security.md`](docs/security.md).
 - Saved connections, credentials, history and workspaces must survive upgrades. If a profile cannot be opened, show an error. Never create an empty profile in its place.
 - The secret-store identifiers (`com.dbx.app…`) belong to DBX. Renaming them would orphan saved passwords.
 - Do not upgrade dependencies without a concrete reason.

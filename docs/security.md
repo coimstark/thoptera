@@ -4,17 +4,27 @@ Thoptera enforces credential protection, write isolation, risk classification, a
 
 ## 1. Credential & Local Storage Encryption
 
-- `AppServices::open_real` (`src/app/mod.rs`) opens `$DBX_DATA_DIR/dbx.db` in the data directory via `Storage::open_with_secret_key_policy(&db_path, SecretKeyPolicy::PlatformDefault)`.
+- `AppServices::open_real` (`src/app/mod.rs`) opens `$DBX_DATA_DIR/dbx.db` without reading the key of the saved secrets. See [When the key is read](#when-the-key-is-read).
 - Database passwords, SSH tunnel passphrases/keys, AI provider API keys (`save_ai_config` / `load_ai_config`), and MCP policies are encrypted using DBX's native keyring/secret codec.
 - `ConnectionEditorState` uses masked `InputState` fields (`masked(true)`) for passwords, SSH secrets, and AI API keys (`src/features/connections/mod.rs`, `features/assistant/mod.rs`). Secrets are never persisted into `WorkspaceSession` (`persistence/mod.rs`) or logged in test outputs.
 
-- The secret-store identifiers belong to DBX and do not change with the product name, so existing passwords stay readable. macOS may ask once for permission, because the application identity changed.
+- The secret-store identifiers belong to DBX and do not change with the product name, so existing passwords stay readable.
 - If the profile cannot be opened, Thoptera shows the error. It does not continue with an empty or sample profile.
 - TLS without a certificate check only encrypts, and the form says so. A CA file always implies the check. The SSL tab offers what the driver of each engine can do.
 - An unknown SSH server key needs the user's consent and is then stored in `known_hosts` in the profile. A changed key asks again, with both fingerprints. A changed key in `~/.ssh/known_hosts` is always refused.
-- With "Save password" off, database, SSH, proxy and tunnel secrets are removed before the profile is written. They are asked for when connecting and kept in memory until the app quits.
+- With "Save password" off, every secret of the connection is removed before the profile is written: database, SSH, proxy and tunnel, and passwords inside a connection URL or provider settings. They are asked for when connecting and kept in memory until the app quits.
 - Statements that contain a new password are not written to the query history, and the password is masked in error messages.
 - A pasted connection URI is cleared after parsing, because it can contain the password.
+
+### When the key is read
+
+Saved secrets are encrypted in `dbx.db` with one key. By default that key is in the credential store of the system.
+
+- Starting the app, listing connections and saving a connection without a password never read the key. Connections are listed without their secrets (`src/app/saved_secrets.rs`); the first action that needs one opens the store. The key then stays in memory until the app quits.
+- macOS ties the permission to read a keychain item to the signature of the app. Ours is ad hoc and differs in every build, so macOS asks once after each update. This cannot be avoided without a certificate. The engine first tries a read that is not allowed to show a dialog. Only if macOS would ask does Thoptera explain why, and only if the user continues does the system's dialog appear. A refusal leaves everything as it was, and the next attempt asks again.
+- The background backup never asks. It reports that access is missing.
+- **Master password** (Preferences, Safety & Agents): the alternative to the system's store. The key is then kept in `master-key.json` in the profile, encrypted with AES-256-GCM under a key that Argon2id (64 MiB, 3 passes, random salt) derives from the password. The saved data is not rewritten. Without the password nobody can read the saved secrets, and nobody can recover it. A copy that was already in the system's store stays there, because other DBX programs may use it. DBX's own programs cannot open the saved secrets of such a profile once that copy is gone.
+- We do not loosen access lists in the keychain, and we never store the key unprotected beside the data.
 
 ## 2. Execution-Boundary Policies
 

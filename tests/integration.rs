@@ -33,9 +33,9 @@ use thoptera_desktop::app::{
     failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns, get_table_ddl, granted_cells,
     grants_sql, has_default_roles, import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys,
     list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog,
-    load_table_structure, load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete, mongo_drop_index,
-    mongo_replace, mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key, redis_exec,
-    redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
+    load_connections, load_table_structure, load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete,
+    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key,
+    redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx,
     run_backup_now, run_database_transfer, run_import, save_connection, session_result, session_sql,
     start_backup_worker,
 };
@@ -3276,4 +3276,102 @@ impl Drop for ServerGuard {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A read-only live check that also prepares a profile for the running application.
+///
+/// `DBX_TIBERO_ENV_FILE` names the connection file, `THOPTERA_LIVE_DIR` a directory made by
+/// `scripts/test-app-macos.sh`, and `DBX_SECRET_KEY_FILE` its key. The connection of the profile leads
+/// through a proxy in this process, so the application shows no real address, and the network can be
+/// interrupted without touching the server: an existing file `cut` in the directory means no network,
+/// and `end` ends the test. Nothing here prints a value or a message of the server.
+#[test]
+#[ignore = "needs a Tibero server and its connection file"]
+fn tibero_from_a_saved_connection() {
+    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| panic!("set {name}"));
+    let dir = variable("THOPTERA_LIVE_DIR");
+    assert!(dir.join(".thoptera-test").exists() && variable("DBX_SECRET_KEY_FILE") == dir.join("key"));
+    let text = std::fs::read_to_string(variable("DBX_TIBERO_ENV_FILE")).unwrap_or_else(|_| panic!("connection file"));
+    let value = move |name: &str| {
+        let line = text.lines().find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='));
+        line.unwrap_or_else(|| panic!("{name} is missing")).trim().trim_matches(['"', '\'']).to_string()
+    };
+    let server = (value("TIBERO_HOST"), value("TIBERO_PORT").parse::<u16>().unwrap_or_else(|_| panic!("port")));
+
+    ensure_dialects_registered();
+    let rt = DbRuntime::new().expect("DbRuntime");
+    let task = rt.handle().spawn(async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("proxy");
+        let mut cfg = default_connection_config(DatabaseType::Tibero, "Tibero (live)");
+        cfg.host = "127.0.0.1".into();
+        cfg.port = listener.local_addr().expect("address").port();
+        cfg.username = value("TIBERO_USER");
+        cfg.password = value("TIBERO_PASSWORD");
+        cfg.database = Some(value("TIBERO_DATABASE"));
+        cfg.read_only = true;
+
+        let ends = dir.clone();
+        let proxy = tokio::spawn(async move {
+            let mut passing = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let Ok((mut client, _)) = accepted else { continue };
+                        let server = server.clone();
+                        passing.spawn(async move {
+                            if let Ok(mut server) = tokio::net::TcpStream::connect(server).await {
+                                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                            }
+                        });
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(200)) => {}
+                }
+                if ends.join("cut").exists() {
+                    passing.abort_all();
+                }
+            }
+        });
+
+        let profile = dir.join("profile");
+        let open = async || {
+            let storage = Storage::open_unmigrated(&profile.join("dbx.db")).await.expect("open storage");
+            Arc::new(AppState::new_with_plugin_and_agent_dir_and_app_version(
+                storage,
+                profile.join("plugins"),
+                profile.join("agents"),
+                "0",
+            ))
+        };
+        save_connection(open().await, cfg.clone()).await.expect("save");
+
+        // As after a restart: the password comes from the profile.
+        let state = open().await;
+        let listed = load_connections(state.clone()).await.expect("list");
+        let listed = listed.into_iter().find(|c| c.id == cfg.id).expect("saved connection");
+        assert!(listed.password.is_empty());
+        let one = async || {
+            let database = listed.database.clone().unwrap_or_default();
+            let sql = "SELECT 1 FROM DUAL".to_string();
+            execute_sql(state.clone(), listed.id.clone(), database, None, sql, None, CancellationToken::new()).await
+        };
+        assert!(connect_connection(state.clone(), listed.clone()).await.is_ok(), "connect");
+        assert_eq!(one().await.map(|r| cell_text(&r.rows[0][0])).ok().as_deref(), Some("1"));
+
+        std::fs::write(dir.join("cut"), "").expect("cut");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let started = Instant::now();
+        assert!(one().await.is_err(), "no network, no result");
+        assert!(started.elapsed() < Duration::from_secs(60), "the failure is reported in time");
+        std::fs::remove_file(dir.join("cut")).expect("restore the network");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(one().await.map(|r| cell_text(&r.rows[0][0])).ok().as_deref(), Some("1"), "reconnects by itself");
+        drop(state);
+
+        std::fs::write(dir.join("ready"), "").expect("ready");
+        while !dir.join("end").exists() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        proxy.abort();
+    });
+    rt.block_on(task).expect("task");
 }

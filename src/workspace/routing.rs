@@ -21,9 +21,9 @@ use crate::app::{
     list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
     load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
     rolled_back_notice, save_connection, save_saved_sql, save_session, start_backup_worker, test_connection,
-    unlock_connection_writes, with_session_secrets,
+    unlock_connection_writes,
 };
-use crate::components::{confirm_destructive_sql, install_ssh_prompts, prompt_password};
+use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
 use crate::features::connections::ConnectionTestOutcome;
 use crate::features::data_grid::{DataGridViewState, PageTarget, ReferencedRow};
 use crate::features::diagrams::ErDiagramState;
@@ -39,6 +39,12 @@ use super::{DocumentTab, RightDockMode, ThopteraWorkspace, WorkspaceSurface, in_
 use crate::features::schema::unread_parts;
 
 const SESSION_AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What a new query tab starts with. Oracle and Tibero want a table to select from.
+fn sample_sql(db_type: DatabaseType) -> String {
+    let from = if matches!(db_type, DatabaseType::Oracle | DatabaseType::Tibero) { " FROM DUAL" } else { "" };
+    format!("-- Press {}↵ to run statement\nSELECT 1 AS ok{from};\n", crate::platform::mod_key_symbol())
+}
 
 impl ThopteraWorkspace {
     // Explorer tree actions are wired directly via ExplorerCallbacks on render.
@@ -191,10 +197,12 @@ impl ThopteraWorkspace {
         let services = cx.global::<AppServices>();
         if let Ok(state) = services.app_state() {
             let data_dir = services.data_dir.clone();
+            let storage = state.storage.clone();
             cx.global::<DbRuntime>()
                 .handle()
                 .spawn(async move { start_backup_worker(state, &data_dir, CancellationToken::new()) });
             install_ssh_prompts(window, cx);
+            install_secret_prompts(&storage, window, cx);
         }
 
         cx.spawn(async move |this, cx| {
@@ -436,10 +444,7 @@ impl ThopteraWorkspace {
             self.tracker.start(&task_id, format!("Connect {}", cfg.name), TaskKind::Connect, Some(cfg.id.clone()));
         let rt = cx.global::<DbRuntime>();
         let cfg_clone = cfg.clone();
-        let fut = rt.run(cancel, move |_| async move {
-            let cfg = with_session_secrets(&state, cfg_clone).await;
-            connect_connection(state, cfg).await
-        });
+        let fut = rt.run(cancel, move |_| connect_connection(state, cfg_clone));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1189,9 +1194,7 @@ impl ThopteraWorkspace {
         let db = self.active_document_database(cx).unwrap_or_default();
         if conn_id.is_empty() {
             let count = self.tabs.iter().filter(|t| matches!(t, DocumentTab::Query(_))).count() + 1;
-            let sql = initial_sql.unwrap_or_else(|| {
-                format!("-- Press {}↵ to run statement\nSELECT 1 AS ok;\n", crate::platform::mod_key_symbol())
-            });
+            let sql = initial_sql.unwrap_or_else(|| sample_sql(db_type));
             let q =
                 cx.new(|cx| QueryTabState::new(format!("Query {count}.sql"), None, db_type, db, "", sql, window, cx));
             q.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
@@ -1216,9 +1219,7 @@ impl ThopteraWorkspace {
         let db_type =
             self.connections.iter().find(|c| c.id == conn_id).map(|c| c.db_type).unwrap_or(DatabaseType::Postgres);
         let count = self.tabs.iter().filter(|t| matches!(t, DocumentTab::Query(_))).count() + 1;
-        let sql = initial_sql.unwrap_or_else(|| {
-            format!("-- Press {}↵ to run statement\nSELECT 1 AS ok;\n", crate::platform::mod_key_symbol())
-        });
+        let sql = initial_sql.unwrap_or_else(|| sample_sql(db_type));
         let q = cx.new(|cx| {
             QueryTabState::new(format!("Query {count}.sql"), Some(conn_id), db_type, db, "", sql, window, cx)
         });

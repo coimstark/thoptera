@@ -23,7 +23,8 @@ The durable state of the takeover. Update it when something is finished, decided
   - MySQL and MariaDB commit each statement. The table is write-locked, the trigger is compared with what was loaded, the new one is created under a trial name first, and the old one is restored if the last step fails. Definer, SQL mode, character set, collation and order are kept and read back. A lost connection is reported as an unknown outcome with the old definition.
   - SQL Server, Oracle and Dameng: no change of a definition, because no server was available to prove a safe way.
 - `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
-- Tibero never uses JDBC. Where the vendor has no client, `thoptera-tibero-driver` runs the same SDK on a computer that has one.
+- Tibero never uses JDBC. The SDK speaks the server's protocol itself (owner, 2026-12-27), so nothing has to be installed. The vendor's library and the external driver stay as options until writing is proven too.
+- Saved secrets are read when they are first used, never at startup. Before macOS would ask, Thoptera explains why. A master password is the alternative to the system's store. macOS still asks once after each update, because our signature is ad hoc; a certificate would end that and needs the owner's decision.
 - Commits carry no AI attribution.
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
 - Verified engine changes that suit DBX are offered in small pull requests, without asking the owner for each one (instruction of 2026-12-26). They are never merged by us, and this application does not wait for them. A security defect is reported privately.
@@ -258,9 +259,16 @@ Four pull requests against `t8y2/dbx@c6ff16de0`, opened on 2026-12-26. The revie
 
 Kept in our branch: column mapping in transfers (another contributor has claimed the request), check constraints (DBX has no screen for them), the Tibero driver (needs the maintainer's agreement first), and the public parser for SQL Server parameters.
 
+### Built-in Tibero client and saved secrets, 2026-12-27
+
+- `tibero` 0.5.0 is on crates.io, built from `8a65ba5` of `tibero-rs`. `tibero-sys` did not change and stays at 0.4.0. Reads live verified without the vendor's library on macOS ARM64 and Linux x86_64. The same checks gave the same results with the vendor's library on Linux x86_64. The SDK's CI passed on Linux (both architectures), Windows and macOS, without a real server.
+- Engine `86ffd5e8d`: 497 storage tests of `dbx-core` passed, 1 ignored; all 4879 library tests passed before the last change to the master password. `dbx-driver-tibero`: 13 unit tests and the driver process test; 80 live checks on macOS ARM64 with ordinary connection parameters only, among them cut connections, cancelling and a result of 1.1 million rows. `dbx-cli`, `dbx-mcp`, `dbx-web` and the desktop app of DBX compile.
+- Application: 97 unit tests, 7 integration tests and the window tests passed on macOS ARM64. `tibero_from_a_saved_connection` passed live: save, restart, connect with the saved password, query, no network, reconnect by itself.
+- Found on the way: edits staged while a commit was still under way were dropped when it returned. The grid now waits for the answer.
+
 ## Not verified
 
-- **Tibero:** writes, commits, grid edits and the desktop window itself. The SDK's write contract was not run with 0.4.0. The external driver was started over SSH on the same Mac, never on a second computer.
+- **Tibero:** writes, commits and grid edits; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list. Keychain access.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
 - **Dragging** tables and columns, tested in a headless window only, and editing MongoDB documents, tested in the engine only: neither was done in the whole app.
@@ -283,12 +291,13 @@ What is open, sorted on 2026-12-27.
 | Defects that block a release | None known. 0.1.0 is published |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
-| Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to); the Tibero client on Windows (needs the vendor's file) |
+| Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to) |
 | Later, not required | The DBX commands without a screen, listed at the end of [`feature-parity.md`](feature-parity.md); automatic updates; a paid signature |
 
 ## Next work
 
-1. Watch the first reports about 0.1.0. The next version is the first to go through the promotion job: [`packaging.md`](packaging.md).
-2. Operate in the window what is listed above as tested without it.
-3. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
-4. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows with `libtbcli.dll`; the driver on a second computer.
+1. Finish the built-in Tibero client and the handling of saved secrets: tests, publication of `tibero` 0.5.0, commits in the fork, new pin here, checks with the packaged app, 0.1.1.
+2. Watch the first reports about 0.1.0. The next version is the first to go through the promotion job: [`packaging.md`](packaging.md).
+3. Operate in the window what is listed above as tested without it.
+4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
+5. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows.

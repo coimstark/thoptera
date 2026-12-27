@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Context as _;
 use dbx_core::connection::AppState;
 use dbx_core::db;
-use dbx_core::models::connection::{ConnectionConfig, DatabaseType, TransportLayerConfig};
+use dbx_core::models::connection::{ConnectionConfig, DatabaseType};
 use dbx_core::persistence::secret_codec::SecretKeyPolicy;
 use dbx_core::persistence::storage::Storage;
 use dbx_core::runtime_config::TEST_PROBE_ID_PREFIX;
@@ -22,6 +22,7 @@ pub mod column_privileges;
 pub mod ext_ops;
 pub mod multi_model_ops;
 pub mod query_ops;
+pub mod saved_secrets;
 pub mod schema_ops;
 pub mod server_admin;
 
@@ -30,6 +31,7 @@ pub use column_privileges::*;
 pub use ext_ops::*;
 pub use multi_model_ops::*;
 pub use query_ops::*;
+pub use saved_secrets::*;
 pub use schema_ops::*;
 pub use server_admin::*;
 
@@ -70,11 +72,13 @@ impl AppServices {
                 .with_context(|| format!("could not adopt the earlier database {}", legacy_db.display()))?;
         }
         let state = runtime.block_on(async move {
-            let storage = Storage::open_with_secret_key_policy(&db_path, SecretKeyPolicy::PlatformDefault)
+            // Nothing here may read a saved secret: the system would ask for permission
+            // before the user has done anything that needs one.
+            let storage = Storage::open_unmigrated(&db_path)
                 .await
-                .map_err(anyhow::Error::msg)?;
+                .map_err(anyhow::Error::msg)?
+                .with_secret_key_policy(SecretKeyPolicy::PlatformDefault);
             finish_migration(&storage).await;
-            let configs = storage.load_connections().await.map_err(anyhow::Error::msg)?;
             let _desktop_settings = storage.load_desktop_settings().await.unwrap_or_default();
             let plugin_dir = data_dir.join("plugins");
             let agent_dir = data_dir.join("agents");
@@ -84,8 +88,7 @@ impl AppServices {
                 agent_dir,
                 env!("CARGO_PKG_VERSION"),
             ));
-            let map: HashMap<String, ConnectionConfig> = configs.into_iter().map(|c| (c.id.clone(), c)).collect();
-            *state.configs.write().await = map;
+            load_connections(state.clone()).await.map_err(anyhow::Error::msg)?;
             Ok::<_, anyhow::Error>(state)
         })?;
 
@@ -109,17 +112,18 @@ impl AppServices {
 /// restores it on failure, so a failure leaves everything readable. It does keep backups from
 /// running, which the Backup page then says.
 async fn finish_migration(storage: &Storage) {
-    let pending = storage.inspect_data_migration().await.is_ok_and(|status| status.needs_migration);
-    if pending && let Err(error) = storage.start_data_migration().await {
+    if storage.needs_data_migration().await.unwrap_or(false)
+        && let Err(error) = storage.start_data_migration().await
+    {
         tracing::warn!("the profile was not migrated: {error}");
     }
 }
 
 /// Why DBX will not run backups for this profile, if that is so.
 pub async fn backups_blocked(storage: &Storage) -> Option<String> {
-    match storage.inspect_data_migration().await {
-        Ok(status) if status.is_ready() => None,
-        Ok(status) => Some(status.error_message.unwrap_or_else(|| "The profile still has to be migrated.".into())),
+    match storage.needs_data_migration().await {
+        Ok(false) => None,
+        Ok(true) => Some("The profile still has to be migrated. Restart Thoptera to try again.".into()),
         Err(error) => Some(error),
     }
 }
@@ -276,102 +280,8 @@ pub fn default_connection_config(db_type: DatabaseType, name: impl Into<String>)
     }
 }
 
-pub async fn load_connections(state: Arc<AppState>) -> Result<Vec<ConnectionConfig>, String> {
-    let list = state.storage.load_connections().await?;
-    let map: HashMap<String, ConnectionConfig> = list.iter().map(|c| (c.id.clone(), c.clone())).collect();
-    *state.configs.write().await = map;
-    Ok(list)
-}
-
-pub async fn save_connection(state: Arc<AppState>, config: ConnectionConfig) -> Result<Vec<ConnectionConfig>, String> {
-    let stored = storable_connection(&config);
-    let mut existing = state.storage.load_connections().await?;
-    let replaced = existing.iter().any(|c| c.id == config.id);
-    if let Some(slot) = existing.iter_mut().find(|c| c.id == config.id) {
-        *slot = stored;
-    } else {
-        existing.push(stored);
-    }
-    state.storage.save_connections(&existing).await?;
-    let id = config.id.clone();
-    state.configs.write().await.insert(id.clone(), config);
-    if replaced {
-        // Open pools still point at the previous host, database and credentials.
-        // The next operation must reconnect with the settings that were just saved.
-        state.remove_connection_pools_checked(&id).await?;
-    }
-    state.storage.load_connections().await
-}
-
-/// What may be written to disk. Turning "Save password" off covers the secrets
-/// of tunnels and proxies too: a stored one would defeat the choice.
-pub fn storable_connection(config: &ConnectionConfig) -> ConnectionConfig {
-    let mut stored = config.clone();
-    if !stored.save_password {
-        stored.password.clear();
-        for layer in &mut stored.transport_layers {
-            match layer {
-                TransportLayerConfig::Ssh(ssh) => {
-                    ssh.password.clear();
-                    ssh.key_passphrase.clear();
-                }
-                TransportLayerConfig::Proxy(proxy) => proxy.password.clear(),
-                TransportLayerConfig::HttpTunnel(tunnel) => tunnel.token.clear(),
-            }
-        }
-    }
-    stored
-}
-
-/// Whether the user must type the password before this connection can be opened.
-pub fn needs_password(config: &ConnectionConfig) -> bool {
-    let local_file = database_manifest::entry(&config.db_type).is_some_and(|e| e.local_file);
-    !config.save_password && !local_file && config.password.is_empty() && !config.username.trim().is_empty()
-}
-
-/// Puts back the secrets the user typed earlier in this session.
-pub async fn with_session_secrets(state: &AppState, mut config: ConnectionConfig) -> ConnectionConfig {
-    if !config.save_password
-        && let Some(live) = state.configs.read().await.get(&config.id)
-    {
-        if config.password.is_empty() {
-            config.password = live.password.clone();
-        }
-        if config.transport_layers.len() == live.transport_layers.len() {
-            for (layer, known) in config.transport_layers.iter_mut().zip(&live.transport_layers) {
-                use TransportLayerConfig::{HttpTunnel, Proxy, Ssh};
-                match (layer, known) {
-                    (Ssh(ssh), Ssh(known))
-                        if ssh.host == known.host && ssh.password.is_empty() && ssh.key_passphrase.is_empty() =>
-                    {
-                        ssh.password = known.password.clone();
-                        ssh.key_passphrase = known.key_passphrase.clone();
-                    }
-                    (Proxy(proxy), Proxy(known)) if proxy.host == known.host && proxy.password.is_empty() => {
-                        proxy.password = known.password.clone();
-                    }
-                    (HttpTunnel(tunnel), HttpTunnel(known)) if tunnel.url == known.url && tunnel.token.is_empty() => {
-                        tunnel.token = known.token.clone();
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    config
-}
-
-pub async fn delete_connection(state: Arc<AppState>, id: String) -> Result<Vec<ConnectionConfig>, String> {
-    let _ = state.remove_connection_pools_checked(&id).await;
-    state.storage.delete_connections(std::slice::from_ref(&id)).await?;
-    state.configs.write().await.remove(&id);
-    state.storage.load_connections().await
-}
-
-pub async fn test_connection(
-    state: Arc<AppState>,
-    mut config: ConnectionConfig,
-) -> Result<ConnectionTestOutcome, String> {
+pub async fn test_connection(state: Arc<AppState>, config: ConnectionConfig) -> Result<ConnectionTestOutcome, String> {
+    let mut config = completed(&state, config).await?;
     let started = std::time::Instant::now();
     let probe_id = format!("{TEST_PROBE_ID_PREFIX}{}", Uuid::new_v4());
     config.id = probe_id.clone();
@@ -391,12 +301,13 @@ pub async fn connect_connection(
     state: Arc<AppState>,
     config: ConnectionConfig,
 ) -> Result<Vec<db::DatabaseInfo>, String> {
-    state.configs.write().await.insert(config.id.clone(), config.clone());
+    let config = completed(&state, config).await?;
+    state.insert_open_config(config.clone()).await;
     let db_name = config.database.clone();
     if let Err(error) = state.get_or_create_pool(&config.id, db_name.as_deref()).await {
         if !config.save_password {
             // The typed password may be wrong; forget it so that the next attempt asks again.
-            state.configs.write().await.insert(config.id.clone(), storable_connection(&config));
+            state.insert_open_config(storable_connection(&config)).await;
         }
         return Err(error);
     }

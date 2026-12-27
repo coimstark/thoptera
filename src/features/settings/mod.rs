@@ -50,6 +50,7 @@ pub struct SettingsViewProps {
     pub locale: Locale,
     pub mcp_policy: McpGlobalPolicy,
     pub safety: SafetyPreferences,
+    pub uses_master_password: bool,
     pub default_page_size: usize,
     pub custom_width_tables: usize,
     pub has_workspace_tabs: bool,
@@ -61,6 +62,8 @@ pub struct SettingsCallbacks {
     pub on_locale_changed: crate::features::UiFn1<Locale>,
     pub on_mcp_changed: crate::features::UiFn1<McpGlobalPolicy>,
     pub on_safety_changed: crate::features::UiFn1<SafetyPreferences>,
+    pub on_set_master_password: crate::features::UiFn,
+    pub on_remove_master_password: crate::features::UiFn,
     pub on_page_size_changed: crate::features::UiFn1<usize>,
     pub on_reset_column_widths: crate::features::UiFn,
     pub on_open_connections: crate::features::UiFn,
@@ -314,6 +317,9 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
             let on_m1 = callbacks.on_mcp_changed.clone();
             let on_m2 = callbacks.on_mcp_changed.clone();
             let on_m3 = callbacks.on_mcp_changed.clone();
+            let on_set_password = callbacks.on_set_master_password.clone();
+            let on_remove_password = callbacks.on_remove_master_password.clone();
+            let has_password = props.uses_master_password;
 
             div()
                 .flex()
@@ -346,6 +352,40 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                             let mut next = safety_prod.clone();
                             next.confirm_production_writes = on;
                             on_s2(next, window, cx);
+                        }),
+                ))
+                .child(div().h(px(1.0)).my(px(4.0)).bg(pal.separator.hsla()))
+                .child(
+                    Text::caption("Saved Passwords").weight(prism_ui::tokens::Weight::SEMIBOLD).tone(Tone::Secondary),
+                )
+                .child(pref_row(
+                    "Protected By",
+                    if has_password {
+                        "A master password. Thoptera asks for it when a saved password is first needed. If you \
+                         forget it, the saved passwords cannot be recovered."
+                    } else {
+                        "The credential store of this computer. The system can ask for permission after an update. \
+                         Set a master password to avoid that."
+                    },
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new(
+                                "set-master-password",
+                                if has_password { "Change Master Password…" } else { "Set Master Password…" },
+                            )
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| on_set_password(window, cx)),
+                        )
+                        .when(has_password, |row| {
+                            row.child(
+                                Button::new("remove-master-password", "Use the System's Store")
+                                    .ghost()
+                                    .small()
+                                    .on_click(move |_, window, cx| on_remove_password(window, cx)),
+                            )
                         }),
                 ))
                 .child(div().h(px(1.0)).my(px(4.0)).bg(pal.separator.hsla()))
@@ -405,7 +445,6 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
             let mut rows = Vec::new();
             let mut builtin_count = 0usize;
             let mut external_count = 0usize;
-            let tibero_status = dbx_core::db::tibero::detect_runtime_status(None, None);
             for entry in database_manifest::entries() {
                 match entry.runtime_mode {
                     DatabaseRuntimeMode::Native | DatabaseRuntimeMode::File => {
@@ -420,11 +459,6 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                     }
                 }
             }
-            let tibero_badge = match tibero_status.state {
-                dbx_core::db::tibero::TiberoRuntimeState::Ready => ("Native Ready", Status::Success),
-                dbx_core::db::tibero::TiberoRuntimeState::MissingNativeLibrary => ("Client Not Found", Status::Warning),
-                dbx_core::db::tibero::TiberoRuntimeState::InvalidEnvironment => ("DSN File Missing", Status::Warning),
-            };
             div()
                 .flex()
                 .flex_col()
@@ -436,11 +470,6 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                             .tone(Tone::Secondary),
                     ),
                 )
-                .child(pref_row(
-                    "Tibero client library",
-                    &tibero_status.summary,
-                    Badge::new(tibero_badge.0).status(tibero_badge.1).plain(),
-                ))
                 .children(rows.into_iter().take(20).enumerate().map(|(ix, (label, badge, st))| {
                     div()
                         .id(("drv-row", ix))
