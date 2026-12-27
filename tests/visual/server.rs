@@ -252,7 +252,10 @@ fn rows(app: &mut Screen, server: &Server) {
             app.frame();
             std::thread::sleep(Duration::from_millis(20));
         }
+        // The grid can be edited again when it was told, and has loaded the rows anew.
+        wait_for_message(app);
         while app.messages() > 0 {}
+        app.wait_for("Big tarp's");
     };
     let edit = |app: &mut Screen, cell: &str, value: &str| {
         app.double_click(cell);
@@ -332,9 +335,9 @@ fn build_query(app: &mut Screen) {
     app.press("cmd-a");
     app.press("backspace");
     app.click("Builder");
-    // The names are in the tree on the left as well.
+    // The names are in the tree on the left as well, and in the pane on the right.
     for table in ["rentals", "tents"] {
-        let entry = app.wait_for_at(table, |at| at.x > px(TREE));
+        let entry = app.wait_for_at(table, |at| (px(TREE)..px(TABLES)).contains(&at.x));
         app.click_at(entry);
         app.press_mouse(entry, MouseButton::Left, 2);
     }
@@ -360,7 +363,7 @@ fn build_union(app: &mut Screen) {
     app.press("backspace");
     app.click("Builder");
     let show = |app: &mut Screen, table: &str, column: &str| {
-        let entry = app.wait_for_at(table, |at| at.x > px(TREE));
+        let entry = app.wait_for_at(table, |at| (px(TREE)..px(TABLES)).contains(&at.x));
         app.click_at(entry);
         app.press_mouse(entry, MouseButton::Left, 2);
         let row = app.wait_for_at(column, |at| at.x > px(TABLES));

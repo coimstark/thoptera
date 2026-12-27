@@ -1089,6 +1089,9 @@ impl ThopteraWorkspace {
 
     pub fn apply_grid_edits(&mut self, grid: &Entity<DataGridViewState>, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        if grid.read(cx).loading {
+            return;
+        }
         let save = grid.read(cx).prepare_save(cx);
         if let Some(error) = save.validation_error {
             toast(window, cx, Status::Danger, "Changes were not applied", Some(error.into()));
@@ -1118,6 +1121,11 @@ impl ThopteraWorkspace {
             let fut = rt.run(CancellationToken::new(), move |_| apply_grid_save(st_r, cid_r, db_r, save_r));
             let grid_in = grid_c.clone();
             let this_in = this.clone();
+            // No editing until the answer is here: the reload after it would drop what is staged meanwhile.
+            grid_in.update(cx, |g, cx| {
+                g.loading = true;
+                cx.notify();
+            });
             window
                 .spawn(cx, async move |cx| {
                     let res = fut.await;
@@ -1144,6 +1152,10 @@ impl ThopteraWorkspace {
                             let _ = this_in.update(cx, |ws, cx| ws.reload_grid(&grid_in, window, cx));
                         }
                         Err(err) => {
+                            grid_in.update(cx, |g, cx| {
+                                g.loading = false;
+                                cx.notify();
+                            });
                             toast(window, cx, Status::Danger, "Commit failed", Some(err.into()));
                         }
                     });
