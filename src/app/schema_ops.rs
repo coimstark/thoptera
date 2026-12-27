@@ -281,6 +281,18 @@ pub async fn duplicate_table(
     super::apply_dml_statements(state, cfg.id, database, statements).await.map(|_| ())
 }
 
+/// The schema that names without one belong to: the chosen one, or on Oracle and Tibero, where a
+/// schema is a user, the one of the login. `None` where the engine has no such rule.
+pub fn home_schema<'a>(cfg: &ConnectionConfig, schemas: &'a [String]) -> Option<&'a String> {
+    let users = matches!(
+        cfg.db_type,
+        DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::Dameng | DatabaseType::Tibero
+    );
+    let chosen = cfg.default_schema.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let name = chosen.or(users.then_some(cfg.username.trim()))?;
+    schemas.iter().find(|s| *s == name).or_else(|| schemas.iter().find(|s| s.eq_ignore_ascii_case(name)))
+}
+
 /// The schema that a connection stands for in a comparison.
 async fn compared_schema(state: &AppState, cfg: &ConnectionConfig, database: &str) -> Result<String, String> {
     if let Some(schema) = cfg.default_schema.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -288,7 +300,8 @@ async fn compared_schema(state: &AppState, cfg: &ConnectionConfig, database: &st
     }
     let schemas = dbx_core::schema::list_schemas_core(state, &cfg.id, database).await?;
     let usual = ["public", "dbo", database, cfg.username.as_str()];
-    let found = usual.iter().find_map(|name| schemas.iter().find(|s| s.eq_ignore_ascii_case(name)));
+    let usual = || usual.iter().find_map(|name| schemas.iter().find(|s| s.eq_ignore_ascii_case(name)));
+    let found = home_schema(cfg, &schemas).or_else(usual);
     match (found, schemas.as_slice()) {
         (Some(schema), _) => Ok(schema.clone()),
         (None, []) => Ok(String::new()),
@@ -461,7 +474,9 @@ pub async fn load_builder_catalog(
     };
     let usual = [wanted.as_str(), if by_database { &database } else { "public" }, "dbo"];
     let usual = usual.into_iter().find(|name| schemas.iter().any(|schema| schema == name));
-    let schema = usual.map(str::to_string).or_else(|| schemas.first().cloned()).unwrap_or(wanted);
+    let cfg = state.configs.read().await.get(&connection_id).cloned();
+    let home = cfg.as_ref().filter(|_| !by_database).and_then(|cfg| home_schema(cfg, &schemas));
+    let schema = usual.map(str::to_string).or_else(|| home.or(schemas.first()).cloned()).unwrap_or(wanted);
     let place = if by_database { (schema.clone(), String::new()) } else { (database, schema.clone()) };
     let (columns, mut problems) =
         get_all_columns(state.clone(), connection_id.clone(), place.0.clone(), place.1.clone()).await?;
@@ -597,4 +612,23 @@ fn render_markdown_snapshot(snapshot: &dbx_core::docs::SchemaSnapshot) -> String
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_login_finds_its_own_schema_where_a_schema_is_a_user() {
+        let schemas = ["APP", "Reports", "SYS"].map(String::from);
+        let home = |db_type, username: &str, chosen: Option<&str>| {
+            let mut cfg = crate::app::default_connection_config(db_type, "c");
+            (cfg.username, cfg.default_schema) = (username.into(), chosen.map(String::from));
+            home_schema(&cfg, &schemas).map(String::as_str)
+        };
+        assert_eq!(home(DatabaseType::Tibero, "sys", None), Some("SYS"));
+        assert_eq!(home(DatabaseType::Oracle, "sys", Some("reports")), Some("Reports"));
+        assert_eq!(home(DatabaseType::Tibero, "guest", None), None);
+        assert_eq!(home(DatabaseType::Postgres, "sys", None), None);
+    }
 }

@@ -31,13 +31,13 @@ use thoptera_desktop::app::{
     completed, connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert,
     duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql,
     export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns,
-    get_table_ddl, granted_cells, grants_sql, has_default_roles, import_sql_file, list_column_privileges_sql,
-    list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes, list_schemas, list_sql,
-    list_tables, load_builder_catalog, load_connections, load_table_structure, load_transfer_columns, mongo_aggregate,
-    mongo_create_index, mongo_delete, mongo_drop_index, mongo_replace, mongo_stats_and_indexes, plan_import,
-    read_column_privileges, redis_delete_key, redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog,
-    restore_sqlite_connection, rollback_manual_tx, run_backup_now, run_database_transfer, run_import, save_connection,
-    session_result, session_sql, start_backup_worker,
+    get_table_ddl, granted_cells, grants_sql, has_default_roles, home_schema, import_sql_file,
+    list_column_privileges_sql, list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes,
+    list_schemas, list_sql, list_tables, load_builder_catalog, load_connections, load_table_structure,
+    load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete, mongo_drop_index, mongo_replace,
+    mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key, redis_exec, redis_get, redis_scan,
+    redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
+    run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
@@ -3313,6 +3313,60 @@ impl Drop for ServerGuard {
     }
 }
 
+/// Everything a user does with a schema that is not the login's, also from a tab that 0.1.2 saved
+/// with the schema in the place of the database. Rows are fetched, one a table, and dropped.
+async fn browse_tibero_schemas(state: Arc<AppState>, cfg: &ConnectionConfig) {
+    let database = cfg.database.clone().unwrap_or_default();
+    let id = || cfg.id.clone();
+    let Ok(schemas) = list_schemas(state.clone(), id(), database.clone()).await else { panic!("schemas") };
+    let home = home_schema(cfg, &schemas).cloned().unwrap_or_else(|| panic!("the login has a schema"));
+    let current = "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL";
+    let (mut with_tables, mut opened) = (0, 0);
+    let mut smallest = (usize::MAX, String::new());
+    for schema in std::iter::once(&home).chain(schemas.iter().filter(|schema| **schema != home)) {
+        if with_tables == 4 {
+            break;
+        }
+        let Ok(tables) = list_tables(state.clone(), id(), database.clone(), schema.clone()).await else {
+            panic!("the tables of a schema")
+        };
+        let Some(table) = tables.first() else { continue };
+        with_tables += 1;
+        smallest = smallest.min((tables.len(), schema.clone()));
+        for database in [&database, schema] {
+            let again = list_tables(state.clone(), id(), database.clone(), schema.clone()).await;
+            assert!(again.is_ok_and(|again| again.len() == tables.len()), "the same tables from an old tab");
+            let place = (database.clone(), schema.clone(), table.name.clone());
+            let columns = get_columns(state.clone(), id(), place.0, place.1, place.2).await;
+            assert!(columns.is_ok_and(|columns| !columns.is_empty()), "columns");
+            let sql = current.to_string();
+            let token = CancellationToken::new();
+            let result =
+                execute_sql(state.clone(), id(), database.clone(), Some(schema.clone()), sql, None, token).await;
+            assert!(result.is_ok_and(|result| cell_text(&result.rows[0][0]) == *schema), "a query in the schema");
+            let page = page_query(DatabaseType::Tibero, database, schema, &table.name, None, None, 1, 0);
+            opened += usize::from(fetch_table_page(state.clone(), id(), page, CancellationToken::new()).await.is_ok());
+        }
+        let tx = begin_manual_tx(state.clone(), id(), database.clone(), Some(schema.clone())).await;
+        let tx = tx.unwrap_or_else(|_| panic!("a transaction"));
+        let sql = current.to_string();
+        let read = execute_in_manual_tx(state.clone(), tx.clone(), database.clone(), Some(schema.clone()), sql).await;
+        assert!(read.is_ok_and(|read| cell_text(&read[0].result.rows[0][0]) == *schema), "a transaction in the schema");
+        assert!(rollback_manual_tx(state.clone(), tx).await.is_ok(), "its end");
+    }
+    let schema = smallest.1;
+    let built = load_builder_catalog(state.clone(), id(), cfg.db_type, database.clone(), schema.clone()).await;
+    assert!(built.is_ok_and(|built| built.schema == schema && !built.columns.is_empty()), "the query builder");
+    let side = ConnectionConfig { default_schema: Some(schema), ..cfg.clone() };
+    let same = compare_schemas(state.clone(), side.clone(), side).await;
+    assert!(same.is_ok_and(|same| same.diffs.is_empty()), "a schema equals itself");
+    let sql = current.to_string();
+    let result = execute_sql(state.clone(), id(), database, None, sql, None, CancellationToken::new()).await;
+    assert!(result.is_ok_and(|result| cell_text(&result.rows[0][0]) == home), "back in the schema of the login");
+    println!("schemas with tables: {with_tables}, tables opened: {opened} of {}", with_tables * 2);
+    assert!(with_tables > 1 && opened > 2);
+}
+
 /// A read-only live check that also prepares a profile for the running application.
 ///
 /// `DBX_TIBERO_ENV_FILE` names the connection file, `THOPTERA_LIVE_DIR` a directory made by
@@ -3390,8 +3444,12 @@ fn tibero_from_a_saved_connection() {
             let sql = "SELECT 1 FROM DUAL".to_string();
             execute_sql(state.clone(), listed.id.clone(), database, None, sql, None, CancellationToken::new()).await
         };
-        assert!(connect_connection(state.clone(), listed.clone()).await.is_ok(), "connect");
+        let databases = connect_connection(state.clone(), listed.clone()).await.unwrap_or_default();
+        let databases: Vec<_> = databases.into_iter().map(|database| Some(database.name)).collect();
+        assert!(databases == std::slice::from_ref(&listed.database), "the configured database, and no other");
         assert_eq!(one().await.map(|r| cell_text(&r.rows[0][0])).ok().as_deref(), Some("1"));
+
+        browse_tibero_schemas(state.clone(), &listed).await;
 
         std::fs::write(dir.join("cut"), "").expect("cut");
         tokio::time::sleep(Duration::from_secs(1)).await;

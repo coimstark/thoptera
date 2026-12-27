@@ -17,7 +17,7 @@ use crate::app::{
     clear_query_history, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
     count_table_rows, delete_connection, delete_query_history, delete_saved_sql, deploy_schema_diff,
     execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page,
-    get_all_columns, get_columns, get_table_ddl, list_completion_objects, list_foreign_keys,
+    get_all_columns, get_columns, get_table_ddl, home_schema, list_completion_objects, list_foreign_keys,
     list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
     load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
     rolled_back_notice, save_connection, save_saved_sql, save_session, start_backup_worker, test_connection,
@@ -109,6 +109,12 @@ impl ThopteraWorkspace {
                     let mut restored_active_tab = None;
                     for (saved_ix, saved) in session.tabs.into_iter().enumerate() {
                         let tabs_before = ws.tabs.len();
+                        let mut saved = saved;
+                        // Until 0.1.2 a tab of Tibero named a schema here.
+                        let cfg = ws.connections.iter().find(|c| Some(&c.id) == saved.connection_id.as_ref());
+                        if let Some(cfg) = cfg.filter(|c| c.db_type == DatabaseType::Tibero) {
+                            saved.database = cfg.database.clone();
+                        }
                         match saved.kind.as_str() {
                             "grid" => {
                                 if let (Some(conn_id), Some(table)) = (saved.connection_id, saved.table) {
@@ -673,7 +679,9 @@ impl ThopteraWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let schemas = succeeded(fut.await, "The schemas could not be loaded", cx).unwrap_or_default();
             let _ = in_own_window(&this, cx, |ws, window, cx| {
-                let first_schema = schemas.first().cloned().unwrap_or_default();
+                let cfg = ws.connections.iter().find(|c| c.id == conn_id);
+                let home = cfg.and_then(|cfg| home_schema(cfg, &schemas));
+                let first_schema = home.or(schemas.first()).cloned().unwrap_or_default();
                 let exp = ws.explorers_by_conn.get(&conn_id).cloned().unwrap_or_else(|| ws.explorer.clone());
                 exp.update(cx, |exp, cx| {
                     exp.set_schemas(database.clone(), schemas, cx);

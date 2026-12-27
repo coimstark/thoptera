@@ -1,14 +1,16 @@
 Your databases, one workspace. Thoptera is an open-source database manager for macOS, Windows and Linux, and still a preview. Its engine is [DBX](https://github.com/t8y2/dbx) 0.6.85.
 
-## New in 0.1.2
+## New in 0.1.3
 
-- **Saved passwords stay available after every update, without a question.** They are encrypted in your profile with a key of its own, and no longer depend on the macOS keychain or on the signature of the app.
-- **See, copy and remove a saved password** in the properties of a connection. It is hidden until you press the eye. The same buttons are on SSH, proxy and tunnel secrets.
-- **The master password is an extra now, not another place.** It is off by default. Set, change or remove it in Preferences, Safety & MCP, and every saved password stays. "Lock Now" asks for it again.
-- Fixed: a connection stored as a MongoDB URL showed its password in the form, and kept the old server and password after you changed them.
-- Fixed: with "Save password" off, a password among the URL parameters was still stored.
+- **Fixed: Tibero tables did not load.** The tree listed every user as a database, and opening one connected again with that name, which the server refused: "The requested DB_NAME does not match with the server DB_NAME". A connection now keeps the database it was set up with. The tree shows that database with its schemas, and starts in the schema of your login.
+- Fixed: on Tibero, a query that belongs to a schema ran in the schema of the login. It now finds names without a schema where it should, also in manual transactions and plans. The optional external driver still uses the schema of the login.
+- Fixed: on Tibero, the definition of a table, the list of triggers and the comparison of two schemas ended in an error.
 
-**Updating from 0.1.0 or 0.1.1:** install it over the old version. When you first use a saved password, macOS asks one last time for access to the keychain, or Thoptera asks for the master password you set. This moves your passwords once. If you refuse, nothing is lost and you are asked the next time. Older versions cannot read the saved passwords afterwards, so copy your profile folder first if you may want to go back.
+Saved connections, passwords and open tabs stay as they are.
+
+**Updating:** install it over the old version. From 0.1.2, that is all.
+
+**From 0.1.0 or 0.1.1**, saved passwords move into your profile, where they are encrypted and no longer depend on the macOS keychain. When you first use a saved password, macOS asks one last time for access to the keychain, or Thoptera asks for the master password you set. This moves your passwords once. If you refuse, nothing is lost and you are asked the next time. Older versions cannot read the saved passwords afterwards, so copy your profile folder first if you may want to go back.
 
 **What the default does not protect against:** the key is in your profile folder, so a program that already runs under your account can read it. Set a master password if you want more. Nobody can recover a forgotten one. [Details](https://github.com/coimstark/thoptera/blob/main/docs/security.md#saved-secrets).
 

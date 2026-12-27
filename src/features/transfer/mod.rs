@@ -43,6 +43,7 @@ fn default_scope(connection: &ConnectionConfig) -> (String, String) {
         match connection.db_type {
             DatabaseType::Postgres => "public",
             DatabaseType::SqlServer => "dbo",
+            DatabaseType::Tibero => return connection.username.trim().to_uppercase(),
             _ => "",
         }
         .into()
