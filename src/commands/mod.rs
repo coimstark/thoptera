@@ -102,4 +102,7 @@ pub fn register_keybindings(cx: &mut App) {
     cx.bind_keys(bindings);
     // Also on macOS, where Command and Space belong to the system.
     cx.bind_keys([KeyBinding::new("ctrl-space", ShowCompletions, Some("Input"))]);
+    // The editor itself knows only Control and Y there.
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some("Input"))]);
 }

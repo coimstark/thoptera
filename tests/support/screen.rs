@@ -261,6 +261,15 @@ impl Screen {
         self.frame().iter().any(|fact| fact.text.as_ref() == text)
     }
 
+    /// Whether the tab in front belongs to this connection. The strip at the bottom says it everywhere,
+    /// the title only on macOS: elsewhere the system draws it, and a test window has no system.
+    pub fn is_in(&mut self, connection: &str, database: &str) -> bool {
+        let strip = self.texts_at(|at| at.y > px(870.));
+        let title = format!("Thoptera — {connection} ({database})");
+        strip.windows(2).any(|pair| pair[0] == connection && pair[1] == database)
+            && (cfg!(not(target_os = "macos")) || self.sees(&title))
+    }
+
     #[track_caller]
     pub fn wait_for(&mut self, text: &str) -> Point<Pixels> {
         self.wait_for_at(text, |_| true)

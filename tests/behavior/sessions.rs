@@ -412,8 +412,8 @@ impl World {
             expect("what the database holds", file.ask("select name from goods order by id"), rows.join(";"));
         }
         let Some(tab) = self.front() else { return };
-        let title = format!("Thoptera — {} (main)", PLACES[tab.place]);
-        same(app, "whose tab is in front", &true, |app| app.sees(&title));
+        let place = PLACES[tab.place];
+        same(app, "whose tab is in front", &true, |app| app.is_in(place, "main"));
         match &tab.work {
             Work::Query(query) => {
                 match query.text().sql() {

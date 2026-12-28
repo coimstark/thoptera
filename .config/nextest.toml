@@ -30,7 +30,8 @@ default-filter = '''
 binary(behavior) & (
   (test(/^completion::/) - test(=completion::schemas_of_a_server_are_told_apart))
   + test(/^(assistant|diagram|files|monitor|plugins|session)::/)
-  + (test(/^objects::/) - test(=objects::what_others_changed_is_read_again))
+  + (test(/^objects::/) - test(=objects::what_others_changed_is_read_again)
+    - test(=objects::a_view_and_a_function_are_opened_and_deleted))
   + test(=compare::the_rows_of_two_tables_are_made_equal)
   + test(=designer::a_column_and_an_index_are_added)
   + test(=keyboard::objects_are_chosen_and_opened)

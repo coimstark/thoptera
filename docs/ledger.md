@@ -408,6 +408,7 @@ Later, 2026-12-29:
 | `--profile long` | 4 of 4. Measured values in [`performance.md`](performance.md) |
 | Unit tests; pictures | 118 of 118; 136 of 136 |
 | Transfer, in the fork | 683 of 683. The whole `dbx-core`: 4,896 passed; one test of the backup queue failed once (known, see above) and passes alone |
+| CI 52356679461 on `ba46dea05` | Failed on Linux and Windows, where the new days and sessions ran for the first time. One defect: Ctrl+Shift+Z did not redo there, only Ctrl+Y. Corrected. The rest were tests: the title is drawn by the system there, a backup was picked before it was complete, and a PostgreSQL scenario was in the profile for files. The containers and the native journeys were skipped, and macOS got no runner |
 | Completion for Tibero | Live verified, read-only: the schemas and the tables of the login are suggested, in 4.3 s with connecting |
 | Tree, Objects list and grid with the keyboard; notices beside Commit and Discard | Automatically tested |
 

@@ -147,7 +147,9 @@ fn backup(folder: &Path) {
     app.click("Backup Now…");
     app.wait_for_message("Backup");
     let file = app.until("the backup", |_| {
-        std::fs::read_dir(&kept).ok()?.filter_map(|e| Some(e.ok()?.path())).find(|p| p.is_file())
+        // It has another name until it is complete.
+        let mut files = std::fs::read_dir(&kept).ok()?.filter_map(|e| Some(e.ok()?.path()));
+        files.find(|path| path.extension().is_some_and(|end| end == "bak"))
     });
     app.wait_for_no_messages();
     shop.change("DELETE FROM order_items; UPDATE products SET name = 'damaged'");

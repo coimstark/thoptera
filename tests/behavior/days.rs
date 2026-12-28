@@ -216,7 +216,8 @@ fn environments(folder: &Path) {
     let query_of = |app: &mut Screen, name: &str| {
         app.click(if name == "test" { "Query 1.sql" } else { "Query 2.sql" });
         app.wait_for_at(&format!("public of {name}!"), below);
-        app.wait_for(&format!("Thoptera — Harbour {name} (postgres)"));
+        let whose = format!("Harbour {name}");
+        app.until(&format!("a tab of {whose}"), |app| app.is_in(&whose, "postgres").then_some(()));
     };
     // Back and forth: every query shows its own answer, and says whose it is.
     for name in ["test", "live", "test", "test", "live", "test"] {
