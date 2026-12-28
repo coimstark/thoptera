@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="tibero-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1D63D8"/>
-      <stop offset="100%" stop-color="#0E88A8"/>
-    </linearGradient>
-  </defs>
-  <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#tibero-grad)"/>
-  <ellipse cx="512" cy="308" rx="236" ry="74" fill="#FFFFFF"/>
-  <path fill="#FFFFFF" fill-opacity="0.92" d="M276 372c0 41 106 74 236 74s236-33 236-74v96c0 41-106 74-236 74s-236-33-236-74v-96z"/>
-  <path fill="#FFFFFF" fill-opacity="0.82" d="M276 534c0 41 106 74 236 74s236-33 236-74v96c0 41-106 74-236 74s-236-33-236-74v-96z"/>
-  <path fill="#FFFFFF" fill-opacity="0.72" d="M276 696c0 41 106 74 236 74s236-33 236-74v52c0 41-106 74-236 74s-236-33-236-74v-52z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 1024 1024"><defs><linearGradient id="tibero-grad" x1="0%" x2="100%" y1="0%" y2="100%"><stop offset="0%" stop-color="#1D63D8"/><stop offset="100%" stop-color="#0E88A8"/></linearGradient></defs><rect width="832" height="832" x="96" y="96" fill="url(#tibero-grad)" rx="188"/><ellipse cx="512" cy="308" fill="#FFF" rx="236" ry="74"/><path fill="#FFF" fill-opacity=".92" d="M276 372c0 41 106 74 236 74s236-33 236-74v96c0 41-106 74-236 74s-236-33-236-74v-96z"/><path fill="#FFF" fill-opacity=".82" d="M276 534c0 41 106 74 236 74s236-33 236-74v96c0 41-106 74-236 74s-236-33-236-74v-96z"/><path fill="#FFF" fill-opacity=".72" d="M276 696c0 41 106 74 236 74s236-33 236-74v52c0 41-106 74-236 74s-236-33-236-74v-52z"/></svg>
