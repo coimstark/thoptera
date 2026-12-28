@@ -16,7 +16,7 @@ use dbx_sql::sql_dialect::{TableDataSelectSqlOptions, build_table_data_select_sq
 use tokio_util::sync::CancellationToken;
 
 /// DBX ends the errors of statements with advice about a setting that only its own app has.
-fn without_dbx_advice(error: String) -> String {
+pub(super) fn without_dbx_advice(error: String) -> String {
     let advice =
         "SQL text omitted from user-facing error; enable debug SQL diagnostics to inspect the original statement.";
     error.replace(advice, "").trim_end().to_owned()

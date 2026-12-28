@@ -153,6 +153,29 @@ pub async fn redis_get(state: Arc<AppState>, conn_id: String, db: u32, key: Stri
     redis_get_value_in_db_core(&state, &conn_id, db, &key).await
 }
 
+/// Refuses to save over what another program wrote, or to bring back a key it deleted: `read` is
+/// the value the user has been editing. Redis has no write that depends on the old value, so a
+/// change in the moment between this check and the write is still possible.
+pub async fn redis_unchanged(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: u32,
+    key: String,
+    read: Option<RedisValue>,
+) -> Result<(), String> {
+    let Some(read) = read.filter(|read| read.key_raw == key) else {
+        return Err("The key is not open any more. Nothing was saved.".to_string());
+    };
+    let now = redis_get(state, conn_id, db, key).await?;
+    let data = |value: &RedisValue| serde_json::to_value(&value.data).map_err(|e| e.to_string());
+    if data(&read)? == data(&now)? {
+        return Ok(());
+    }
+    Err("Another program changed or deleted this key since it was read. Nothing was saved. \
+         Copy your text, then refresh to see the key as it is now."
+        .to_string())
+}
+
 pub async fn redis_set_string(
     state: Arc<AppState>,
     conn_id: String,

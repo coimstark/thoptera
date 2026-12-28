@@ -189,10 +189,17 @@ fn restart(folder: &Path) {
     app.press("main-w");
     app.wait_for_part("SQL that is not saved"); // Also after a restart.
     app.click("Cancel");
+    // The table that came back fills as soon as its connection is open, without being opened again.
+    app.click("harbours@postgres.public (Outdoor shop)");
+    app.wait_for("Connect and Load");
     app.double_click("Outdoor shop");
-    app.click_where("harbours", |at| at.x < px(TREE));
-    app.double_click("harbours");
+    app.wait_for_message("Connected");
+    app.click("harbours@postgres.public (Outdoor shop)");
     app.wait_for("Koper");
+    // To choose the connection does not fold what is under it.
+    let table = app.still("harbours", |at| at.x < px(TREE));
+    app.click_where("Outdoor shop", |at| at.x < px(TREE));
+    expect("the tree", app.still("harbours", |at| at.x < px(TREE)), table);
 }
 
 /// Somebody opens a query and writes while the server still answers.

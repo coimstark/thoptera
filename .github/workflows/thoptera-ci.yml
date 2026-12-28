@@ -177,6 +177,8 @@ jobs:
           tool: nextest@0.9.144
       - name: Behaviour scenarios
         shell: bash
+        env:
+          THOPTERA_TEST_MYSQL_BIN: /usr/sbin
         run: |
           ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo nextest run --locked \
             --test behavior --profile ${{ matrix.servers && 'default' || 'files' }}
@@ -186,6 +188,14 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: bash scripts/native-journey.sh target/debug/thoptera${{ runner.os == 'Windows' && '.exe' || '' }} target/native-journey.json
+      # MySQL 8 and MongoDB with TLS. The runner has Docker.
+      - name: Behaviour and integration tests against servers in containers
+        if: matrix.servers
+        run: |
+          docker pull --quiet mysql:8.4 & docker pull --quiet mongo:8.0 & wait
+          mold -run cargo nextest run --locked --test behavior --profile containers
+          mold -run cargo test --locked \
+            --test integration -- --ignored container_
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:
@@ -195,13 +205,6 @@ jobs:
             target/native-journey.json
           retention-days: 7
           if-no-files-found: ignore
-      # MySQL 8 and MongoDB with TLS. The runner has Docker.
-      - name: Integration tests against servers in containers
-        if: matrix.servers
-        run: |
-          docker pull --quiet mysql:8.4 & docker pull --quiet mongo:8.0 & wait
-          mold -run cargo test --locked \
-            --test integration -- --ignored container_
       - name: Keep only what this build used in the cache
         if: ${{ !cancelled() }}
         continue-on-error: true

@@ -1576,7 +1576,7 @@ async fn assert_backup_can_be_restored(state: &Arc<AppState>, cfg: &ConnectionCo
     run("postgres", "CREATE DATABASE restored").await.expect("empty database");
     for file in files {
         let summary = restore("restored", file, CancellationToken::new()).await.expect("restore");
-        assert!(summary.contains("statements were executed"), "{summary}");
+        assert!(summary.contains("Statements executed"), "{summary}");
     }
     let tables = "SELECT table_schema || '.' || table_name FROM information_schema.tables \
                   WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1";
@@ -1592,7 +1592,7 @@ async fn assert_backup_can_be_restored(state: &Arc<AppState>, cfg: &ConnectionCo
 
     // A second run meets existing tables: an error that says how far it came, never a silent success.
     let error = restore("restored", &files[0], CancellationToken::new()).await.expect_err("the tables exist");
-    assert!(error.contains("ran before that"), "{error}");
+    assert!(error.contains("Statements that ran before"), "{error}");
     let stopped = CancellationToken::new();
     stopped.cancel();
     assert!(restore("restored", &files[0], stopped).await.is_err(), "a cancelled file is not a success");

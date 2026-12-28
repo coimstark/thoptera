@@ -260,12 +260,12 @@ pub async fn import_sql_file(
         cancelled |= progress.status == SqlFileStatus::Cancelled;
     }))
     .await;
-    let earlier = format!("{ran} statements ran before that. What they changed may already be saved.");
+    let earlier = format!("Statements that ran before: {ran}. What they changed may already be saved.");
     match result {
         // DBX reports a cancelled file as a success.
         Ok(()) if cancelled => Err(format!("Stopped. {earlier}")),
-        Ok(()) => Ok(format!("{ran} statements were executed.")),
-        Err(error) => Err(format!("{error}\n{earlier}")),
+        Ok(()) => Ok(format!("Statements executed: {ran}.")),
+        Err(error) => Err(format!("{}\n{earlier}", super::query_ops::without_dbx_advice(error))),
     }
 }
 

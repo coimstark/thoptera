@@ -38,7 +38,7 @@ use crate::features::connections::{
 use crate::features::data_grid::{DataGridCallbacks, DataGridViewState, render_data_grid_view};
 use crate::features::diagrams::{ErDiagramCallbacks, ErDiagramState, render_er_diagram_view};
 use crate::features::explorer::{
-    ExplorerCallbacks, ExplorerFamily, ExplorerSidebarProps, ExplorerState, dialect_badge_name, render_explorer_sidebar,
+    ExplorerCallbacks, ExplorerSidebarProps, ExplorerState, dialect_badge_name, render_explorer_sidebar,
 };
 use crate::features::info_pane::{InfoPaneCallbacks, InfoPaneProps, InfoPaneTab, render_info_pane};
 use crate::features::messaging::MessagingWorkbenchState;
@@ -160,6 +160,8 @@ pub struct ThopteraWorkspace {
     pub recents: Vec<String>,
     pub active_connection_id: Option<String>,
     pub active_database: Option<String>,
+    /// The database that was chosen in the tree while this document was in front, for the next query.
+    chosen_database: Option<(gpui_kit::EntityId, String)>,
     pub sidebar_collapsed: bool,
     pub sidebar_width: f32,
     pub tree_cursor: Entity<ListCursor>,
@@ -235,6 +237,7 @@ impl ThopteraWorkspace {
             recents: Vec::new(),
             active_connection_id: None,
             active_database: None,
+            chosen_database: None,
             sidebar_collapsed: false,
             sidebar_width: 220.0,
             tree_cursor: cx.new(ListCursor::new),
@@ -355,6 +358,22 @@ impl ThopteraWorkspace {
         self.objects_tab_active = true;
         self.sync_assistant_context(cx);
         cx.notify();
+    }
+
+    /// The list of objects follows the tree. A document in front stays, and keeps its own database.
+    fn choose_database(&mut self, database: String, cx: &mut Context<Self>) {
+        match self.front_document().map(DocumentTab::entity_id) {
+            Some(front) => self.chosen_database = Some((front, database)),
+            None => self.active_database = Some(database),
+        }
+        cx.notify();
+    }
+
+    /// The database that a new query is about: what was chosen last, in the tree or by its document.
+    pub fn database_for_query(&self, cx: &App) -> Option<String> {
+        let front = self.front_document().map(DocumentTab::entity_id);
+        let chosen = self.chosen_database.clone().filter(|(document, _)| Some(*document) == front);
+        chosen.map(|(_, database)| database).or_else(|| self.active_document_database(cx))
     }
 
     /// Makes a connection the active one. A document of another connection gives way to the Objects tab,
@@ -1408,11 +1427,7 @@ impl Render for ThopteraWorkspace {
                     }
                     return;
                 }
-                if let Some(conn) = ws.active_document_connection(cx).cloned()
-                    && let Some(db) = ws.active_document_database(cx)
-                {
-                    ws.fetch_schemas_for_connection(conn.id, db, window, cx);
-                }
+                ws.refresh_connection(window, cx);
             }))
             .on_action(cx.listener(|ws, _: &OpenSchemaDiff, window, cx| {
                 ws.open_schema_diff_tab(window, cx);
@@ -1474,11 +1489,7 @@ impl ThopteraWorkspace {
                 let this = this.clone();
                 move |window, cx| {
                     let _ = this.update(cx, |ws, cx| {
-                        if let Some(conn) = ws.active_document_connection(cx).cloned()
-                            && let Some(db) = ws.active_document_database(cx)
-                        {
-                            ws.fetch_schemas_for_connection(conn.id, db, window, cx);
-                        }
+                        ws.refresh_connection(window, cx);
                     });
                 }
             }),
@@ -1490,16 +1501,8 @@ impl ThopteraWorkspace {
             }),
             on_open_non_relational: Rc::new({
                 let this = this.clone();
-                move |family, name, window, cx| {
-                    let _ = this.update(cx, |ws, cx| {
-                        if family == ExplorerFamily::Redis
-                            && let Some(db_ix) = name.strip_prefix("db").and_then(|s| s.parse::<u32>().ok())
-                            && let Some(DocumentTab::Redis(rd)) = ws.tabs.get(ws.active_tab).cloned()
-                        {
-                            let pat = rd.read(cx).pattern.clone();
-                            ws.reload_redis_tab(&rd, db_ix, pat, window, cx);
-                        }
-                    });
+                move |family, group, name, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.open_non_relational(family, &group, name, window, cx));
                 }
             }),
             on_design_structure: Rc::new({
@@ -1516,15 +1519,8 @@ impl ThopteraWorkspace {
             }),
             on_new_query_for_table: Rc::new({
                 let this = this.clone();
-                move |_db, schema, table, window, cx| {
-                    let _ = this.update(cx, |ws, cx| {
-                        let sql = if schema.is_empty() {
-                            format!("SELECT * FROM {table} LIMIT 100;")
-                        } else {
-                            format!("SELECT * FROM {schema}.{table} LIMIT 100;")
-                        };
-                        ws.open_new_query_tab(Some(sql), window, cx);
-                    });
+                move |db, schema, table, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.open_query_on_table(db, schema, table, window, cx));
                 }
             }),
             on_open_er_diagram: Rc::new({
@@ -1577,6 +1573,12 @@ impl ThopteraWorkspace {
                 let this = this.clone();
                 move |cid, window, cx| {
                     let _ = this.update(cx, |ws, cx| ws.select_connection(cid, window, cx));
+                }
+            }),
+            on_select_database: Rc::new({
+                let this = this.clone();
+                move |database, _, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.choose_database(database, cx));
                 }
             }),
             on_connect_connection: Rc::new({
@@ -2018,11 +2020,7 @@ impl ThopteraWorkspace {
                     let this = this.clone();
                     move |_, window, cx| {
                         let _ = this.update(cx, |ws, cx| {
-                            if let Some(conn) = ws.active_document_connection(cx).cloned()
-                                && let Some(db) = ws.active_document_database(cx)
-                            {
-                                ws.fetch_schemas_for_connection(conn.id, db, window, cx);
-                            }
+                            ws.refresh_connection(window, cx);
                         });
                     }
                 }),
@@ -2468,11 +2466,7 @@ impl ThopteraWorkspace {
                     let this = this.clone();
                     move |_, window, cx| {
                         let _ = this.update(cx, |ws, cx| {
-                            if let Some(conn) = ws.active_document_connection(cx).cloned()
-                                && let Some(db) = ws.active_document_database(cx)
-                            {
-                                ws.fetch_schemas_for_connection(conn.id, db, window, cx);
-                            }
+                            ws.refresh_connection(window, cx);
                         });
                     }
                 }),

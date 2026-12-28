@@ -14,6 +14,7 @@ const PAGES: &str = "Data grid: paging, sort, filter";
 const EDITS: &str = "Data grid: edit, insert, delete, paste";
 
 pub const SCENARIOS: &[Scenario] = &[
+    Scenario { name: "objects::what_others_changed_is_read_again", feature: "Object tree", run: refresh },
     Scenario { name: "objects::a_table_is_renamed", feature: OBJECTS, run: rename },
     Scenario { name: "objects::a_table_is_copied_emptied_and_deleted", feature: OBJECTS, run: copy_empty_delete },
     Scenario { name: "objects::the_tree_is_searched", feature: "Object tree", run: search },
@@ -284,4 +285,42 @@ fn any_text(folder: &Path) {
         let stored = shop.ask("select group_concat(name, '|') from (select name from products order by id)");
         expect("the table", stored, saved.join("|"));
     }
+}
+
+/// Somebody else creates and drops things. The tree says so after it was asked to look again.
+fn refresh(folder: &Path) {
+    let (server, mut app) = crate::rentals::open(
+        folder,
+        "CREATE TABLE harbours (id int PRIMARY KEY); CREATE SCHEMA annex;
+         CREATE TABLE annex.berths (id int PRIMARY KEY); CREATE TABLE annex.piers (id int PRIMARY KEY)",
+    );
+    let app = &mut app;
+    let in_tree = |at: Point<Pixels>| at.x < px(TREE);
+    app.wait_for("harbours");
+    app.click_where("annex", in_tree);
+    app.wait_for_at("berths", in_tree);
+    server.ask("DROP TABLE annex.berths; CREATE TABLE annex.cranes (id int)");
+    server.ask("CREATE DATABASE winter");
+    app.press("main-r");
+    app.wait_for_at("cranes", in_tree);
+    app.wait_for_at("winter", in_tree);
+    app.wait_until_gone("berths");
+    app.wait_for_at("harbours", in_tree);
+
+    // The same after a change of one's own.
+    let piers = app.still("piers", in_tree);
+    app.press_mouse(piers, MouseButton::Right, 1);
+    app.choose("Delete…");
+    app.wait_for_part("piers");
+    app.press("enter");
+    server.wait_for("select count(*) from pg_tables where tablename = 'piers'", "0");
+    app.until("no piers", |app| (app.count_at("piers", in_tree) == 0).then_some(()));
+
+    // Without the server, what was known stays.
+    server.stop();
+    app.wait_for_no_messages();
+    app.press("main-r");
+    app.wait_for_message("");
+    app.wait_for_at("cranes", in_tree);
+    app.wait_for_at("winter", in_tree);
 }

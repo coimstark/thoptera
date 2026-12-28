@@ -19,10 +19,15 @@ pub struct Shop {
 
 impl Shop {
     pub fn new(folder: &Path) -> Self {
-        let file = folder.join("outdoor-shop.db").to_string_lossy().into_owned();
-        let shop = Self { file, runtime: DbRuntime::new().expect("runtime") };
+        let shop = Self::empty(folder);
         shop.change(SCHEMA);
         shop
+    }
+
+    /// A file without tables.
+    pub fn empty(folder: &Path) -> Self {
+        let file = folder.join("outdoor-shop.db").to_string_lossy().into_owned();
+        Self { file, runtime: DbRuntime::new().expect("runtime") }
     }
 
     /// Changes the file without the app.

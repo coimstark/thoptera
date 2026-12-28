@@ -181,6 +181,22 @@ impl DocumentWorkbenchState {
         }
     }
 
+    /// Turns to another database of the server. Its collections are loaded by the caller.
+    pub fn show_database(&mut self, database: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.database = database;
+        self.collections.clear();
+        (self.selected_collection, self.meta_of, self.query, self.result) = (None, None, None, None);
+        self.pages = vec![None];
+        self.request += 1; // What is still on its way belongs to the other database.
+        (self.loading, self.error, self.stats) = (false, None, None);
+        self.indexes.clear();
+        self.selected_doc_ix = 0;
+        if let Some(running) = &self.aggregation.running {
+            running.cancel();
+        }
+        self.show_selected(window, cx);
+    }
+
     /// Only MongoDB returns documents in a form that keeps the type of every value.
     pub fn can_edit(&self) -> bool {
         !self.read_only && self.db_type == DatabaseType::MongoDb && self.canonical().is_some()

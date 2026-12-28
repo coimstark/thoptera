@@ -312,14 +312,26 @@ pub async fn connect_connection(
         }
         return Err(error);
     }
-    if database_manifest::supports_capability(&config.db_type, database_manifest::DatabaseCapability::MetadataBrowse) {
-        match dbx_core::schema::list_databases_core(&state, &config.id).await {
-            Ok(dbs) if !dbs.is_empty() => Ok(dbs),
-            _ => Ok(vec![fallback_database_info(&config)]),
-        }
+    Ok(databases_of(&state, &config).await.unwrap_or_else(|_| vec![fallback_database_info(&config)]))
+}
+
+/// The databases of an open connection, or the one that stands for it where the server has no list.
+pub async fn databases_of(state: &AppState, config: &ConnectionConfig) -> Result<Vec<db::DatabaseInfo>, String> {
+    let listed = if database_manifest::supports_capability(
+        &config.db_type,
+        database_manifest::DatabaseCapability::MetadataBrowse,
+    ) {
+        dbx_core::schema::list_databases_core(state, &config.id).await?
     } else {
-        Ok(vec![fallback_database_info(&config)])
-    }
+        // Stores of documents and vectors have a list of their own, the others none.
+        let names = dbx_core::document_ops::list_databases_core(state, &config.id).await;
+        let is_mongo = config.db_type == DatabaseType::MongoDb;
+        let mut names = if is_mongo { names? } else { names.unwrap_or_default() };
+        // What the server keeps for itself is not what somebody connects for.
+        names.sort_by_key(|name| is_mongo && ["admin", "config", "local"].contains(&name.as_str()));
+        names.into_iter().map(database_info).collect()
+    };
+    Ok(if listed.is_empty() { vec![fallback_database_info(config)] } else { listed })
 }
 
 fn fallback_database_info(config: &ConnectionConfig) -> db::DatabaseInfo {
@@ -330,6 +342,10 @@ fn fallback_database_info(config: &ConnectionConfig) -> db::DatabaseInfo {
             "default".to_string()
         }
     });
+    database_info(name)
+}
+
+fn database_info(name: String) -> db::DatabaseInfo {
     db::DatabaseInfo {
         name,
         size_bytes: None,

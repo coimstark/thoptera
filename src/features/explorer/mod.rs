@@ -94,7 +94,7 @@ pub enum NavOutlineRowKind {
     Table { id: String, database: String, schema: String, table: String, table_type: String },
     Function { id: String, database: String, schema: String, name: String },
     NonRelationalGroup { key: String, label: String, expanded: bool },
-    NonRelationalEntry { id: String, family: ExplorerFamily, name: String, subtitle: String },
+    NonRelationalEntry { id: String, family: ExplorerFamily, group: String, name: String, subtitle: String },
 }
 
 #[derive(Clone, Debug)]
@@ -150,7 +150,22 @@ impl NavOutlineRow {
             _ => None,
         }
     }
+
+    /// The database that it is or belongs to.
+    fn database(&self) -> Option<&str> {
+        match &self.kind {
+            NavOutlineRowKind::Database { database, .. }
+            | NavOutlineRowKind::Schema { database, .. }
+            | NavOutlineRowKind::Category { database, .. }
+            | NavOutlineRowKind::Table { database, .. }
+            | NavOutlineRowKind::Function { database, .. } => Some(database),
+            _ => None,
+        }
+    }
 }
+
+/// The group of a document store that lists its databases.
+pub const DATABASES: &str = "Databases";
 
 /// Opens or closes a database. One that was never opened is loaded.
 fn toggle_database(
@@ -512,6 +527,7 @@ fn append_explorer_rows(exp: &ExplorerState, filter: &str, base_depth: usize, ro
                             kind: NavOutlineRowKind::NonRelationalEntry {
                                 id: format!("nrentry:{group_name}:{name}"),
                                 family,
+                                group: group_name.clone(),
                                 name: name.clone(),
                                 subtitle: sub.clone(),
                             },
@@ -829,6 +845,8 @@ pub struct ExplorerCallbacks {
     pub on_open_settings: crate::features::UiFn,
     pub on_refresh: crate::features::UiFn,
     pub on_select_connection: crate::features::UiFn1<String>,
+    /// Something in this database of the active connection was chosen.
+    pub on_select_database: crate::features::UiFn1<String>,
     pub on_connect_connection: crate::features::UiFn1<ConnectionConfig>,
     pub on_disconnect_connection: crate::features::UiFn1<String>,
     pub on_edit_connection: crate::features::UiFn1<ConnectionConfig>,
@@ -839,7 +857,8 @@ pub struct ExplorerCallbacks {
     pub on_toggle_active_only: crate::features::UiFn,
     pub on_toggle_favorites_only: crate::features::UiFn,
     pub on_open_table: crate::features::UiFn3<String, String, String>,
-    pub on_open_non_relational: crate::features::UiFn2<ExplorerFamily, String>,
+    /// Its family, the group it is listed in, and its name.
+    pub on_open_non_relational: crate::features::UiFn3<ExplorerFamily, String, String>,
     pub on_design_structure: crate::features::UiFn3<String, String, String>,
     pub on_view_ddl: crate::features::UiFn3<String, String, String>,
     pub on_new_query_for_table: crate::features::UiFn3<String, String, String>,
@@ -990,6 +1009,7 @@ pub fn render_explorer_sidebar(
         let active_id = props.active_connection.map(|c| c.id.clone()).unwrap_or_default();
         let cb_load_db = callbacks.on_load_database.clone();
         let cb_load_sc = callbacks.on_load_schema.clone();
+        let cb_sel_db = callbacks.on_select_database.clone();
 
         let on_key = {
             let (rows, explorer_of, cursor) = (rows.clone(), explorer_of.clone(), props.cursor.clone());
@@ -998,6 +1018,7 @@ pub fn render_explorer_sidebar(
                 (cb_connect.clone(), cb_sel_conn.clone(), cb_load_db.clone(), cb_load_sc.clone());
             let (on_cat, on_obj, on_open, on_nr) =
                 (cb_sel_cat.clone(), cb_sel_obj.clone(), cb_open_tbl.clone(), cb_open_nr.clone());
+            let on_db = cb_sel_db.clone();
             move |event: &KeyDownEvent, w: &mut Window, cx: &mut App| {
                 let at = cursor.read(cx).at.as_ref().and_then(|key| rows.iter().position(|row| row.id() == *key));
                 let mut target = step(event, at, rows.len());
@@ -1022,6 +1043,9 @@ pub fn render_explorer_sidebar(
                 let enter = |row: &NavOutlineRow, w: &mut Window, cx: &mut App| {
                     if !row.owner.is_empty() && row.owner != active_id {
                         on_sel(row.owner.clone(), w, cx);
+                    }
+                    if let Some(database) = row.database() {
+                        on_db(database.to_owned(), w, cx);
                     }
                 };
                 if let Some(ix) = target {
@@ -1085,7 +1109,9 @@ pub fn render_explorer_sidebar(
                     NavOutlineRowKind::Table { database, schema, table, .. } => {
                         on_open(database.clone(), schema.clone(), table.clone(), w, cx);
                     }
-                    NavOutlineRowKind::NonRelationalEntry { family, name, .. } => on_nr(*family, name.clone(), w, cx),
+                    NavOutlineRowKind::NonRelationalEntry { family, group, name, .. } => {
+                        on_nr(*family, group.clone(), name.clone(), w, cx)
+                    }
                     NavOutlineRowKind::Function { .. } => {}
                 }
             }
@@ -1123,6 +1149,7 @@ pub fn render_explorer_sidebar(
                             let (key, label, open) = (row.key().to_owned(), row.label().to_owned(), row.expanded());
                             let depth = row.depth + 1;
                             let row_id = row.id();
+                            let (database, leaf) = (row.database().map(str::to_owned), open.is_none());
                             let here = cursor_at.as_deref() == Some(row_id.as_str());
                             let picked = here || selected.contains(&key);
                             let body = match row.kind {
@@ -1198,12 +1225,12 @@ pub fn render_explorer_sidebar(
                                         .on_click(move |ev, w, cx| {
                                             // One click selects; opening takes two, or the arrow.
                                             if ev.click_count() == 2 {
-                                                if !is_connected {
+                                                if is_connected {
+                                                    exp_own.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                                                } else {
                                                     on_conn(cfg_click.clone(), w, cx);
                                                 }
-                                            } else if is_active && is_connected {
-                                                exp_own.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
-                                            } else {
+                                            } else if !is_active {
                                                 on_sel(cid_sel.clone(), w, cx);
                                             }
                                         })
@@ -1738,9 +1765,10 @@ pub fn render_explorer_sidebar(
                                     .child(Text::caption(label).truncate())
                                     .into_any_element(),
 
-                                NavOutlineRowKind::NonRelationalEntry { id, family, name, subtitle } => {
+                                NavOutlineRowKind::NonRelationalEntry { id, family, group, name, subtitle } => {
                                     let icon = match family {
                                         ExplorerFamily::Redis => NavIconKind::RedisKey,
+                                        ExplorerFamily::Document if group == DATABASES => NavIconKind::DbClosed,
                                         ExplorerFamily::Document => NavIconKind::Collection,
                                         ExplorerFamily::Vector => NavIconKind::VectorIndex,
                                         ExplorerFamily::KvAdmin => NavIconKind::Schema,
@@ -1752,6 +1780,7 @@ pub fn render_explorer_sidebar(
                                     let on_nr_ctx = cb_open_nr.clone();
                                     let name_open = name.clone();
                                     let name_ctx = name.clone();
+                                    let group_ctx = group.clone();
                                     div()
                                         .id(("nav-row", ix))
                                         .cursor_pointer()
@@ -1769,16 +1798,15 @@ pub fn render_explorer_sidebar(
                                                 cx.notify();
                                             });
                                             if ev.click_count() == 2 {
-                                                on_nr(family, name_open.clone(), w, cx);
+                                                on_nr(family, group.clone(), name_open.clone(), w, cx);
                                             }
                                         })
                                         .context_menu(move |menu, _, _| {
                                             let n = name_ctx.clone();
-                                            let on_nr_c = on_nr_ctx.clone();
-                                            menu.item(
-                                                PopupMenuItem::new(format!("Open {n}"))
-                                                    .on_click(move |_, w, cx| on_nr_c(family, n.clone(), w, cx)),
-                                            )
+                                            let (on_nr_c, group) = (on_nr_ctx.clone(), group_ctx.clone());
+                                            menu.item(PopupMenuItem::new(format!("Open {n}")).on_click(
+                                                move |_, w, cx| on_nr_c(family, group.clone(), n.clone(), w, cx),
+                                            ))
                                         })
                                         .flex()
                                         .items_center()
@@ -1799,7 +1827,7 @@ pub fn render_explorer_sidebar(
                                         .into_any_element()
                                 }
                             };
-                            let (cursor, on_sel) = (cursor.clone(), cb_sel_conn.clone());
+                            let (cursor, on_sel, on_db) = (cursor.clone(), cb_sel_conn.clone(), cb_sel_db.clone());
                             let elsewhere = !owner.is_empty() && owner != active_id;
                             div()
                                 .id(("nav-item", ix))
@@ -1811,13 +1839,19 @@ pub fn render_explorer_sidebar(
                                 .when_some(open, |item, open| item.aria_expanded(open))
                                 .relative()
                                 .w_full()
-                                .capture_any_mouse_down(move |_, w, cx| {
+                                .capture_any_mouse_down(move |event, w, cx| {
                                     cursor.update(cx, |cursor, cx| {
                                         cursor.at = Some(row_id.clone());
                                         cx.notify();
                                     });
                                     if elsewhere {
                                         on_sel(owner.clone(), w, cx);
+                                    }
+                                    // A menu on a database does not open it, so there is nothing to show of it yet.
+                                    if let Some(database) = &database
+                                        && (leaf || event.button == MouseButton::Left)
+                                    {
+                                        on_db(database.clone(), w, cx);
                                     }
                                 })
                                 .child(body)

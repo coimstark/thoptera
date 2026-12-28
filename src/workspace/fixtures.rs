@@ -784,6 +784,7 @@ pub fn build_fixture_workspace(
         recents: vec![pg.id],
         active_connection_id,
         active_database,
+        chosen_database: None,
         sidebar_collapsed: false,
         sidebar_width: 220.0,
         tree_cursor: cx.new(crate::components::list_cursor::ListCursor::new),

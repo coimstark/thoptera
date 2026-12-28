@@ -3,21 +3,23 @@ use std::rc::Rc;
 use dbx_core::production_safety::mongo_pipeline_targets_production_database;
 use dbx_drivers::db::redis_driver::RedisCommandResult;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
+use gpui_kit::component::input::InputState;
 use gpui_kit::{App, Context, Entity, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{
-    AppServices, aggregation_write_stage, consul_delete_key, consul_get_key, consul_list_keys, consul_put_key,
-    doc_find as app_doc_find, doc_insert, doc_list_collections, mongo_aggregate, mongo_create_index, mongo_delete,
-    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics, redis_create_key,
+    AppServices, DocumentQuery, aggregation_write_stage, consul_delete_key, consul_get_key, consul_list_keys,
+    consul_put_key, doc_find as app_doc_find, doc_insert, doc_list_collections, mongo_aggregate, mongo_create_index,
+    mongo_delete, mongo_drop_index, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics, redis_create_key,
     redis_delete_key, redis_exec, redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_key_name,
     redis_key_of_name, redis_list_dbs, redis_list_push, redis_list_remove, redis_rename_key, redis_scan, redis_set_add,
-    redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog, redis_stream_add, redis_zadd, redis_zrem,
-    vector_collection_detail, vector_list_collections,
+    redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog, redis_stream_add, redis_unchanged, redis_zadd,
+    redis_zrem, vector_collection_detail, vector_list_collections,
 };
 use crate::components::confirm_destructive_sql;
 use crate::components::toast;
+use crate::features::explorer::{DATABASES, ExplorerFamily};
 use crate::features::messaging::{MessagingCallbacks, MessagingWorkbenchState, render_messaging_workbench};
 use crate::features::nosql::{
     AggregationKind, CollectionCommand, DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks,
@@ -78,6 +80,86 @@ impl ThopteraWorkspace {
         }
     }
 
+    /// Opens an entry of the tree in the workbench of its connection, which is opened if there is none.
+    pub(super) fn open_non_relational(
+        &mut self,
+        family: ExplorerFamily,
+        group: &str,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cfg) = self.active_document_connection(cx).cloned() else { return };
+        let is_it = |tab: &DocumentTab| match tab {
+            DocumentTab::Redis(redis) => family == ExplorerFamily::Redis && redis.read(cx).connection_id == cfg.id,
+            DocumentTab::Document(doc) => family == ExplorerFamily::Document && doc.read(cx).connection_id == cfg.id,
+            _ => false,
+        };
+        let front = self.tabs.get(self.active_tab).filter(|tab| is_it(tab)).map(|_| self.active_tab);
+        match front.or_else(|| self.tabs.iter().position(is_it)) {
+            Some(ix) => {
+                self.active_tab = ix;
+                self.objects_tab_active = false;
+                self.active_surface = WorkspaceSurface::Workspace;
+                self.focus_document(window, cx);
+            }
+            None if matches!(family, ExplorerFamily::Redis | ExplorerFamily::Document) => {
+                let database = self.active_database.clone().unwrap_or_default();
+                self.open_default_tab_for_connection(&cfg, &database, window, cx);
+            }
+            None => return,
+        }
+        cx.notify();
+        match self.tabs.get(self.active_tab).cloned() {
+            Some(DocumentTab::Redis(redis)) => {
+                let (mut db, mut pattern) = (redis.read(cx).selected_db, redis.read(cx).pattern.clone());
+                match name.strip_prefix("db").and_then(|number| number.parse().ok()) {
+                    Some(number) if group == KEYSPACES => db = number,
+                    _ => pattern = if name.ends_with(":*") { name } else { "*".into() },
+                }
+                redis.read(cx).pattern_input.clone().update(cx, |s, cx| s.set_value(pattern.clone(), window, cx));
+                self.reload_redis_tab(&redis, db, pattern, window, cx);
+            }
+            Some(DocumentTab::Document(doc)) if group == DATABASES => {
+                if doc.read(cx).editing {
+                    still_edited(window, cx);
+                } else if doc.read(cx).database != name {
+                    doc.update(cx, |doc, cx| doc.show_database(name.clone(), window, cx));
+                    self.active_database = Some(name);
+                    self.reload_document_collections(&doc, window, cx);
+                    self.sync_assistant_context(cx);
+                }
+            }
+            Some(DocumentTab::Document(doc)) => {
+                let st = doc.read(cx);
+                let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+                let query =
+                    DocumentQuery { collection: name, filter: text(&st.filter_input), sort: text(&st.sort_input) };
+                Self::load_documents(&doc, DocumentPage::First(query), window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Reads again what the workbenches of a connection list, and with it the tree.
+    pub(super) fn reload_workbench(&mut self, connection_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for tab in self.tabs.clone() {
+            match tab {
+                DocumentTab::Redis(redis) if redis.read(cx).connection_id == connection_id => {
+                    let (db, pattern) = (redis.read(cx).selected_db, redis.read(cx).pattern.clone());
+                    self.reload_redis_tab(&redis, db, pattern, window, cx);
+                }
+                DocumentTab::Document(doc) if doc.read(cx).connection_id == connection_id => {
+                    self.reload_document_collections(&doc, window, cx);
+                }
+                DocumentTab::Vector(vector) if vector.read(cx).connection_id == connection_id => {
+                    self.reload_vector_collections(&vector, window, cx);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn open_redis_tab(&mut self, cfg: &ConnectionConfig, window: &mut Window, cx: &mut Context<Self>) {
         let rd = cx.new(|cx| RedisWorkbenchState::new(cfg.id.clone(), cfg.read_only, window, cx));
         self.reload_redis_tab(&rd, 0, "*".into(), window, cx);
@@ -129,7 +211,7 @@ impl ThopteraWorkspace {
                                 })
                                 .collect();
                             let prefix_entries = collect_redis_prefixes(&scan.keys);
-                            let mut groups = vec![("Keyspaces".to_string(), db_entries)];
+                            let mut groups = vec![(KEYSPACES.to_string(), db_entries)];
                             if !prefix_entries.is_empty() {
                                 groups.push(("Key Prefixes".to_string(), prefix_entries));
                             }
@@ -245,6 +327,7 @@ impl ThopteraWorkspace {
                     let _ = this.update(cx, |ws, cx| {
                         let rd_c = rd.clone();
                         let this_c = this.clone();
+                        let read = rd.read(cx).selected_value.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
                             format!("Update string '{}'", redis_key_name(&key)),
@@ -256,9 +339,11 @@ impl ThopteraWorkspace {
                                 let pat = rd_c.read(cx).pattern.clone();
                                 let key_s = key.clone();
                                 let val_s = val.clone();
+                                let read = read.clone();
                                 let rt = cx.global::<DbRuntime>();
-                                let fut = rt.run(CancellationToken::new(), move |_| {
-                                    redis_set_string(state, conn_id, db, key_s, val_s, None)
+                                let fut = rt.run(CancellationToken::new(), move |_| async move {
+                                    redis_unchanged(state.clone(), conn_id.clone(), db, key_s.clone(), read).await?;
+                                    redis_set_string(state, conn_id, db, key_s, val_s, None).await
                                 });
                                 let this_in = this_c.clone();
                                 let rd_in = rd_c.clone();
@@ -290,6 +375,7 @@ impl ThopteraWorkspace {
                     let _ = this.update(cx, |ws, cx| {
                         let rd_c = rd.clone();
                         let this_c = this.clone();
+                        let read = rd.read(cx).selected_value.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
                             format!("Update JSON '{}'", redis_key_name(&key)),
@@ -301,9 +387,11 @@ impl ThopteraWorkspace {
                                 let pat = rd_c.read(cx).pattern.clone();
                                 let key_s = key.clone();
                                 let val_s = val.clone();
+                                let read = read.clone();
                                 let rt = cx.global::<DbRuntime>();
-                                let fut = rt.run(CancellationToken::new(), move |_| {
-                                    redis_json_set(state, conn_id, db, key_s, val_s, None)
+                                let fut = rt.run(CancellationToken::new(), move |_| async move {
+                                    redis_unchanged(state.clone(), conn_id.clone(), db, key_s.clone(), read).await?;
+                                    redis_json_set(state, conn_id, db, key_s, val_s, None).await
                                 });
                                 let this_in = this_c.clone();
                                 let rd_in = rd_c.clone();
@@ -799,17 +887,22 @@ impl ThopteraWorkspace {
         let exp_opt = self.explorers_by_conn.get(&cid).cloned();
         let rt = cx.global::<DbRuntime>();
         let fut = rt.run(CancellationToken::new(), move |_| doc_list_collections(state, cid, db));
-        let doc_c = doc.clone();
+        let (doc_c, database) = (doc.clone(), st.database.clone());
         cx.spawn_in(window, async move |_, cx| {
             let res = fut.await;
             doc_c.update(cx, |s, cx| {
+                if s.database != database {
+                    return; // Somebody turned to another one meanwhile.
+                }
                 match res {
                     Ok(cols) => {
                         if let Some(exp) = &exp_opt {
                             let entries: Vec<(String, String)> =
                                 cols.iter().map(|c| (c.name.clone(), String::new())).collect();
                             exp.update(cx, |e, cx| {
-                                e.set_non_relational_groups(vec![("Collections".into(), entries)], cx);
+                                let databases = e.databases.iter().map(|db| (db.name.clone(), String::new()));
+                                let databases = (DATABASES.into(), databases.collect());
+                                e.set_non_relational_groups(vec![databases, ("Collections".into(), entries)], cx);
                             });
                         }
                         s.collections = cols;
@@ -828,7 +921,12 @@ impl ThopteraWorkspace {
             cx.notify();
             s.begin_load(page).map(|load| (load, s.connection_id.clone(), s.database.clone()))
         });
-        let Some(((query, skip, cursor, request), cid, db)) = started else { return };
+        let Some(((query, skip, cursor, request), cid, db)) = started else {
+            if doc.read(cx).editing {
+                still_edited(window, cx);
+            }
+            return;
+        };
         let fut = cx
             .global::<DbRuntime>()
             .run(CancellationToken::new(), move |_| app_doc_find(state, cid, db, query, skip, cursor));
@@ -1500,6 +1598,14 @@ fn redis_reload_after_mutation<F>(
             });
         })
         .detach();
+}
+
+/// The group of the tree that lists the databases of a Redis server.
+const KEYSPACES: &str = "Keyspaces";
+
+fn still_edited(window: &mut Window, cx: &mut App) {
+    let next = Some("Save it or cancel first.".into());
+    toast(window, cx, Status::Info, "The document is still being edited", next);
 }
 
 fn collect_redis_prefixes(keys: &[dbx_drivers::db::redis_driver::RedisKeyInfo]) -> Vec<(String, String)> {

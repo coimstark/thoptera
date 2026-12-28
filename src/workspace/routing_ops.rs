@@ -6,7 +6,7 @@ use dbx_core::db::{QueryResult, TableInfo};
 use dbx_core::query::ExecuteMultiResult;
 use dbx_core::scheduled_backup::BackupSchedule;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{App, Context, Entity, PathPromptOptions, WeakEntity, Window, prelude::*};
+use gpui_kit::{App, Context, Entity, WeakEntity, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ use crate::features::objects::ObjectDetailItem;
 use crate::features::transfer::{TransferCallbacks, TransferWorkbenchState, render_transfer_view};
 use crate::persistence::Snippet;
 use crate::platform::background_backup;
+use crate::platform::files::{choose_file, choose_folder, unused_path};
 use crate::tasks::{DbRuntime, TaskKind, TaskStatus};
 
 use super::{DocumentTab, ThopteraWorkspace, WorkspaceSurface, succeeded};
@@ -884,18 +885,12 @@ impl ThopteraWorkspace {
                 let (Some(source), Some(table)) = (st.endpoint(false, cx), st.tables(cx).into_iter().next()) else {
                     return;
                 };
-                let rx = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Select export destination directory".into()),
-                });
+                let chosen = choose_folder("Select export destination directory", window, cx);
                 let handle = cx.global::<DbRuntime>().handle();
                 let tr = tr_e.clone();
                 window
                     .spawn(cx, async move |cx| {
-                        let Ok(Ok(Some(paths))) = rx.await else { return };
-                        let Some(dir) = paths.into_iter().next() else { return };
+                        let Some(dir) = chosen.await else { return };
                         let file = unused_path(&dir, &table, "csv");
                         let schema = Some(source.schema).filter(|s| !s.is_empty());
                         let task =
@@ -911,19 +906,13 @@ impl ThopteraWorkspace {
                 let (Some(target), Some(table)) = (st.endpoint(true, cx), st.tables(cx).into_iter().next()) else {
                     return;
                 };
-                let rx = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some("Select CSV / JSON / TSV / Excel file to import".into()),
-                });
+                let chosen = choose_file("Select CSV / JSON / TSV / Excel file to import", window, cx);
                 let Ok(state) = cx.global::<AppServices>().app_state() else { return };
                 let handle = cx.global::<DbRuntime>().handle();
                 let tr = tr_i.clone();
                 window
                     .spawn(cx, async move |cx| {
-                        let Ok(Ok(Some(paths))) = rx.await else { return };
-                        let Some(path) = paths.into_iter().next() else { return };
+                        let Some(path) = chosen.await else { return };
                         let plan = flatten_task(handle.spawn(plan_import(state, target, table, path)).await);
                         let _ = cx.update(|window, cx| {
                             tr.update(cx, |x, cx| match plan {
@@ -1312,16 +1301,6 @@ fn flatten_task<T>(res: Result<Result<T, String>, tokio::task::JoinError>) -> Re
     res.unwrap_or_else(|error| Err(error.to_string()))
 }
 
-/// A path in `dir` that does not exist yet, so an export never replaces a file.
-fn unused_path(dir: &Path, stem: &str, extension: &str) -> PathBuf {
-    let stem = stem.replace(['/', '\\', ':'], "_");
-    let numbered = (2..).map(|n| dir.join(format!("{stem} {n}.{extension}")));
-    std::iter::once(dir.join(format!("{stem}.{extension}")))
-        .chain(numbered)
-        .find(|path| !path.exists())
-        .expect("an unused file name exists")
-}
-
 /// Lets the user pick a file, names what it will change, and runs `then` once confirmed.
 fn pick_file_for_write(
     target: &ConnectionConfig,
@@ -1336,17 +1315,11 @@ fn pick_file_for_write(
         toast(window, cx, Status::Warning, "Nothing was changed", Some(detail.into()));
         return;
     }
-    let rx = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(prompt.into()),
-    });
+    let chosen = choose_file(prompt, window, cx);
     let place = if target.is_production { format!("{} (production)", target.name) } else { target.name.clone() };
     window
         .spawn(cx, async move |cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
+            let Some(path) = chosen.await else { return };
             let _ = cx.update(|window, cx| {
                 let summary = format!("File: {}\nConnection: {place}\n\nThis changes the database.", path.display());
                 confirm_destructive_sql(window, cx, title, summary, "Continue", move |window, cx| {

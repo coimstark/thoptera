@@ -1,4 +1,5 @@
 pub mod background_backup;
+pub mod files;
 
 use gpui_kit::{
     App, Bounds, Menu, MenuItem, Size, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,

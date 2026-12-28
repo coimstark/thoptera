@@ -21,6 +21,7 @@ use prism_ui::prelude::*;
 use prism_visual::{Scene, TextFact};
 use thoptera_desktop::assets::ThopteraAssets;
 use thoptera_desktop::commands::register_keybindings;
+use thoptera_desktop::platform::files::FileAnswers;
 use thoptera_desktop::workspace::ThopteraWorkspace;
 
 /// Longer than anything takes, on a computer of the CI too. Nothing waits this long unless it fails.
@@ -195,10 +196,15 @@ impl Screen {
         self.frame().iter().map(|fact| fact.text.to_string()).collect()
     }
 
-    /// How often a text is on the screen in a part of it.
+    /// What is written in a part of the screen, line by line.
+    pub fn texts_at(&mut self, place: impl Fn(Point<Pixels>) -> bool) -> Vec<String> {
+        let mut facts: Vec<_> = self.frame().into_iter().filter(|fact| place(fact.bounds.center())).collect();
+        facts.sort_by_key(|fact| (f32::from(fact.bounds.center().y) as i32, f32::from(fact.bounds.left()) as i32));
+        facts.into_iter().map(|fact| fact.text.to_string()).collect()
+    }
+
     pub fn count_at(&mut self, text: &str, place: impl Fn(Point<Pixels>) -> bool) -> usize {
-        let facts = self.frame();
-        facts.iter().filter(|fact| fact.text.as_ref() == text && place(fact.bounds.center())).count()
+        self.texts_at(place).iter().filter(|seen| *seen == text).count()
     }
 
     pub fn sees(&mut self, text: &str) -> bool {
@@ -468,6 +474,13 @@ impl Screen {
     }
 
     // Pictures.
+
+    /// What the next dialog of the system for files answers. `None` closes it.
+    pub fn answer_dialog(&mut self, answer: Option<&std::path::Path>) {
+        note(format!("the file dialog will answer {answer:?}"));
+        let answer = answer.map(PathBuf::from);
+        self.cx.update(|cx| cx.default_global::<FileAnswers>().0.push_back(answer));
+    }
 
     pub fn save(&mut self, file: &std::path::Path) -> bool {
         // Icons are decoded in the background after the first frame that asks for them.

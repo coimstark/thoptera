@@ -982,8 +982,19 @@ fn render_redis_value_detail(
                         )))
                         .child(Button::new("rd-ttl-set", "Set TTL").outline().small().disabled(st.read_only).on_click(
                             move |_, window, cx| {
-                                let secs = ttl_inp.read(cx).value().trim().parse::<i64>().unwrap_or(-1);
-                                on_ttl(current_db, key_ttl.clone(), secs, window, cx);
+                                // -1 is Redis' own word for no time limit. Zero would delete the key.
+                                match ttl_inp.read(cx).value().trim().parse::<i64>() {
+                                    Ok(secs) if secs > 0 || secs == -1 => {
+                                        on_ttl(current_db, key_ttl.clone(), secs, window, cx)
+                                    }
+                                    _ => toast(
+                                        window,
+                                        cx,
+                                        Status::Warning,
+                                        "Enter the TTL in whole seconds, 1 or more",
+                                        Some("-1 keeps the key without a time limit.".into()),
+                                    ),
+                                }
                             },
                         ))
                         .when(val.ttl >= 0, |d| {
@@ -1030,6 +1041,7 @@ fn render_redis_value_detail(
                 let on_save = callbacks.on_save_string.clone();
                 let k_save = key_owned.clone();
                 let rd_copy = st.value_editor.clone();
+                let truncated = *truncated;
 
                 div()
                     .flex_1()
@@ -1038,9 +1050,9 @@ fn render_redis_value_detail(
                     .flex_col()
                     .p(px(space.md))
                     .gap(px(space.sm))
-                    .when(*truncated, |d| {
+                    .when(truncated, |d| {
                         let msg = format!(
-                            "Showing preview of {} value.",
+                            "Showing the beginning of a value of {}. It cannot be saved from here, because the rest would be lost.",
                             total_bytes.map(|b| format!("{b} B")).unwrap_or_else(|| "large".into())
                         );
                         d.child(Banner::new(Status::Warning, msg))
@@ -1102,7 +1114,7 @@ fn render_redis_value_detail(
                                         Button::new("rd-save-str", "Save Value")
                                             .primary()
                                             .small()
-                                            .disabled(st.read_only)
+                                            .disabled(st.read_only || truncated)
                                             .on_click(move |_, window, cx| {
                                                 let txt = ed.read(cx).value().to_string();
                                                 on_save(current_db, k_save.clone(), txt, window, cx);
@@ -1110,7 +1122,7 @@ fn render_redis_value_detail(
                                     ),
                             ),
                     )
-                    .child(div().flex_1().min_h_0().child(CodeEditor::new(&st.value_editor).readonly(st.read_only)))
+                    .child(div().flex_1().min_h_0().child(CodeEditor::new(&st.value_editor).readonly(st.read_only || truncated)))
                     .into_any_element()
             }
         }
@@ -1380,10 +1392,13 @@ fn render_redis_value_detail(
                                 cx,
                             )))
                             .child(Button::new("rd-zadd", "ZADD").primary().small().on_click(move |_, window, cx| {
-                                let score = zs.read(cx).value().trim().parse::<f64>().unwrap_or(0.0);
+                                let score =
+                                    zs.read(cx).value().trim().parse::<f64>().ok().filter(|score| !score.is_nan());
                                 let member = zm.read(cx).value().trim().to_string();
-                                if !member.is_empty() {
-                                    on_zadd(current_db, k_add.clone(), (score, member), window, cx);
+                                match score {
+                                    _ if member.is_empty() => {}
+                                    Some(score) => on_zadd(current_db, k_add.clone(), (score, member), window, cx),
+                                    None => toast(window, cx, Status::Warning, "The score must be a number", None),
                                 }
                             })),
                     )

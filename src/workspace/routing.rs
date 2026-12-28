@@ -6,19 +6,20 @@ use dbx_core::history::HistoryEntry;
 use dbx_core::mcp_access::McpConfirmPolicy;
 use dbx_sql::sql_risk::{SqlRisk, classify_sql_risk_for_database, is_dangerous_sql_for_database};
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{Context, Entity, EntityId, Focusable as _, PathPromptOptions, Window, prelude::*};
+use gpui_kit::{Context, Entity, EntityId, Focusable as _, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::app::{
     AppServices, DocsExportFormat, TablePageQuery, append_query_history, apply_grid_save, begin_manual_tx,
-    commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection, count_table_rows,
-    delete_connection, deploy_schema_diff, execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs,
-    failed_statement, fetch_table_page, first_schema, get_all_columns, get_columns, get_table_ddl, list_foreign_keys,
-    list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
-    load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
-    rolled_back_notice, save_connection, save_session, start_backup_worker, test_connection, unlock_connection_writes,
+    build_table_page_sql, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
+    count_table_rows, databases_of, delete_connection, deploy_schema_diff, execute_in_manual_tx, execute_multi_sql,
+    explain_sql, export_database_docs, failed_statement, fetch_table_page, first_schema, get_all_columns, get_columns,
+    get_table_ddl, list_foreign_keys, list_foreign_keys_for_database, list_functions, list_schemas, list_tables,
+    load_builder_catalog, load_connections, load_query_history, load_saved_sql, load_session, load_table_structure,
+    needs_password, rollback_manual_tx, rolled_back_notice, save_connection, save_session, start_backup_worker,
+    test_connection, unlock_connection_writes,
 };
 use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
@@ -30,10 +31,12 @@ use crate::features::query::QueryTabState;
 use crate::features::query::completion::changes_structure;
 use crate::features::schema::{DataCompareState, SchemaDiffState, TableStructureState};
 use crate::persistence::{SafetyPreferences, SavedTab, WorkspaceSession};
+use crate::platform::files::{choose_folder, unused_path};
 use crate::tasks::{DbRuntime, TaskKind, TaskStatus};
 use crate::theme::ThemePreference;
 
 use super::fixtures::empty_query_result;
+use super::routing_multi_model::{CapabilityWorkbench, workbench_kind_for_db};
 use super::{DocumentTab, RightDockMode, ThopteraWorkspace, WorkspaceSurface, in_own_window, succeeded};
 use crate::features::schema::unread_parts;
 
@@ -528,6 +531,7 @@ impl ThopteraWorkspace {
                                 }
                             }
                         }
+                        ws.load_restored(window, cx);
                         ws.refresh_explorer_library(&cfg.id, window, cx);
                         ws.sync_assistant_context(cx);
                         ws.persist_session(cx);
@@ -699,6 +703,43 @@ impl ThopteraWorkspace {
         .detach();
     }
 
+    /// Reads again what the tree shows of the active connection: its databases, and what is open in them.
+    pub(super) fn refresh_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cfg) = self.active_document_connection(cx).cloned() else { return };
+        if !self.connected_ids.contains(&cfg.id) {
+            return;
+        }
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let config = cfg.clone();
+        let fut = cx
+            .global::<DbRuntime>()
+            .run(CancellationToken::new(), move |_| async move { databases_of(&state, &config).await });
+        let front = self.active_document_database(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(databases) = succeeded(fut.await, "The databases could not be read", cx) else { return };
+            let _ = in_own_window(&this, cx, |ws, window, cx| {
+                let exp = ws.explorer_for_connection(&cfg, window, cx);
+                let there = |name: &String| databases.iter().any(|db| db.name == *name);
+                let mut open: Vec<String> = exp.read(cx).schemas_by_db.keys().filter(|db| there(db)).cloned().collect();
+                open.extend(front.filter(|db| there(db) && !open.contains(db)));
+                exp.update(cx, |exp, cx| {
+                    exp.schemas_by_db.retain(|db, _| open.contains(db));
+                    exp.tables_by_scope.retain(|(db, _), _| open.contains(db));
+                    exp.set_databases(databases.clone(), cx);
+                });
+                match workbench_kind_for_db(cfg.db_type) {
+                    CapabilityWorkbench::Sql => {
+                        for database in open {
+                            ws.fetch_schemas_for_connection(cfg.id.clone(), database, window, cx);
+                        }
+                    }
+                    _ => ws.reload_workbench(&cfg.id, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn fetch_schemas(&mut self, database: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(cfg) = self.active_document_connection(cx).cloned() {
             self.fetch_schemas_for_connection(cfg.id, database, window, cx);
@@ -723,11 +764,22 @@ impl ThopteraWorkspace {
                 let cfg = ws.connections.iter().find(|c| c.id == conn_id);
                 let first_schema = first_schema(cfg, &schemas).cloned().unwrap_or_default();
                 let exp = ws.explorers_by_conn.get(&conn_id).cloned().unwrap_or_else(|| ws.explorer.clone());
+                // Those that were read before are read again. Where they are gone, so are their tables.
+                let mut wanted = vec![first_schema];
                 exp.update(cx, |exp, cx| {
+                    exp.tables_by_scope.retain(|(db, schema), _| {
+                        let known = *db == database && !wanted.contains(schema);
+                        if known && schemas.contains(schema) {
+                            wanted.push(schema.clone());
+                        }
+                        !known || schemas.contains(schema)
+                    });
                     exp.set_schemas(database.clone(), schemas, cx);
                 });
                 ws.reload_completion(&conn_id, window, cx);
-                ws.fetch_tables_for_connection(conn_id, database, first_schema, window, cx);
+                for schema in wanted {
+                    ws.fetch_tables_for_connection(conn_id.clone(), database.clone(), schema, window, cx);
+                }
             });
         })
         .detach();
@@ -1240,13 +1292,26 @@ impl ThopteraWorkspace {
     }
 
     /// The keyboard goes with the tab: whoever chooses a query wants to write in it.
-    pub fn focus_document(&self, window: &mut Window, cx: &mut App) {
+    pub fn focus_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_restored(window, cx);
         match self.tabs.get(self.active_tab).filter(|_| !self.objects_tab_active) {
             Some(DocumentTab::Query(query)) => {
                 query.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
             }
             Some(DocumentTab::DataGrid(grid)) => grid.read(cx).table_state.focus_handle(cx).focus(window, cx),
             _ => self.focus_handle.focus(window, cx),
+        }
+    }
+
+    /// Reads the rows of a table of the last session when it is in front and its connection is open.
+    fn load_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for ix in [(!self.objects_tab_active).then_some(self.active_tab), self.split_tab].into_iter().flatten() {
+            if let Some(DocumentTab::DataGrid(grid)) = self.tabs.get(ix).cloned() {
+                let state = grid.read(cx);
+                if state.restored && self.connected_ids.contains(&state.connection_id) {
+                    self.reload_grid(&grid, window, cx);
+                }
+            }
         }
     }
 
@@ -1259,7 +1324,11 @@ impl ThopteraWorkspace {
         let cfg = self.active_document_connection(cx).cloned();
         let db_type = cfg.as_ref().map(|c| c.db_type).unwrap_or(DatabaseType::Postgres);
         let conn_id = cfg.as_ref().map(|c| c.id.clone()).unwrap_or_default();
-        let db = self.active_document_database(cx).unwrap_or_default();
+        let db = match &initial_sql {
+            None => self.database_for_query(cx),
+            Some(_) => self.active_document_database(cx), // It was written for what is in front.
+        };
+        let db = db.unwrap_or_default();
         if conn_id.is_empty() {
             let title = self.new_query_title("", cx);
             let sql = initial_sql.unwrap_or_else(|| sample_sql(db_type));
@@ -1273,6 +1342,28 @@ impl ThopteraWorkspace {
             return Some(q);
         }
         self.open_new_query_tab_for_connection(conn_id, db, initial_sql, window, cx)
+    }
+
+    /// A query that reads the first rows of a table, in the words of its server.
+    pub fn open_query_on_table(
+        &mut self,
+        database: String,
+        schema: String,
+        table: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cfg) = self.active_document_connection(cx).cloned() else { return };
+        let page = TablePageQuery {
+            db_type: Some(cfg.db_type),
+            driver_profile: cfg.driver_profile,
+            database: database.clone(),
+            schema,
+            table,
+            limit: 100,
+            ..Default::default()
+        };
+        self.open_new_query_tab_for_connection(cfg.id, database, Some(build_table_page_sql(&page)), window, cx);
     }
 
     pub fn open_new_query_tab_for_connection(
@@ -2243,20 +2334,12 @@ impl ThopteraWorkspace {
             DocsExportFormat::Dbml => "dbml",
             DocsExportFormat::Markdown => "md",
         };
-        let suggested = format!("{database}-docs.{ext}");
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Select destination directory for database docs".into()),
-        });
+        let chosen = choose_folder("Select destination directory for database docs", window, cx);
         let rt = cx.global::<DbRuntime>();
         let handle = rt.handle();
         cx.spawn_in(window, async move |_, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let out_path = dir.join(suggested);
+            if let Some(dir) = chosen.await {
+                let out_path = unused_path(&dir, &format!("{database}-docs"), ext);
                 let schema_opt = (!schema.is_empty()).then_some(schema);
                 let res = handle
                     .spawn(export_database_docs(state, conn_id, database, schema_opt, out_path.clone(), format))

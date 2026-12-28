@@ -8,10 +8,20 @@
 mod completion;
 #[path = "behavior/connections.rs"]
 mod connections;
+#[path = "support/container.rs"]
+mod container;
 #[path = "behavior/days.rs"]
 mod days;
+#[path = "behavior/engines.rs"]
+mod engines;
+#[path = "behavior/files.rs"]
+mod files;
 #[path = "behavior/keyboard.rs"]
 mod keyboard;
+#[path = "support/mongodb.rs"]
+mod mongodb;
+#[path = "support/mysql.rs"]
+mod mysql;
 #[path = "support/postgres.rs"]
 mod postgres;
 #[path = "behavior/queries.rs"]
@@ -26,6 +36,8 @@ mod rentals;
 mod screen;
 #[path = "behavior/servers.rs"]
 mod servers;
+#[path = "behavior/sessions.rs"]
+mod sessions;
 #[path = "behavior/shop.rs"]
 mod shop;
 #[path = "behavior/tables.rs"]
@@ -55,10 +67,13 @@ fn scenarios() -> Vec<Scenario> {
         connections::SCENARIOS,
         completion::SCENARIOS,
         days::SCENARIOS,
+        engines::SCENARIOS,
+        files::SCENARIOS,
         keyboard::SCENARIOS,
         queries::SCENARIOS,
         rentals::SCENARIOS,
         servers::SCENARIOS,
+        sessions::SCENARIOS,
         tables::SCENARIOS,
         tools::SCENARIOS,
         workspace::SCENARIOS,
@@ -81,8 +96,13 @@ pub struct Random(u64);
 
 impl Random {
     pub fn seeded() -> Self {
+        Self::branch(0)
+    }
+
+    /// Another order for each branch of the same seed.
+    pub fn branch(branch: u64) -> Self {
         SEEDED.set(true);
-        Self(seed())
+        Self(seed() ^ branch.rotate_left(32))
     }
 
     pub fn below(&mut self, end: usize) -> usize {

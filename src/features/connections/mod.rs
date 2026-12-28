@@ -19,9 +19,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::select::{SearchableVec, SelectItem, SelectState};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Entity, InteractiveElement as _, ParentElement as _, PathPromptOptions,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, ClickEvent, Context, Entity, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 use uuid::Uuid;
@@ -29,6 +28,7 @@ use uuid::Uuid;
 use crate::app::{default_connection_config, has_secret_params, url_encoded, with_url_password, without_url_password};
 use crate::components::{ProviderIcon, env_badge};
 use crate::persistence::ConnectionGroupEntry;
+use crate::platform::files::choose_file;
 use crate::theme::{ConnectionEnv, NavicatPalette};
 
 #[derive(Clone, Debug)]
@@ -1930,18 +1930,11 @@ fn file_path_field(
         .child(div().flex_1().min_w_0().child(control_sized(Input::new(input), ControlSize::Small, cx)))
         .child(Button::new(id, "Browse…").outline().small().icon(IconName::FolderOpen).on_click(
             move |_, window, cx| {
-                let rx = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some(prompt_msg.into()),
-                });
+                let chosen = choose_file(prompt_msg, window, cx);
                 let target = target_input.clone();
                 window
                     .spawn(cx, async move |cx| {
-                        if let Ok(Ok(Some(paths))) = rx.await
-                            && let Some(path) = paths.into_iter().next()
-                        {
+                        if let Some(path) = chosen.await {
                             let path_str = path.to_string_lossy().to_string();
                             let _ = cx.update(|window, cx| {
                                 target.update(cx, |inp, cx| inp.set_value(path_str, window, cx));
