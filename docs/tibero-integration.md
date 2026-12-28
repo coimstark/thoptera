@@ -14,6 +14,10 @@ The last two are options from before the built-in client. They stay until it has
 
 TLS follows the SSL tab. The certificate is checked, with a CA file if one is given, unless "Encrypt only" is chosen. The vendor's library takes TLS from a DSN file with `PROTOCOL=TCPS` instead, and an external driver refuses the setting, so that no connection is unencrypted by mistake.
 
+### Database and schemas
+
+The server accepts only its own `DB_NAME`, so a connection reaches the one database it was set up with. A schema is a user of that database. The tree shows the configured database with its schemas, all of them share one pool, and the name of a schema never replaces the database, as with Oracle. A statement that belongs to a schema runs after `ALTER SESSION SET CURRENT_SCHEMA`, and a connection that was changed this way is set back before it serves another schema. An external driver has no such step: names without a schema belong to the login there.
+
 ### External driver
 
 `dbx-tibero-driver` speaks DBX's external-driver protocol, version 2, on standard input and output (`src/driver.rs`; the other side is `src/external.rs`). Install it with `cargo install --git https://github.com/coimstark/dbx --branch thoptera --locked dbx-driver-tibero`.

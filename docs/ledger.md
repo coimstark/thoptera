@@ -107,6 +107,10 @@ The durable state of the takeover. Update it when something is finished, decided
 | Changing a connection that has a saved password kept the old settings, because the form was saved on top of the list entry, which has no secrets (never released) | **Every change was lost without a message**, turning "Save password" off included. Found by operating the packaged 0.1.1 candidate; that candidate was discarded |
 | The password in the URL of a MongoDB connection was shown in clear in the properties, and changes to it were ignored | A password could be read over the shoulder, and a new one was not used |
 | A password among the URL parameters was stored with "Save password" off | A secret was kept against the choice of the user |
+| On Tibero, every user was listed as a database, and opening one replaced the configured database (DBX) | **Tables did not load from the tree in 0.1.2:** the server refuses the name of a schema as `DB_NAME`. The live checks had used the schema of the login with the configured database, and never opened a schema from the tree |
+| The list of Tibero schemas was always empty (DBX) | The comparison and the query builder found no schema |
+| Statements on Tibero ignored the schema they belong to (DBX) | Names without a schema belonged to the login, also in manual transactions and plans |
+| Table definitions on Tibero used the reserved word `DDL` as a column name, and the list of triggers read a column that Tibero does not have (DBX) | Definitions, triggers and the comparison of schemas ended in an error |
 
 ## Evidence
 
@@ -296,9 +300,23 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 | Showing and removing a password, turning "Save Password" off | Live verified. Copying is automatically tested only, because it would overwrite the owner's clipboard |
 | [0.1.2](https://github.com/coimstark/thoptera/releases/tag/v0.1.2) | Published by the promotion job, run 52150086864, in 76 s and without compiling. The digests of all 10 files equal those that were tested. 0.1.0 and 0.1.1 are unchanged |
 
+### 0.1.3, 2026-12-28
+
+Tibero: database and schemas. All live checks were read-only, on the authorized instance.
+
+| Check | Result |
+|---|---|
+| The cause | Live verified: the server refuses the name of a schema as `DB_NAME`, with the reported error |
+| Engine `e28039b48`, built-in client | Live verified: the configured database is the only one listed; queries, streams and transactions run in three other schemas; 16 statements at the same time keep their schemas; a lost connection is replaced; definitions of 12 kinds of objects; triggers with their text. 14 unit tests passed. The filtered tests of `dbx-core` passed at `80c69c7d6` |
+| Application, `tibero_from_a_saved_connection` | Live verified: 8 of 8 tables in 4 schemas with columns and a page; queries, manual transactions, query builder, comparison of a schema with itself; reconnection after a cut |
+| CI on `36734cf7a`, run 52157120057 | Passed on all three systems |
+| Candidate, run 52157120330 | Five packages built and started. The disk image for Intel failed once without a message while it was written, most likely in `hdiutil`, and was repeated in the same run |
+| The Apple silicon package on a separate profile | Live verified: connects with the saved password and without a question; shows the configured database with its schemas; opens two schemas, a table with its structure, indexes and definition; runs a query; reconnects after a cut; loads a restored table tab after a restart |
+| [0.1.3](https://github.com/coimstark/thoptera/releases/tag/v0.1.3) | Published by the promotion job, run 52239664266, in 67 s and without compiling. The digests of all 10 files equal those that were tested |
+
 ## Not verified
 
-- **Tibero:** writes, commits and grid edits; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
+- **Tibero:** writes, commits and grid edits; a transfer from or into it; the external driver since 0.1.3, which still uses the schema of the login; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
 - **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
@@ -313,13 +331,13 @@ Kept in our branch: column mapping in transfers (another contributor has claimed
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of 0.1.2
+## State of 0.1.3
 
-What is open, sorted on 2026-12-27.
+What is open, sorted on 2026-12-28.
 
 | Class | Items |
 |---|---|
-| Defects that block a release | None known. 0.1.2 is published |
+| Defects that block a release | None known. 0.1.3 is published |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
 | Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to) |
@@ -327,7 +345,7 @@ What is open, sorted on 2026-12-27.
 
 ## Next work
 
-1. Watch the first reports about 0.1.2.
+1. Watch the first reports about 0.1.3.
 2. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows. The vendor's library and the external driver can go once writing is proven.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
