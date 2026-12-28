@@ -1246,6 +1246,17 @@ impl DataGridViewState {
         }
     }
 
+    /// Arrow keys go from cell to cell, not from column to column, once there is a cell to start from.
+    pub fn select_first_cell(&mut self, cx: &mut Context<Self>) {
+        self.table_state.update(cx, |table, cx| {
+            if table.selected_cell().is_none() && table.selected_row().is_none() && !table.delegate().rows.is_empty() {
+                // The first column can have the numbers of the rows.
+                let first = usize::from(table.delegate().data_col_ix(0).is_none());
+                table.set_selected_cell(0, first, cx);
+            }
+        });
+    }
+
     /// The cell the keyboard acts on: the selected one, or the first of the selected row.
     fn keyboard_cell(&self, cx: &App) -> Option<CellCoord> {
         let table = self.table_state.read(cx);
@@ -1333,6 +1344,16 @@ impl DataGridViewState {
             let cell = table.selected_cell().and_then(|(row, col)| Some((row, del.data_col_ix(col)?)));
             if let Some((row, col)) = cell.filter(|_| del.editing.is_none()) {
                 self.open_cell_menu(row, col, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if matches!(key.key.as_str(), "enter" | "f2") && !key.modifiers.modified() {
+            let table = self.table_state.read(cx);
+            let del = table.delegate();
+            let cell = table.selected_cell().and_then(|(row, col)| Some((row, del.data_col_ix(col)?)));
+            if let Some((row, col)) = cell.filter(|_| del.editing.is_none()) {
+                self.begin_cell_edit(row, col, window, cx);
                 cx.stop_propagation();
             }
             return;

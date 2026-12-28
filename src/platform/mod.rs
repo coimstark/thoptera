@@ -7,10 +7,10 @@ use gpui_kit::{
 use prism_ui::prelude::ActivePrism as _;
 
 use crate::commands::{
-    CancelQuery, CloseTab, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout, OpenAdministration,
-    OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare, OpenErDiagram,
-    OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab, Quit,
-    RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
+    CancelQuery, CloseTab, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout,
+    OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare,
+    OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab,
+    Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
     ToggleSplitPane,
 };
 
@@ -75,6 +75,7 @@ fn application_menus() -> Vec<Menu> {
             MenuItem::action("Quick Open…", OpenQuickOpen),
             MenuItem::action("Command Palette…", OpenCommandPalette),
             MenuItem::separator(),
+            MenuItem::action("Go to Navigation Pane", FocusNavigation),
             MenuItem::action("Toggle Navigation Pane", ToggleSidebar),
             MenuItem::action("Toggle Information Pane", ToggleInspector),
             MenuItem::action("Toggle AI Assistant", ToggleAssistant),

@@ -785,6 +785,8 @@ pub fn build_fixture_workspace(
         active_database,
         sidebar_collapsed: false,
         sidebar_width: 220.0,
+        tree_cursor: cx.new(crate::components::list_cursor::ListCursor::new),
+        objects_cursor: cx.new(crate::components::list_cursor::ListCursor::new),
         tabs,
         active_tab,
         split_tab: None,

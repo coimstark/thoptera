@@ -1,9 +1,12 @@
+use gpui_kit::component::Theme;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::{App, Role, TestSupportExt as _, Window, div};
+use gpui_kit::{App, Pixels, Role, TestSupportExt as _, Window, div, px};
 use prism_ui::prelude::*;
 
-/// A message in the corner of the window. It looks like PRISM's, but a screen reader can read it too.
+const BESIDE_THE_LAST_BUTTONS: Pixels = px(110.);
+
+/// A message at the top of the window. It looks like PRISM's, but a screen reader can read it too.
 pub fn toast(
     window: &mut Window,
     cx: &mut App,
@@ -35,5 +38,11 @@ pub fn toast(
             .children(message.clone().map(|message| div().child(message)))
             .into_any_element()
     });
+    // The right of the toolbar is the only place where nobody has anything to press.
+    if Theme::global(cx).notification.margins.right != BESIDE_THE_LAST_BUTTONS {
+        let margins = &mut Theme::global_mut(cx).notification.margins;
+        margins.top = px(30.);
+        margins.right = BESIDE_THE_LAST_BUTTONS;
+    }
     window.push_notification(note, cx);
 }

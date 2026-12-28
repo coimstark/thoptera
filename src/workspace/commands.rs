@@ -3,10 +3,10 @@ use gpui_kit::{Action, Context, Window};
 use prism_ui::prelude::*;
 
 use crate::commands::{
-    CancelQuery, ExplainQuery, FormatSql, NewConnection, NewQueryTab, OpenAbout, OpenAdministration, OpenAssistant,
-    OpenBackup, OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenSchemaDiff,
-    OpenSettings, OpenTransfer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector,
-    ToggleSidebar, ToggleSplitPane,
+    CancelQuery, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, OpenAbout, OpenAdministration,
+    OpenAssistant, OpenBackup, OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins,
+    OpenSchemaDiff, OpenSettings, OpenTransfer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
+    ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 use crate::features::explorer::ExplorerNode;
 
@@ -23,6 +23,7 @@ impl ThopteraWorkspace {
                     ("New SQL Query Tab", "New Query", IconName::FileCode, Box::new(NewQueryTab)),
                     ("Connection Center", "Connection Manager", IconName::Server, Box::new(OpenConnectionCenter)),
                     ("New Connection", "", IconName::Plus, Box::new(NewConnection)),
+                    ("Go to Navigation Pane", "Explorer Tree", IconName::PanelLeft, Box::new(FocusNavigation)),
                     ("Toggle Explorer Sidebar", "Navigation Pane", IconName::PanelLeft, Box::new(ToggleSidebar)),
                     ("Toggle Split Pane", "", IconName::LayoutDashboard, Box::new(ToggleSplitPane)),
                     (

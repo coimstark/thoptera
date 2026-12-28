@@ -10,13 +10,15 @@ use dbx_types::models::connection::ConnectionConfig;
 use dbx_types::models::connection::DatabaseType;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, Entity, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Entity, InteractiveElement as _, KeyDownEvent, MouseButton, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use prism_ui::prelude::*;
 
+use crate::components::list_cursor::{ListCursor, opens, put_cursor, step};
 use crate::components::toolbar::ClickCb;
 use crate::components::{NavIcon, NavIconKind, ToolbarCategory, disabled_dim};
 use crate::features::explorer::{DraggedTables, ExplorerFamily, ExplorerState};
@@ -57,6 +59,11 @@ impl ObjectKey {
     pub fn of(item: &ObjectDetailItem) -> Self {
         let arguments = (item.icon == NavIconKind::ObjFunction).then(|| item.comment.clone());
         Self { schema: item.schema.clone(), name: item.name.clone(), arguments }
+    }
+
+    /// The key of its row. A tab cannot be in a name that was typed.
+    fn row(&self) -> String {
+        format!("{}\t{}\t{}", self.schema, self.name, self.arguments.as_deref().unwrap_or_default())
     }
 
     pub fn find(&self, items: &[ObjectDetailItem]) -> Option<usize> {
@@ -115,6 +122,7 @@ pub struct ObjectsBrowserProps<'a> {
     pub connected: bool,
     pub active_database: Option<&'a str>,
     pub explorer: &'a Entity<ExplorerState>,
+    pub cursor: &'a Entity<ListCursor>,
     pub category: ToolbarCategory,
     pub view_mode: ObjectsViewMode,
     pub selected: &'a [ObjectKey],
@@ -837,17 +845,9 @@ pub fn render_objects_browser(
                 Text::caption("Comment / Detail").weight(prism_ui::tokens::Weight::MEDIUM).tone(Tone::Secondary),
             ));
 
-    let mut list = div()
-        .id("navicat-objects-detail-list")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .flex()
-        .flex_col()
-        .bg(pal.content_bg.hsla());
+    let mut list = div().id("navicat-objects-detail-list").flex_1().min_h_0().bg(pal.content_bg.hsla());
 
     if items.is_empty() {
-        let _ = window;
         let explorer = props.explorer.read(cx);
         let in_database = |db: &String| props.active_database.is_none_or(|active| active == db);
         let loaded = match props.category {
@@ -876,11 +876,40 @@ pub fn render_objects_browser(
         for item in selected_items.iter() {
             Rc::make_mut(selected_in.entry(item.schema.clone()).or_default()).push(item.name.clone());
         }
-        for (ix, item) in items.into_iter().enumerate() {
+        let source = source.map(|(connection, database)| (connection.id.clone(), database.to_owned()));
+        let items = Rc::new(items);
+        let on_key = {
+            let (items, order, selection) = (items.clone(), order.clone(), selection.clone());
+            let (cursor, on_select, on_open) =
+                (props.cursor.clone(), cb.on_select_objects.clone(), cb.on_open_object.clone());
+            move |event: &KeyDownEvent, w: &mut Window, cx: &mut App| {
+                let at = cursor.read(cx).at.clone();
+                let at = order.iter().position(|key| Some(key.row()) == at && selection.contains(key));
+                let at = at.or_else(|| order.iter().position(|key| selection.first() == Some(key)));
+                if let Some(ix) = step(event, at, items.len()) {
+                    cx.stop_propagation();
+                    let how = if event.keystroke.modifiers.shift { Pick::Range } else { Pick::Only };
+                    put_cursor(&cursor, ix, &order[ix].row(), cx);
+                    on_select(how.apply(&selection, &order, &order[ix]), w, cx);
+                } else if let Some(ix) = at.filter(|_| opens(event)) {
+                    cx.stop_propagation();
+                    on_open(items[ix].clone(), w, cx);
+                }
+            }
+        };
+        let (focus, scroll) = {
+            let cursor = props.cursor.read(cx);
+            (cursor.focus.clone(), cursor.scroll.clone())
+        };
+        let (cursor, on_select, on_open_object, menu) =
+            (props.cursor.clone(), cb.on_select_objects.clone(), cb.on_open_object.clone(), Rc::new(cb.menu()));
+        let focused = focus.is_focused(window);
+        let row = move |ix: usize, item: ObjectDetailItem| {
+            let row_cursor = cursor.clone();
             let is_sel = is_selected[ix];
-            let dragged = source.map(|(connection, database)| DraggedTables {
-                connection_id: connection.id.clone(),
-                database: database.into(),
+            let dragged = source.as_ref().map(|(connection, database)| DraggedTables {
+                connection_id: connection.clone(),
+                database: database.clone(),
                 schema: item.schema.clone(),
                 tables: selected_in
                     .get(&item.schema)
@@ -899,76 +928,95 @@ pub fn render_objects_browser(
             let fg_secondary = if is_sel { pal.object_row_selected_fg.with_alpha(0.88) } else { c.text_secondary };
 
             let it_open = item.clone();
-            let on_sel = cb.on_select_objects.clone();
+            let on_sel = on_select.clone();
             let (order, selection) = (order.clone(), selection.clone());
-            let on_open = cb.on_open_object.clone();
+            let on_open = on_open_object.clone();
             // A right-click inside the selection is about all of it, elsewhere about that row alone.
             let menu_items = if is_sel { selected_items.clone() } else { Rc::new(vec![item.clone()]) };
-            let menu_cb = cb.menu();
-            let (key_right, on_right) = (order[ix].clone(), cb.on_select_objects.clone());
+            let menu_cb = menu.clone();
+            let (key_right, on_right) = (order[ix].clone(), on_select.clone());
 
-            list = list.child(
-                div()
-                    .id(("navicat-obj-row", ix))
-                    .cursor_pointer()
-                    .w_full()
-                    .h(px(23.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .bg(row_bg.hsla())
-                    .when(!is_sel, |d| d.hover(move |s| s.bg(pal.hover_bg.with_alpha(0.55).hsla())))
-                    .debug_selector(|| format!("object-{}", item.name))
-                    .when_some(dragged, |d, dragged| {
-                        d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-                    })
-                    .on_click(move |ev, w, cx| {
-                        let how = Pick::of(ev.modifiers(), cx);
-                        on_sel(how.apply(&selection, &order, &order[ix]), w, cx);
-                        if ev.click_count() == 2 && how == Pick::Only {
-                            on_open(it_open.clone(), w, cx);
-                        }
-                    })
-                    .child(
-                        div()
-                            .w(px(280.0))
-                            .pr(px(8.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .min_w_0()
-                            .child(NavIcon::new(item.icon).size(14.0))
-                            .child(audited_text(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(if is_sel {
-                                        gpui_kit::FontWeight::MEDIUM
-                                    } else {
-                                        gpui_kit::FontWeight::NORMAL
-                                    })
-                                    .text_color(fg_primary.hsla())
-                                    .truncate(),
-                                item.name,
-                            )),
-                    )
-                    .child(div().w(px(120.0)).px(px(8.0)).min_w_0().child(audited_text(
-                        div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
-                        item.schema,
-                    )))
-                    .child(div().w(px(120.0)).px(px(8.0)).min_w_0().child(audited_text(
-                        div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
-                        item.kind_label,
-                    )))
-                    .child(div().flex_1().px(px(8.0)).min_w_0().child(audited_text(
-                        div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
-                        item.comment,
-                    )))
-                    .when(!is_sel, |row| {
-                        row.on_mouse_down(MouseButton::Right, move |_, w, cx| on_right(vec![key_right.clone()], w, cx))
-                    })
-                    .context_menu(move |menu, _, _| object_menu(menu, &menu_items, db_type, can_modify, &menu_cb)),
-            );
-        }
+            div()
+                .id(("navicat-obj-row", ix))
+                .cursor_pointer()
+                .w_full()
+                .h(px(23.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .bg(row_bg.hsla())
+                .when(!is_sel, |d| d.hover(move |s| s.bg(pal.hover_bg.with_alpha(0.55).hsla())))
+                .debug_selector(|| format!("object-{}", item.name))
+                .when_some(dragged, |d, dragged| d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone())))
+                .test_support()
+                .role(Role::ListItem)
+                .aria_label(item.name.clone())
+                .aria_selected(is_sel)
+                .on_click(move |ev, w, cx| {
+                    put_cursor(&row_cursor, ix, &order[ix].row(), cx);
+                    let how = Pick::of(ev.modifiers(), cx);
+                    on_sel(how.apply(&selection, &order, &order[ix]), w, cx);
+                    if ev.click_count() == 2 && how == Pick::Only {
+                        on_open(it_open.clone(), w, cx);
+                    }
+                })
+                .child(
+                    div()
+                        .w(px(280.0))
+                        .pr(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .min_w_0()
+                        .child(NavIcon::new(item.icon).size(14.0))
+                        .child(audited_text(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(if is_sel {
+                                    gpui_kit::FontWeight::MEDIUM
+                                } else {
+                                    gpui_kit::FontWeight::NORMAL
+                                })
+                                .text_color(fg_primary.hsla())
+                                .truncate(),
+                            item.name,
+                        )),
+                )
+                .child(div().w(px(120.0)).px(px(8.0)).min_w_0().child(audited_text(
+                    div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
+                    item.schema,
+                )))
+                .child(div().w(px(120.0)).px(px(8.0)).min_w_0().child(audited_text(
+                    div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
+                    item.kind_label,
+                )))
+                .child(div().flex_1().px(px(8.0)).min_w_0().child(audited_text(
+                    div().text_size(px(11.5)).text_color(fg_secondary.hsla()).truncate(),
+                    item.comment,
+                )))
+                .when(!is_sel, |row| {
+                    row.on_mouse_down(MouseButton::Right, move |_, w, cx| on_right(vec![key_right.clone()], w, cx))
+                })
+                .context_menu(move |menu, _, _| object_menu(menu, &menu_items, db_type, can_modify, &menu_cb))
+        };
+        let rows = div()
+            .id("navicat-objects-list")
+            .size_full()
+            .track_focus(&focus)
+            .on_key_down(on_key)
+            .test_support()
+            .role(Role::List)
+            .aria_label("Objects")
+            .when(focused, |list| list.border_l_2().border_color(c.accent.hsla()))
+            .child(
+                uniform_list("navicat-objects-rows", items.len(), move |range, _, _| {
+                    range.filter_map(|ix| Some(row(ix, items.get(ix)?.clone()))).collect::<Vec<_>>()
+                })
+                .track_scroll(&scroll)
+                .size_full(),
+            )
+            .vertical_scrollbar(&scroll);
+        list = list.child(rows);
     }
 
     div()

@@ -2,6 +2,7 @@ pub mod about;
 pub mod danger_confirm;
 pub mod env_badge;
 pub mod field_dialog;
+pub mod list_cursor;
 pub mod nav_icon;
 pub mod password_prompt;
 pub mod provider_icon;

@@ -37,6 +37,8 @@ Thoptera keeps the Navicat Main Window toolbar pinned and opens `Connection Mana
 | `⌘.` / `Ctrl+.` | Cancel Running Query |
 | `⌘S` / `Ctrl+S` | Apply Staged Data Grid Edits / Save Query |
 | `⌘B` / `Ctrl+B` | Toggle Explorer Sidebar |
+| `⇧⌘E` / `Ctrl+Shift+E` | Go to the Navigation Pane: arrows, Home, End and Page keys move, Left and Right close and open, Enter connects or opens. The Objects list has the same keys, and Shift for ranges |
+| `↵` or `F2` in a grid | Edit the current cell |
 | `⌘\` / `Ctrl+\` | Toggle Split Pane |
 | `⌥⌘I` / `Ctrl+Alt+I` | Toggle Contextual Inspector |
 | `⌘J` / `Ctrl+J` | Toggle Docked AI Assistant |

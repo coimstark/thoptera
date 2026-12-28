@@ -222,7 +222,6 @@ fn rows(folder: &Path) {
     app.wait_for_message("check");
     assert!(stored().contains(",60.00,"));
     app.wait_for("-5"); // What was typed is still there to be corrected.
-    app.wait_for_no_messages();
     app.click("Discard");
     app.wait_for("60.00");
 

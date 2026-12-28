@@ -258,7 +258,6 @@ fn any_text(folder: &Path) {
     for _ in 0..40 {
         match random.below(5) {
             0 if shown != saved => {
-                app.wait_for_no_messages(); // They lie over the button.
                 app.click("Discard");
                 shown = saved.clone();
                 app.wait_until_gone("Commit");

@@ -6,13 +6,14 @@ use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Render, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use prism_ui::materials::{Material, SurfaceRole};
 use prism_ui::prelude::*;
 
+use crate::components::list_cursor::{ListCursor, opens, put_cursor, step};
 use crate::components::{NavIcon, NavIconKind, ProviderIcon, ToolbarCategory};
 use crate::features::objects::{
     ObjectDetailItem, ObjectKey, Pick, can_empty, can_rename, command_for_all, is_view_type,
@@ -102,6 +103,78 @@ pub struct NavOutlineRow {
     pub kind: NavOutlineRowKind,
 }
 
+impl NavOutlineRow {
+    pub fn key(&self) -> &str {
+        match &self.kind {
+            NavOutlineRowKind::GroupHeader { key, .. }
+            | NavOutlineRowKind::Connection { key, .. }
+            | NavOutlineRowKind::Database { key, .. }
+            | NavOutlineRowKind::Schema { key, .. }
+            | NavOutlineRowKind::Category { key, .. }
+            | NavOutlineRowKind::NonRelationalGroup { key, .. } => key,
+            NavOutlineRowKind::Table { id, .. }
+            | NavOutlineRowKind::Function { id, .. }
+            | NavOutlineRowKind::NonRelationalEntry { id, .. } => id,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match &self.kind {
+            NavOutlineRowKind::GroupHeader { label, .. }
+            | NavOutlineRowKind::Category { label, .. }
+            | NavOutlineRowKind::NonRelationalGroup { label, .. } => label,
+            NavOutlineRowKind::Connection { cfg, .. } => &cfg.name,
+            NavOutlineRowKind::Database { database, .. } => database,
+            NavOutlineRowKind::Schema { schema, .. } => schema,
+            NavOutlineRowKind::Table { table, .. } => table,
+            NavOutlineRowKind::Function { name, .. } | NavOutlineRowKind::NonRelationalEntry { name, .. } => name,
+        }
+    }
+
+    /// Whether it is open, for a row that has others under it.
+    fn expanded(&self) -> Option<bool> {
+        match self.kind {
+            NavOutlineRowKind::GroupHeader { expanded, .. }
+            | NavOutlineRowKind::Connection { expanded, .. }
+            | NavOutlineRowKind::Database { expanded, .. }
+            | NavOutlineRowKind::Schema { expanded, .. }
+            | NavOutlineRowKind::Category { expanded, .. }
+            | NavOutlineRowKind::NonRelationalGroup { expanded, .. } => Some(expanded),
+            _ => None,
+        }
+    }
+}
+
+/// Opens or closes a database. One that was never opened is loaded.
+fn toggle_database(
+    exp: &Entity<ExplorerState>,
+    key: &str,
+    database: &str,
+    load: &crate::features::UiFn1<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let needs_load = !exp.read(cx).schemas_by_db.contains_key(database);
+    exp.update(cx, |e, cx| e.toggle_key(key.into(), !needs_load, cx));
+    if needs_load {
+        load(database.into(), window, cx);
+    }
+}
+
+fn toggle_schema(
+    exp: &Entity<ExplorerState>,
+    key: &str,
+    (database, schema): (&str, &str),
+    load: &crate::features::UiFn2<String, String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let tables = exp.read(cx).tables_by_scope.get(&(database.into(), schema.into())).map(Vec::len);
+    exp.update(cx, |e, cx| e.toggle_key(key.into(), tables.is_some_and(|count| count > 0), cx));
+    if tables.is_none() {
+        load(database.into(), schema.into(), window, cx);
+    }
+}
 pub struct ExplorerState {
     pub active_tab: ExplorerSidebarTab,
     pub db_type: Option<DatabaseType>,
@@ -710,6 +783,7 @@ fn takes_tables(row: Stateful<Div>, place: DropPlace, on_drop: &OnDropTables, hi
 
 pub struct ExplorerSidebarProps<'a> {
     pub explorer: &'a Entity<ExplorerState>,
+    pub cursor: &'a Entity<ListCursor>,
     pub connections: &'a [ConnectionConfig],
     pub groups: &'a [ConnectionGroupEntry],
     pub connected_ids: &'a HashSet<String>,
@@ -758,8 +832,21 @@ pub struct ExplorerCallbacks {
     pub on_refresh_library: crate::features::UiFn,
 }
 
+fn category_of(kind: &str) -> ToolbarCategory {
+    match kind {
+        "views" => ToolbarCategory::View,
+        "functions" => ToolbarCategory::Function,
+        _ => ToolbarCategory::Table,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
-pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: ExplorerCallbacks, cx: &App) -> AnyElement {
+pub fn render_explorer_sidebar(
+    props: ExplorerSidebarProps<'_>,
+    callbacks: ExplorerCallbacks,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     if props.collapsed {
         return div().into_any_element();
     }
@@ -867,7 +954,100 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
         let cb_load_db = callbacks.on_load_database.clone();
         let cb_load_sc = callbacks.on_load_schema.clone();
 
+        let on_key = {
+            let (rows, exp, cursor) = (rows.clone(), exp_handle.clone(), props.cursor.clone());
+            let (on_conn, on_sel, on_ldb, on_lsc) =
+                (cb_connect.clone(), cb_sel_conn.clone(), cb_load_db.clone(), cb_load_sc.clone());
+            let (on_cat, on_obj, on_open, on_nr) =
+                (cb_sel_cat.clone(), cb_sel_obj.clone(), cb_open_tbl.clone(), cb_open_nr.clone());
+            move |event: &KeyDownEvent, w: &mut Window, cx: &mut App| {
+                let at = cursor.read(cx).at.as_ref().and_then(|key| rows.iter().position(|row| row.key() == key));
+                let mut target = step(event, at, rows.len());
+                let row = at.map(|ix| (ix, &rows[ix]));
+                let plain = !event.keystroke.modifiers.modified();
+                let mut open = opens(event);
+                match (event.keystroke.key.as_str(), row) {
+                    ("right", Some((ix, row))) if plain => match row.expanded() {
+                        Some(false) => open = true,
+                        Some(true) => target = Some(ix + 1).filter(|next| *next < rows.len()),
+                        None => {}
+                    },
+                    ("left", Some((ix, row))) if plain => {
+                        if row.expanded() == Some(true) {
+                            open = true;
+                        } else {
+                            target = rows[..ix].iter().rposition(|above| above.depth < row.depth);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(ix) = target {
+                    cx.stop_propagation();
+                    put_cursor(&cursor, ix, rows[ix].key(), cx);
+                    match &rows[ix].kind {
+                        NavOutlineRowKind::Table { id, database, .. } => {
+                            let how = if event.keystroke.modifiers.shift { Pick::Range } else { Pick::Only };
+                            let order = table_ids(&rows, database);
+                            let ids = exp.update(cx, |e, cx| {
+                                e.selected_ids = how.apply(&e.selected_ids, &order, id);
+                                cx.notify();
+                                e.selected_ids.clone()
+                            });
+                            on_obj(selected_tables(&rows, &ids).into_iter().map(|(key, _)| key).collect(), w, cx);
+                        }
+                        NavOutlineRowKind::Function { id, .. } | NavOutlineRowKind::NonRelationalEntry { id, .. } => {
+                            exp.update(cx, |e, cx| {
+                                e.selected_ids = vec![id.clone()];
+                                cx.notify();
+                            });
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                let Some((_, row)) = row.filter(|_| open) else { return };
+                cx.stop_propagation();
+                match &row.kind {
+                    NavOutlineRowKind::GroupHeader { key, .. } | NavOutlineRowKind::NonRelationalGroup { key, .. } => {
+                        exp.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                    }
+                    NavOutlineRowKind::Connection { cfg, is_connected: false, .. } => on_conn((**cfg).clone(), w, cx),
+                    NavOutlineRowKind::Connection { key, is_active: true, .. } => {
+                        exp.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                    }
+                    NavOutlineRowKind::Connection { cfg, .. } => on_sel(cfg.id.clone(), w, cx),
+                    NavOutlineRowKind::Database { key, database, .. } => {
+                        toggle_database(&exp, key, database, &on_ldb, w, cx);
+                    }
+                    NavOutlineRowKind::Schema { key, database, schema, .. } => {
+                        toggle_schema(&exp, key, (database, schema), &on_lsc, w, cx);
+                    }
+                    NavOutlineRowKind::Category { key, database, kind, .. } => {
+                        exp.update(cx, |e, cx| e.toggle_key(key.clone(), *kind == "tables", cx));
+                        on_cat(database.clone(), category_of(kind), w, cx);
+                    }
+                    NavOutlineRowKind::Table { database, schema, table, .. } => {
+                        on_open(database.clone(), schema.clone(), table.clone(), w, cx);
+                    }
+                    NavOutlineRowKind::NonRelationalEntry { family, name, .. } => on_nr(*family, name.clone(), w, cx),
+                    NavOutlineRowKind::Function { .. } => {}
+                }
+            }
+        };
+        let cursor = props.cursor.clone();
+        let (cursor_at, scroll, focus) = {
+            let cursor = cursor.read(cx);
+            (cursor.at.clone(), cursor.scroll.clone(), cursor.focus.clone())
+        };
+        let focused = focus.is_focused(window);
+
         div()
+            .id("nav-tree")
+            .test_support()
+            .role(Role::Tree)
+            .aria_label("Navigation Pane")
+            .track_focus(&focus)
+            .on_key_down(on_key)
             .flex_1()
             .min_h_0()
             .flex()
@@ -880,7 +1060,11 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                         .map(|(ix, row)| {
                             let indent_px = 6.0 + row.depth as f32 * 13.0;
                             let exp_c = exp_handle.clone();
-                            match row.kind {
+                            let (key, label, open) = (row.key().to_owned(), row.label().to_owned(), row.expanded());
+                            let depth = row.depth + 1;
+                            let here = cursor_at.as_deref() == Some(key.as_str());
+                            let picked = here || selected.contains(&key);
+                            let body = match row.kind {
                                 NavOutlineRowKind::GroupHeader { key, label, expanded } => div()
                                     .id(("nav-row", ix))
                                     .cursor_pointer()
@@ -1125,11 +1309,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                             if click.click_count() > 1 {
                                                 return; // The first click of the two opened it.
                                             }
-                                            let needs_load = !exp_c.read(cx).schemas_by_db.contains_key(&db_load);
-                                            exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), !needs_load, cx));
-                                            if needs_load {
-                                                on_ldb(db_load.clone(), w, cx);
-                                            }
+                                            toggle_database(&exp_c, &key, &db_load, &on_ldb, w, cx);
                                         })
                                         .context_menu(move |menu, _, _| {
                                             let db = db_ctx.clone();
@@ -1192,21 +1372,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                             if click.click_count() > 1 {
                                                 return; // The first click of the two opened it.
                                             }
-                                            let (default_open, needs_load) = {
-                                                let r = exp_c.read(cx);
-                                                let has_t = r
-                                                    .tables_by_scope
-                                                    .get(&(db_load.clone(), sc_load.clone()))
-                                                    .is_some_and(|v| !v.is_empty());
-                                                let missing = !r
-                                                    .tables_by_scope
-                                                    .contains_key(&(db_load.clone(), sc_load.clone()));
-                                                (has_t, missing)
-                                            };
-                                            exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), default_open, cx));
-                                            if needs_load {
-                                                on_lsc(db_load.clone(), sc_load.clone(), w, cx);
-                                            }
+                                            toggle_schema(&exp_c, &key, (&db_load, &sc_load), &on_lsc, w, cx);
                                         })
                                         .context_menu(move |menu, _, _| {
                                             let db = db_ctx.clone();
@@ -1243,11 +1409,7 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     };
                                     let default_open = kind == "tables";
                                     let on_cat = cb_sel_cat.clone();
-                                    let cat_enum = match kind {
-                                        "views" => ToolbarCategory::View,
-                                        "functions" => ToolbarCategory::Function,
-                                        _ => ToolbarCategory::Table,
-                                    };
+                                    let cat_enum = category_of(kind);
                                     div()
                                         .id(("nav-row", ix))
                                         .cursor_pointer()
@@ -1571,10 +1733,33 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         })
                                         .into_any_element()
                                 }
-                            }
+                            };
+                            let cursor = cursor.clone();
+                            div()
+                                .id(("nav-item", ix))
+                                .test_support()
+                                .role(Role::TreeItem)
+                                .aria_label(label)
+                                .aria_level(depth)
+                                .aria_selected(picked)
+                                .when_some(open, |item, open| item.aria_expanded(open))
+                                .relative()
+                                .w_full()
+                                .capture_any_mouse_down(move |_, _, cx| {
+                                    cursor.update(cx, |cursor, cx| {
+                                        cursor.at = Some(key.clone());
+                                        cx.notify();
+                                    });
+                                })
+                                .child(body)
+                                .when(here && focused, |item| {
+                                    let ring = div().absolute().inset_0().rounded(px(4.0)).border_1();
+                                    item.child(ring.border_color(c.accent.hsla()))
+                                })
                         })
                         .collect::<Vec<_>>()
                 })
+                .track_scroll(&scroll)
                 .flex_1()
                 .size_full(),
             )

@@ -7,7 +7,7 @@ use dbx_core::mcp_access::McpConfirmPolicy;
 use dbx_core::saved_sql::SavedSqlFile;
 use dbx_sql::sql_risk::{SqlRisk, classify_sql_risk_for_database, is_dangerous_sql_for_database};
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{Context, Entity, PathPromptOptions, Window, prelude::*};
+use gpui_kit::{Context, Entity, Focusable as _, PathPromptOptions, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -793,6 +793,7 @@ impl ThopteraWorkspace {
     ) {
         let new = self.focus_or_create_table_tab(&conn_id, database, schema, table, window, cx);
         let Some(DocumentTab::DataGrid(grid)) = self.tabs.get(self.active_tab).cloned() else { return };
+        self.focus_document(window, cx);
         // A tab of the last session is still empty.
         if !new && !(grid.read(cx).restored && self.connected_ids.contains(&conn_id)) {
             return;
@@ -1110,6 +1111,9 @@ impl ThopteraWorkspace {
                         grid_c.update(cx, |g, cx| {
                             g.set_column_metadata(metadata, cx);
                             g.set_result(result, window, cx);
+                            if first_load {
+                                g.select_first_cell(cx);
+                            }
                         });
                         if first_load {
                             ws.load_grid_foreign_keys(&grid_c, window, cx);
@@ -1226,11 +1230,11 @@ impl ThopteraWorkspace {
 
     /// The keyboard goes with the tab: whoever chooses a query wants to write in it.
     pub fn focus_document(&self, window: &mut Window, cx: &mut App) {
-        let query = self.tabs.get(self.active_tab).filter(|_| !self.objects_tab_active);
-        match query {
+        match self.tabs.get(self.active_tab).filter(|_| !self.objects_tab_active) {
             Some(DocumentTab::Query(query)) => {
                 query.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
             }
+            Some(DocumentTab::DataGrid(grid)) => grid.read(cx).table_state.focus_handle(cx).focus(window, cx),
             _ => self.focus_handle.focus(window, cx),
         }
     }

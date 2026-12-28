@@ -16,12 +16,13 @@ use uuid::Uuid;
 
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
-    CancelQuery, CloseTab, DismissModal, ExplainQuery, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout,
-    OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare,
-    OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab,
-    RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
-    ToggleSplitPane,
+    CancelQuery, CloseTab, DismissModal, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, NextTab,
+    OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter,
+    OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings,
+    OpenTransfer, PrevTab, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector,
+    ToggleSidebar, ToggleSplitPane,
 };
+use crate::components::list_cursor::ListCursor;
 use crate::components::toast;
 use crate::components::{
     DialogField, NavIconKind, StatusStripProps, TabIcon, TabItemView, ToolbarCategory, WorkspaceToolbarCallbacks,
@@ -160,6 +161,8 @@ pub struct ThopteraWorkspace {
     pub active_database: Option<String>,
     pub sidebar_collapsed: bool,
     pub sidebar_width: f32,
+    pub tree_cursor: Entity<ListCursor>,
+    pub objects_cursor: Entity<ListCursor>,
     pub tabs: Vec<DocumentTab>,
     pub active_tab: usize,
     pub split_tab: Option<usize>,
@@ -232,6 +235,8 @@ impl ThopteraWorkspace {
             active_database: None,
             sidebar_collapsed: false,
             sidebar_width: 220.0,
+            tree_cursor: cx.new(ListCursor::new),
+            objects_cursor: cx.new(ListCursor::new),
             tabs: Vec::new(),
             active_tab: 0,
             split_tab: None,
@@ -1382,6 +1387,11 @@ impl Render for ThopteraWorkspace {
                 }
                 _ => {}
             }))
+            .on_action(cx.listener(|ws, _: &FocusNavigation, window, cx| {
+                ws.sidebar_collapsed = false;
+                ws.tree_cursor.read(cx).focus.clone().focus(window, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| {
                 ws.sidebar_collapsed = !ws.sidebar_collapsed;
                 ws.persist_session(cx);
@@ -1710,6 +1720,7 @@ impl ThopteraWorkspace {
         let sidebar = render_explorer_sidebar(
             ExplorerSidebarProps {
                 explorer: &active_exp,
+                cursor: &self.tree_cursor,
                 connections: &self.connections,
                 groups: &self.groups,
                 connected_ids: &self.connected_ids,
@@ -1722,6 +1733,7 @@ impl ThopteraWorkspace {
                 width: self.sidebar_width,
             },
             explorer_cb,
+            window,
             cx,
         );
 
@@ -2059,6 +2071,7 @@ impl ThopteraWorkspace {
                     connected: active_conn.as_ref().is_some_and(|c| self.connected_ids.contains(&c.id)),
                     active_database: active_db.as_deref(),
                     explorer: &active_exp,
+                    cursor: &self.objects_cursor,
                     category: self.object_category,
                     view_mode: self.objects_view_mode,
                     selected: &self.selected_objects,
