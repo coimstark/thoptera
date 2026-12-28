@@ -120,6 +120,19 @@ The durable state of the takeover. Update it when something is finished, decided
 | The definition of a Tibero table left out its indexes (DBX) | A restored backup had none |
 | Text exported from Tibero doubled every backslash (DBX) | Changed text after a restore |
 | A failed transfer reported only how many tables failed | The reason was missing |
+| An accepted suggestion was inserted beside the typed letters | `selSELECT frFROM`. Reported by the owner for 0.1.4 |
+| Suggestions did not know the schema, the aliases or a new table | Wrong or missing names |
+| Closing a tab or the app dropped the text of an unsaved query without a question | Lost work |
+| The commands of the command palette did nothing | Missing functions |
+| A connection that finished opening hid the document in front | The user wrote in, or clicked on, something else |
+| Making schemas or tables equal ran deletions without a confirmation | Data loss |
+| The differences of two schemas were not a valid patch, and the view stayed empty without a message | Hidden failure |
+| Redis: renaming and creating a key sent the name in the wrong form | It never worked, and a name that happens to be valid Base64 would have reached another key |
+| Redis: a renamed key stayed open under its old name, and Delete then reported success | False success |
+| Redis: a new key replaced the value of an existing one | Data loss; it is refused now |
+| Format cleared the undo history of the editor | The text before could not be brought back |
+| The split view could show the same document twice | Useless view |
+| "Run" had no role or name for the system | Not usable with a screen reader or automation |
 | The packaging script for macOS dropped what `hdiutil` said | A failure without a message |
 
 ## Evidence
@@ -354,7 +367,30 @@ Release:
 
 Workflows, for the builds after 0.1.4: reuse of dependencies between candidates, smaller CI caches, a separate chain for each platform, automatic restart of jobs without a runner. Implemented; syntax checked with actionlint, the queries tried against past runs. What a candidate gains is not measured yet: [`packaging.md`](packaging.md).
 
+### Towards 0.1.5, 2026-12-28
+
+Completion in the editor was rewritten: it replaces the word under the cursor, knows schemas, tables, views, columns, aliases and functions with their place in the statement, and loads names in the background. No release candidate was built.
+
+| Check | Result |
+|---|---|
+| Behaviour scenarios, `tests/behavior` | Automatically tested on macOS ARM64, simulated input, real SQLite, PostgreSQL and Redis: 78 of 78 in 38 s. 17 of them are about completion, and one reproduces the owner's `selSELECT frFROM` |
+| Unit tests and `tests/integration.rs` | Automatically tested on macOS ARM64: 116 of 116, and 10 of 10. The test of the system's credential store runs in the CI only |
+| Pictures, `tests/visual` | 136 of 136 on macOS |
+| The 0.1.4 package for Linux arm64, operated natively in a container | The journey fails there, as it has to: the accepted suggestion does not replace the typed letters |
+| Completion for Tibero | Automatically tested in unit tests only: keywords, functions, `DUAL`, upper-case names. Not tried on a server |
+
+Decisions:
+
+- Native journeys use [xa11y](https://github.com/xa11y/xa11y) 0.17.1. It reads the accessibility tree that Thoptera publishes, finds controls by role and name, and sends real input on Linux, Windows and macOS. `lindoelio/computer-use` was not chosen: it is made for agents and pictures of the screen, and much of it exists only for macOS.
+- On macOS no native journey runs (blocked): a person has to allow it for each computer.
+- nextest runs the behaviour scenarios only. For the unit tests it was not faster (5.2 s against 5.0 s).
+
+Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts without a runner. Times and cache sizes are in [`packaging.md`](packaging.md).
+
 ## Not verified
+
+- **Behaviour:** what no scenario covers is listed for each feature in [`feature-parity.md`](feature-parity.md). The largest gaps: the dialogs of the system for files, MongoDB, servers other than PostgreSQL, SQLite and Redis, and an answer of a live AI provider.
+- **Keyboard:** the tree and the Objects list cannot be operated with the arrow keys and Enter.
 
 - **Tibero:** TLS against a real server; databases that are not UTF-8; Tibero 6; transfers with Oracle; the client from Windows and from Intel Macs; writing from Linux.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
@@ -385,7 +421,8 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. Watch the first reports about 0.1.4. With the next two candidates, measure the reuse of dependencies.
-2. Tibero from Windows.
-3. Operate in the window what is listed above as tested without it.
-4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
+1. 0.1.5: arrow keys and Enter in the tree and the Objects list; messages that lie over Commit and Discard for a few seconds; completion on a real Tibero. Then the release notes and the candidate, when the owner asks for it.
+2. Watch the first reports about 0.1.4. With the next two candidates, measure the reuse of dependencies.
+3. Tibero from Windows.
+4. Operate in the window what is listed above as tested without it.
+5. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

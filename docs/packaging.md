@@ -16,8 +16,8 @@ Each script builds the release program unless told to use the existing one (`--s
 
 | Workflow | Runs | Does |
 |---|---|---|
-| [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers on Linux. A newer push cancels the older run |
-| [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml), by hand | On one commit | Runs [`package.yml`](../.github/workflows/package.yml) for each of the five platforms on its own: builds the package and starts it on another computer at once. Then writes `SHA256SUMS`, attests everything. The result stays an artifact of the run for 30 days: a release candidate |
+| [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows, with the [behaviour scenarios](testing.md#behaviour-scenarios); real servers on Linux; a [native journey](testing.md#native-journeys) on Linux and Windows. A newer push cancels the older run |
+| [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml), by hand | On one commit | Runs [`package.yml`](../.github/workflows/package.yml) for each of the five platforms on its own: builds the package and starts it on another computer at once. On Linux and Windows the installed app is also operated there. Then writes `SHA256SUMS`, attests everything. The result stays an artifact of the run for 30 days: a release candidate |
 | The same workflow, version tag | A push of `v*` | Compiles nothing. Refuses a tag that does not match the version, and a commit without a passed CI run or a successful candidate. Takes all files from that one run, verifies checksums and attestations against the commit, and puts them in a **draft** with [`public/RELEASE_NOTES.md`](public/RELEASE_NOTES.md) |
 | [`upkeep.yml`](../.github/workflows/upkeep.yml) | After every run of the two above | Lists how long each job waited and ran, starts jobs again that never got a runner, deletes replaced caches |
 | [`website.yml`](../.github/workflows/website.yml) | Changes in `website/` or `brand/`, or by hand | Checks that the site builds, tests its server, and checks a new entry on the list of approved files. The old address on GitHub Pages only leads to the new one. Builds nothing of the app |
@@ -61,6 +61,8 @@ node website/scripts/approve.mjs X.Y.Z DIR
 | Linux x64, with containers | 16 min 32 s | 7 min 40 s | 4 min 14 s |
 | macOS arm64 | 16 min 48 s | 12 min | no runner |
 | Windows x64 | 23 min 47 s | 12 min 2 s | 5 min 33 s |
+
+After the caches were made smaller, on `0cf5a48c9`, 2026-12-28, with cache: Format 0.3 min, Clippy 1.9, Linux 4.8, macOS 5.1, Windows 6.3. The caches: macOS 1.6 GB (2.4 before), Linux 3.1, Clippy 1.2, Windows 3.7. The behaviour scenarios came after this measurement.
 
 Waiting for a runner is not included. It can be long for macOS: GitHub cancels a job that finds no runner in 15 minutes, which is not a failure of the code.
 

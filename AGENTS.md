@@ -73,6 +73,7 @@ cargo run                                              # opens your real profile
 scripts/test-app-macos.sh start DIR                    # the separate test app, invented data only
 cargo test --lib
 cargo test --test integration                          # needs PostgreSQL and Redis binaries; not as root
+cargo nextest run --test behavior                      # journeys; docs/testing.md
 cargo test --test visual                               # captures on macOS only; skips elsewhere
 cargo clippy --all-targets -- -D warnings
 cargo fmt -- --check

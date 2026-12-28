@@ -33,3 +33,18 @@ No object or connection name was recorded, and no setting was changed.
 | Status text | Records in page, last refresh | Same, plus duration |
 | New Connection | Type grid with recents and search, then a form with right-aligned labels | Same steps. Tabs differ: Navicat also has Databases, HTTP and Remarks |
 | Records per page | 1,000 | 1,000 for new tabs |
+
+## Completion in the query editor, observed in Navicat Premium 18 on macOS
+
+| Situation | Navicat | Thoptera |
+|---|---|---|
+| When the list opens | After a letter or a dot. Not after a space, in a string or in a comment | Same, and with Ctrl+Space |
+| What matches | The letters in their order, names that begin with them first, matched letters marked | Same |
+| Tab and Enter | Both accept; no space is added | Same. Tab indents when no list is open |
+| Escape | Closes the list, the text stays | Same |
+| Keywords | Upper case | Same |
+| Inside a word | The whole word is the pattern and is replaced | Same |
+| After `FROM` | Tables first | Same |
+| After `alias.` | The columns of that table, with their types | Same |
+| After `schema.` | The objects of that schema | Same |
+| In `WHERE` | Columns, then keywords, then functions with their parameters | Same |

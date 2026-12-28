@@ -9,7 +9,29 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 | the same with `-- --include-ignored --skip tibero_` | Adds a real MariaDB server: values, structure, locks, dump and restore | `mariadbd`, `THOPTERA_TEST_MYSQL_BIN` |
 | | It also runs PostgreSQL behind a real SSH server and an HTTP proxy, and checks certificates on PostgreSQL, MariaDB and Redis | `sshd`, `ssh-keygen`, `openssl` |
 | `… --test integration -- --ignored container_` | MySQL 8.4, and MongoDB with TLS and with documents, in containers | Docker. CI runs it on Linux |
-| `cargo test --test visual` | Rendered fixture screens, and the whole app with an invented SQLite shop, which also gives the pictures of the README. It also operates the whole app on a PostgreSQL server of its own: checks, rows, filters, foreign keys, query builder. Only the pictures in `target/prism-visual/shop` show the app's own icons | macOS. It skips elsewhere, and a skip is not a pass. Without PostgreSQL binaries it prints `NOT RUN` for that part |
+| `cargo nextest run --test behavior` | Whole journeys through the app with simulated mouse and keyboard, on real SQLite, PostgreSQL and Redis. See below | PostgreSQL and Redis binaries. `--profile files` runs the part that needs none. `cargo test --test behavior` works too, one scenario after another |
+| `cargo test --test visual` | How it looks: rendered fixture screens, and the whole app with an invented SQLite shop, which also gives the pictures of the README. Only the pictures in `target/prism-visual/shop` show the app's own icons | macOS. It skips elsewhere, and a skip is not a pass |
+| `scripts/native-journey.sh PROGRAM REPORT.json` | The program as the system sees it: real keyboard, mouse, clipboard, window size, and the accessibility tree | A runner of the CI, Linux or Windows |
+
+## Behaviour scenarios
+
+`tests/behavior` starts the real workspace in GPUI's headless platform with a profile of its own. A scenario finds controls by role and name, and only clicks, types, drags and scrolls. It never calls a handler, sets a state or fills a field in another way. What happened is read from the screen, from the text of the editor, and from the database over a second connection. Time is virtual where the app waits for itself; for a server the scenario waits until a state is reached, not for a time.
+
+- Which features have scenarios, and what is not covered, stands under "Behaviour scenarios" in [`feature-parity.md`](feature-parity.md). A scenario checks that table, so a new one has to be entered there.
+- Each scenario writes `target/behavior/NAME/report.json`: scenario, feature, result, duration, and after a failure the failed action, expected and actual state, all events and the seed. On macOS a failure also leaves `failure.png`.
+- Scenarios that choose at random use seed 1. `THOPTERA_SEED=N` chooses another one, and repeats a reported one.
+- Run some by name: `cargo nextest run --test behavior completion::`.
+- To add one: write the function in the file of its area, with the helpers of `tests/support/screen.rs`, and enter it in that file's list.
+
+nextest is used for these because each scenario gets its own process and they run at the same time. For the unit tests it gains nothing. Install it with `cargo install cargo-nextest --locked`; the CI uses 0.9.144.
+
+## Native journeys
+
+`scripts/native-journey.py` operates a started app from outside through [xa11y](https://github.com/xa11y/xa11y) (MIT, pinned by checksum): it completes and runs a statement, copies through the clipboard, checks the row in the SQLite file, and makes the window small. The CI runs it on Linux and Windows with the program that the tests built, and the package workflow with the installed package. It writes the same kind of report, marked `native`.
+
+It takes over keyboard, mouse and clipboard, so `native-journey.sh` refuses to run outside the CI. **It does not run on macOS:** there a person has to allow a program to operate others, and we neither approve nor go around that question. On macOS the package is only started; use the test app below for more.
+
+## The engine
 
 The engine is tested in our fork of DBX, on the branch `thoptera`. Run these there after every change of the engine; nothing here compiles them:
 
@@ -25,6 +47,8 @@ The engine is tested in our fork of DBX, on the branch `thoptera`. Run these the
 | `node scripts/sync-connection-types.mjs --check` | Generated provider types are current | Node and `yaml` |
 
 On a small machine set `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`.
+
+## By hand
 
 To operate the app by hand or with an automation tool, use the test app, never an installed Thoptera:
 
