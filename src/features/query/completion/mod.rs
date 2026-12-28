@@ -276,11 +276,14 @@ impl SqlCompletionProvider {
         } else {
             self.words(statement, place, &mut out);
         }
+        if place.expects == Expects::Name {
+            return out;
+        }
         needs.ask(Need::Objects { schema: home.clone() });
         let objects = catalog.objects.get(home).map_or(&[][..], Vec::as_slice);
         let schemas = catalog.schemas.iter().filter(|schema| *schema != home);
         match place.expects {
-            Expects::Statement => {}
+            Expects::Statement | Expects::Name => {}
             Expects::Table => {
                 for named in &statement.named {
                     out.name(named.name(), "WITH".into(), CompletionItemKind::CLASS, 0);
@@ -334,8 +337,61 @@ impl SqlCompletionProvider {
             "SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "CREATE", "ALTER", "DROP", "MERGE", "EXPLAIN", "TRUNCATE",
             "CALL",
         ];
+        /// What goes on after a table or a column.
+        const FOLLOWS: [&str; 50] = [
+            "AND",
+            "AS",
+            "ASC",
+            "BETWEEN",
+            "COLLATE",
+            "CONNECT",
+            "CROSS",
+            "DESC",
+            "ELSE",
+            "END",
+            "EXCEPT",
+            "FETCH",
+            "FILTER",
+            "FINAL",
+            "FOR",
+            "FORCE",
+            "FROM",
+            "FULL",
+            "GROUP",
+            "HAVING",
+            "ILIKE",
+            "IN",
+            "INNER",
+            "INTERSECT",
+            "INTO",
+            "IS",
+            "JOIN",
+            "LEFT",
+            "LIKE",
+            "LIMIT",
+            "MINUS",
+            "NATURAL",
+            "NOT",
+            "OFFSET",
+            "ON",
+            "OR",
+            "ORDER",
+            "OVER",
+            "PARTITION",
+            "PREWHERE",
+            "RETURNING",
+            "RIGHT",
+            "SET",
+            "START",
+            "TABLESAMPLE",
+            "THEN",
+            "UNION",
+            "USING",
+            "WHERE",
+            "WINDOW",
+        ];
         let rank = match place.expects {
-            Expects::Keyword => 0,
+            Expects::Keyword | Expects::Name => 0,
             Expects::Statement => 0,
             Expects::Value => 2,
             Expects::Table => 3,
@@ -347,6 +403,9 @@ impl SqlCompletionProvider {
             let of_first = fit(&words[there..].join(" "), &place.typed);
             let of_later = words[there + 1..].iter().filter_map(|word| fit(word, &place.typed)).min();
             let Some(fit) = of_first.or(of_later.filter(|fit| *fit == 0).map(|_| 1)) else { continue };
+            if place.expects == Expects::Name && (fit > 0 || !FOLLOWS.contains(&words[0])) {
+                continue;
+            }
             let starts = STARTS.contains(&words[0]);
             let rare =
                 u8::from(ix >= self.words.frequent) + 2 * u8::from(place.expects == Expects::Statement && !starts);
@@ -361,7 +420,7 @@ impl SqlCompletionProvider {
                 complete: words.len() == 1 && same(keyword, &place.typed),
             });
         }
-        if place.expects == Expects::Statement {
+        if matches!(place.expects, Expects::Statement | Expects::Name) {
             return;
         }
         const WITHOUT_PARENTHESES: [&str; 8] = [

@@ -8,6 +8,8 @@
 mod completion;
 #[path = "behavior/connections.rs"]
 mod connections;
+#[path = "behavior/days.rs"]
+mod days;
 #[path = "behavior/keyboard.rs"]
 mod keyboard;
 #[path = "support/postgres.rs"]
@@ -52,6 +54,7 @@ fn scenarios() -> Vec<Scenario> {
     [
         connections::SCENARIOS,
         completion::SCENARIOS,
+        days::SCENARIOS,
         keyboard::SCENARIOS,
         queries::SCENARIOS,
         rentals::SCENARIOS,

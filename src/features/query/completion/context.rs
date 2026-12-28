@@ -100,6 +100,9 @@ pub enum Expects {
     Value,
     /// Something complete stands before it: a keyword goes on.
     Keyword,
+    /// A table or a column stands before it that has no other name yet, as in `FROM orders o`.
+    /// The word can be that name, so nothing may be suggested that Enter would put in its place.
+    Name,
 }
 
 /// A table that a statement names, or a query in its place.
@@ -265,12 +268,21 @@ impl<'a> Statement<'a> {
             None => Some(0),
         };
         let group = word.map(|ix| self.tokens[ix].group).or(group).unwrap_or(0);
+        let typed = word.map(|ix| self.unquoted(ix)).unwrap_or_default();
+        let mut expects = self.expects(start, group)?;
+        if expects == Expects::Keyword && self.takes_name(start - 1, group) {
+            // Most such names are a single letter, and no keyword is.
+            if typed.chars().count() == 1 {
+                return None;
+            }
+            expects = Expects::Name;
+        }
         Some(Place {
             range: word.map_or(cursor..cursor, |ix| self.tokens[ix].range.clone()),
-            typed: word.map(|ix| self.unquoted(ix)).unwrap_or_default(),
+            typed,
             quoted: word.is_some_and(|ix| self.tokens[ix].kind == Kind::Quoted),
             qualifier,
-            expects: self.expects(start, group)?,
+            expects,
             group,
             before,
             after,
@@ -327,6 +339,23 @@ impl<'a> Statement<'a> {
     fn in_from(&self, before: usize, group: usize) -> bool {
         let clause = self.clause(before, group);
         clause.eq_ignore_ascii_case("FROM") && self.is_query(before, group)
+    }
+
+    /// Whether what ends at `last` can be followed by a name of its own without `AS`.
+    fn takes_name(&self, last: usize, group: usize) -> bool {
+        let mut first = last;
+        if self.is_name(last) {
+            while first >= 2 && self.str(first - 1) == "." {
+                first -= 2;
+            }
+        } else if self.str(last) != ")" && !matches!(self.kind(last), Some(Kind::Number)) {
+            return false;
+        }
+        let Some(before) = first.checked_sub(1) else { return false };
+        let has_one = self.is_name(last) && (self.is_name(before) || self.str(before) == ")" || self.is(before, "AS"));
+        let clause = self.clause(last, group);
+        !has_one
+            && (self.is(before, "UPDATE") || ["SELECT", "FROM", "JOIN"].iter().any(|c| clause.eq_ignore_ascii_case(c)))
     }
 
     fn expects(&self, start: usize, group: usize) -> Option<Expects> {

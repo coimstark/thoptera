@@ -48,7 +48,7 @@ fn application_menus() -> Vec<Menu> {
             MenuItem::action("Connection Manager…", OpenConnectionCenter),
             MenuItem::separator(),
             MenuItem::action("Apply / Save", SaveOrApply),
-            MenuItem::action("Refresh Explorer", RefreshExplorer),
+            MenuItem::action("Refresh", RefreshExplorer),
             MenuItem::action("Close Tab / Window", CloseTab),
         ]),
         Menu::new("Query").items([

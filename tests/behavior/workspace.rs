@@ -1,7 +1,7 @@
 //! Windows, tabs, panes, keys and settings.
 use std::path::Path;
 
-use gpui_kit::Role;
+use gpui_kit::{MouseButton, Pixels, Point, Role};
 use prism_ui::prelude::*;
 
 use crate::Scenario;
@@ -16,6 +16,7 @@ const WINDOW: &str = "Workspace: tabs, panes, keys, settings";
 pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "query::unsaved_text_is_not_closed_by_accident", feature: EDITOR, run: unsaved },
     Scenario { name: "query::a_saved_query_is_opened_again", feature: EDITOR, run: saved },
+    Scenario { name: "query::a_saved_query_has_one_name_and_one_text", feature: EDITOR, run: saved_again },
     Scenario { name: "query::a_statement_is_formatted_and_that_undone", feature: EDITOR, run: format },
     Scenario { name: "query::a_snippet_is_kept_and_used", feature: EDITOR, run: snippet },
     Scenario { name: "workspace::a_restart_brings_the_tabs_back", feature: WINDOW, run: restart },
@@ -64,16 +65,81 @@ fn saved(folder: &Path) {
     app.press("main-n");
     write(&mut app, DRAFT);
     app.press("main-s");
-    app.wait_for_message("Saved");
+    app.fill("Name:", "Drafts of today");
+    app.press("enter");
+    app.wait_for_message("Saved Drafts of today");
     app.press("main-w"); // Nothing is lost, so nothing is asked.
-    app.wait_until_gone("Query 1.sql");
+    app.wait_until_gone("Drafts of today");
     drop(app);
     let mut app = Screen::start();
     app.double_click("Outdoor shop");
     app.wait_for("harbours");
     app.click_control(Role::Button, "Query");
-    app.double_click("Query 1.sql");
+    app.double_click("Drafts of today");
     app.until("the statement", |app| (app.sql() == DRAFT).then_some(()));
+}
+
+fn saved_again(folder: &Path) {
+    let (_server, mut app) = open(folder, "CREATE TABLE harbours (id int PRIMARY KEY)");
+    app.wait_for("harbours");
+    let above = |at: Point<Pixels>| at.x > px(TREE) && at.y < px(120.0);
+    let listed = |at: Point<Pixels>| at.x > px(TREE) && at.y > px(120.0);
+    app.press("main-n");
+    write(&mut app, DRAFT);
+    app.press("main-s");
+    app.press("escape"); // Not now.
+    app.wait_until_gone("Save Query");
+    app.press("main-w");
+    app.click("Cancel"); // Then it is not saved, and closing says so.
+    app.press("main-s");
+    app.fill("Name:", "Fleet");
+    app.press("enter");
+    app.wait_for_message("Saved Fleet");
+    app.wait_for_no_messages();
+    // Nobody is asked for the name again, and there is still one of it.
+    write(&mut app, "select 'better' as a");
+    app.press("main-s");
+    app.wait_for_message("Saved Fleet");
+    app.press("main-n");
+    app.wait_for_at("Query 1.sql", above);
+    write(&mut app, "select 'other' as a");
+    app.press("main-s");
+    app.fill("Name:", "fleet");
+    app.press("enter");
+    app.wait_for("There is already a query named fleet.");
+    app.fill("Name:", "Crew");
+    app.press("enter");
+    app.wait_for_message("Saved Crew");
+    app.wait_until_gone("Save Query");
+    app.click_control(Role::Button, "Query");
+    app.wait_for_at("Crew", listed);
+    expect("queries named Fleet", app.count_at("Fleet", listed), 1);
+    // One that is open is shown, not opened twice.
+    let row = app.still("Fleet", listed);
+    app.double_click_at(row);
+    app.until("the better text", |app| (app.sql() == "select 'better' as a").then_some(()));
+    expect("tabs named Fleet", app.count_at("Fleet", above), 1);
+
+    app.click_control(Role::Button, "Query");
+    let row = app.still("Fleet", listed);
+    app.press_mouse(row, MouseButton::Right, 1);
+    app.choose("Rename…");
+    app.fill("Name:", "Whole fleet");
+    app.press("enter");
+    app.wait_for_at("Whole fleet", listed);
+    app.wait_for_at("Whole fleet", above);
+    let row = app.still("Whole fleet", listed);
+    app.press_mouse(row, MouseButton::Right, 1);
+    app.choose("Delete…");
+    app.wait_for_part("cannot be undone");
+    app.click_control(Role::Button, "Delete");
+    app.until("the list without it", |app| (app.count_at("Whole fleet", listed) == 0).then_some(()));
+    app.wait_for_at("Crew", listed);
+    // Its text is in the open tab and nowhere else now.
+    let tab = app.still("Whole fleet", above);
+    app.click_at(tab);
+    app.press("main-w");
+    app.wait_for_part("SQL that is not saved");
 }
 
 fn format(folder: &Path) {

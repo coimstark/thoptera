@@ -124,7 +124,9 @@ impl DataGridViewState {
             .is_ok_and(|columns| columns.iter().any(|c| c.name == column && c.is_nullable && !c.is_primary_key));
         let can_clear = nullable && !self.read_only && !value.is_null() && !del.deleted_rows.contains(&row);
         let references = self.referenced_rows(row, col, cx);
-        let text = self.cell_text(row, col, cx);
+        // A click into the selected range means all of it.
+        let whole = del.block().filter(|(rows, columns)| rows.contains(&row) && columns.contains(&col));
+        let text = whole.and_then(|_| self.copy_selection(cx)).unwrap_or_else(|| self.cell_text(row, col, cx));
         let filter = |equal: bool| {
             let mode = match (value.is_null(), equal) {
                 (true, true) => DataGridContextFilterMode::IsNull,

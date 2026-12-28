@@ -195,6 +195,12 @@ impl Screen {
         self.frame().iter().map(|fact| fact.text.to_string()).collect()
     }
 
+    /// How often a text is on the screen in a part of it.
+    pub fn count_at(&mut self, text: &str, place: impl Fn(Point<Pixels>) -> bool) -> usize {
+        let facts = self.frame();
+        facts.iter().filter(|fact| fact.text.as_ref() == text && place(fact.bounds.center())).count()
+    }
+
     pub fn sees(&mut self, text: &str) -> bool {
         self.frame().iter().any(|fact| fact.text.as_ref() == text)
     }
@@ -221,6 +227,10 @@ impl Screen {
     #[track_caller]
     pub fn wait_until_gone(&mut self, text: &str) {
         self.until(&format!("{text:?} to go away"), |screen| (!screen.sees(text)).then_some(()));
+        // What is left of a dialog that closes takes clicks for a moment longer.
+        for _ in 0..3 {
+            self.settle();
+        }
     }
 
     /// What a screen reader can reach.

@@ -175,6 +175,34 @@ fn nothing_is_suggested_in_text_comments_numbers_and_new_names() {
     assert!(labels_on(Mysql, "SELECT '\\' sel|").is_empty(), "and escapes the quote here");
 }
 
+/// `FROM boats b` and Enter: the name is what the person chose, not the beginning of `BY`.
+#[test]
+fn a_short_name_of_a_table_or_column_is_not_completed() {
+    for marked in [
+        "SELECT * FROM orders o|",
+        "SELECT * FROM shop.orders b|",
+        "SELECT * FROM orders o JOIN products p|",
+        "SELECT * FROM orders cu|",
+        "SELECT * FROM orders, products pr|",
+        "SELECT * FROM (SELECT 1 FROM orders) s|",
+        "SELECT count(*) n|",
+        "SELECT sum(o.price) pri|",
+        "SELECT o.price p|",
+        "UPDATE products p|",
+    ] {
+        assert!(labels(marked).is_empty(), "{marked}: {:?}", labels(marked));
+    }
+    for (marked, first) in [
+        ("SELECT * FROM orders wh|", "WHERE"),
+        ("SELECT * FROM orders o w|", "WHERE"),
+        ("SELECT * FROM orders le|", "LEFT JOIN"),
+        ("UPDATE products se|", "SET"),
+        ("SELECT count(*) fr|", "FROM"),
+    ] {
+        assert_eq!(labels(marked).first().map(String::as_str), Some(first), "{marked}: {:?}", labels(marked));
+    }
+}
+
 #[test]
 fn a_complete_word_leaves_enter_to_the_editor() {
     for marked in ["SELECT|", "select|", "SELECT * FROM orders|", "SELECT * FROM orders WHERE id|"] {

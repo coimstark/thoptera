@@ -28,13 +28,11 @@ pub mod builder;
 pub mod builder_view;
 pub mod completion;
 pub mod format;
-pub mod history_drawer;
 pub mod plan;
 
 pub use builder_view::QueryBuilderState;
 pub use completion::SqlCompletionProvider;
 pub use format::{extract_statement_at_cursor, format_sql};
-pub use history_drawer::{HistoryDrawerCallbacks, QueryLibraryState, render_history_drawer};
 
 pub struct QueryTabState {
     pub title: String,
@@ -47,7 +45,6 @@ pub struct QueryTabState {
     pub completion_catalog: Rc<RefCell<completion::Catalog>>,
     /// Counts how often the catalog was started anew: what was read for an earlier one is dropped.
     completion_epoch: u64,
-    pub library: Entity<QueryLibraryState>,
     pub execution_seq: u64,
     pub executed_sql: Option<String>,
     pub executed_connection_id: Option<String>,
@@ -72,6 +69,8 @@ pub struct QueryTabState {
     pub dirty: bool,
     /// The text that is kept elsewhere: as it was opened or last saved.
     pub kept_sql: String,
+    /// The saved query this tab shows, once it has a name.
+    pub saved_id: Option<String>,
     pub inspected_cell: Option<InspectedCell>,
     pub details_search_input: Entity<InputState>,
     /// Kept while hidden, so that going back to the text loses nothing.
@@ -108,7 +107,6 @@ impl QueryTabState {
             ed.lsp_mut().completion_provider = Some(provider);
             ed.lsp_mut().set_completion_highlighter(Rc::new(|_, item| completion::matched(item)));
         });
-        let library = cx.new(|cx| QueryLibraryState::new(window, cx));
         let details_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search for field…"));
         Self {
             title: title.into(),
@@ -120,7 +118,6 @@ impl QueryTabState {
             completion,
             completion_catalog,
             completion_epoch: 0,
-            library,
             execution_seq: 0,
             executed_sql: Some(initial_sql.clone()),
             executed_connection_id: connection_id,
@@ -143,6 +140,7 @@ impl QueryTabState {
             affected_rows: None,
             dirty: false,
             kept_sql: initial_sql.clone(),
+            saved_id: None,
             inspected_cell: None,
             details_search_input,
             builder: None,
@@ -386,11 +384,7 @@ pub struct QueryViewCallbacks {
     pub on_tx_begin: crate::features::UiFn,
     pub on_tx_commit: crate::features::UiFn,
     pub on_tx_rollback: crate::features::UiFn,
-    pub on_history_refresh: crate::features::UiFn,
-    pub on_history_delete: crate::features::UiFn1<String>,
-    pub on_history_clear: crate::features::UiFn,
-    pub on_saved_save: crate::features::UiFn,
-    pub on_saved_delete: crate::features::UiFn1<String>,
+    pub on_save: crate::features::UiFn,
     pub on_inspect_toggle: crate::features::UiFn,
     /// Reads the tables, columns and foreign keys the builder offers.
     pub on_builder_load: crate::features::UiFn,
@@ -423,14 +417,8 @@ pub fn render_query_workspace(
     let on_tx_begin = callbacks.on_tx_begin.clone();
     let on_tx_commit = callbacks.on_tx_commit.clone();
     let on_tx_rollback = callbacks.on_tx_rollback.clone();
-    let on_save = callbacks.on_saved_save.clone();
+    let on_save = callbacks.on_save.clone();
     let on_inspect = callbacks.on_inspect_toggle.clone();
-    let _ = (
-        &callbacks.on_history_refresh,
-        &callbacks.on_history_delete,
-        &callbacks.on_history_clear,
-        &callbacks.on_saved_delete,
-    );
 
     let limit_options: [(&str, Option<usize>); 4] =
         [("Limit 100", Some(100)), ("Limit 500", Some(500)), ("Limit 2000", Some(2000)), ("No Limit", None)];

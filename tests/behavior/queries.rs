@@ -18,6 +18,7 @@ pub const SCENARIOS: &[Scenario] = &[
     scenario("query::only_the_statement_at_the_cursor_runs", only_the_statement_at_the_cursor_runs),
     scenario("query::a_batch_stops_at_its_mistake", a_batch_stops_at_its_mistake),
     scenario("query::a_long_statement_is_stopped", a_long_statement_is_stopped),
+    scenario("query::stopping_one_leaves_the_others", stopping_one_leaves_the_others),
     scenario("query::the_history_brings_a_statement_back", the_history_brings_a_statement_back),
     scenario("query::a_result_is_copied", a_result_is_copied),
     Scenario { name: "query::a_plan_is_shown", feature: "Explain", run: a_plan_is_shown },
@@ -32,7 +33,7 @@ pub fn write(app: &mut Screen, sql: &str) {
 }
 
 /// Where results are, under the text.
-fn below(at: Point<Pixels>) -> bool {
+pub fn below(at: Point<Pixels>) -> bool {
     at.y > px(500.)
 }
 
@@ -85,6 +86,39 @@ fn a_long_statement_is_stopped(folder: &Path) {
     app.wait_for("42");
 }
 
+fn stopping_one_leaves_the_others(folder: &Path) {
+    let (server, mut app) = open(folder, "CREATE TABLE harbours (id int PRIMARY KEY)");
+    app.wait_for("harbours");
+    let running = |sql: &str| {
+        let sql = sql.replace('\'', "''");
+        format!("select count(*) from pg_stat_activity where query = '{sql}' and state = 'active'")
+    };
+    let [first, second] = ["select pg_sleep(3), 'arrived' as a", "select pg_sleep(60)"];
+    for sql in [first, second] {
+        app.press("main-n");
+        write(&mut app, sql);
+        app.press("main-enter");
+        server.wait_for(&running(sql), "1");
+    }
+    app.press("main-.");
+    server.wait_for(&running(second), "0");
+    expect("the first is running", server.ask(&running(first)), "1");
+    app.click("Query 1.sql");
+    app.wait_for_at("arrived", below);
+    // Closing a query that runs asks first, and then stops it.
+    app.click("Query 2.sql");
+    app.press("main-enter");
+    server.wait_for(&running(second), "1");
+    write(&mut app, "");
+    app.press("main-w");
+    app.wait_for_part("still running");
+    app.click("Cancel");
+    server.wait_for(&running(second), "1");
+    app.press("main-w");
+    app.click("Discard and Close");
+    server.wait_for(&running(second), "0");
+}
+
 fn the_history_brings_a_statement_back(folder: &Path) {
     let shop = Shop::new(folder);
     let mut app = shop.query();
@@ -98,6 +132,12 @@ fn the_history_brings_a_statement_back(folder: &Path) {
     app.until("the statement in an editor", |app| (app.sql() == "select 'remember me' as a").then_some(()));
     app.press("main-enter");
     app.wait_for_at("remember me", below);
+    app.click("Clear History…");
+    app.click("Cancel");
+    app.sees("select 1");
+    app.click("Clear History…");
+    app.click_control(gpui_kit::Role::Button, "Clear");
+    app.wait_for("No recent queries");
 }
 
 fn a_result_is_copied(folder: &Path) {

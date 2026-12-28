@@ -59,8 +59,9 @@ pub fn build_fixture_workspace(
 ) -> ThopteraWorkspace {
     ensure_fixture_services(cx);
     let connection_center = cx.new(|cx| ConnectionCenterState::new(window, cx));
-    let pg_explorer = cx.new(|cx| ExplorerState::new(window, cx));
-    let rd_explorer = cx.new(|cx| ExplorerState::new(window, cx));
+    let nav_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+    let pg_explorer = cx.new(|cx| ExplorerState::new(nav_filter.clone(), cx));
+    let rd_explorer = cx.new(|cx| ExplorerState::new(nav_filter, cx));
     let plugins = cx.new(|cx| PluginsWorkbenchState::new(window, cx));
     let focus_handle = cx.focus_handle();
 

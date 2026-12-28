@@ -469,6 +469,11 @@ pub fn can_empty(db_type: DatabaseType, items: &[ObjectDetailItem]) -> bool {
     !items.is_empty() && items.iter().all(|item| empty_table_sql(db_type, item).is_some())
 }
 
+/// Saved queries are kept by the app, so a read-only connection does not protect them.
+fn are_saved_queries(items: &[ObjectDetailItem]) -> bool {
+    !items.is_empty() && items.iter().all(|item| item.kind_label == "Query")
+}
+
 fn object_menu(
     menu: PopupMenu,
     items: &[ObjectDetailItem],
@@ -495,7 +500,8 @@ fn object_menu(
         let run = run.duplicate.clone();
         std::rc::Rc::new(move |item, window, cx| run((item, with_data), window, cx))
     };
-    let renames = can_modify && item.zip(db_type).is_some_and(|(it, db)| can_rename(db, it));
+    let saved = are_saved_queries(items);
+    let renames = saved || can_modify && item.zip(db_type).is_some_and(|(it, db)| can_rename(db, it));
     let empties = can_modify && db_type.is_some_and(|db| can_empty(db, items));
     let (empty, delete) = (run.empty.clone(), run.delete.clone());
     menu.item(action("Open", true, &run.open))
@@ -506,7 +512,9 @@ fn object_menu(
         .item(action("Rename…", renames, &run.rename))
         .separator()
         .item(command_for_all("Empty", "Table", items, empties, move |items, window, cx| empty(items, window, cx)))
-        .item(command_for_all("Delete", "", items, can_modify, move |items, window, cx| delete(items, window, cx)))
+        .item(command_for_all("Delete", "", items, saved || can_modify, move |items, window, cx| {
+            delete(items, window, cx)
+        }))
 }
 
 /// Whether a duplicate keeps keys, indexes and defaults. Other engines copy bare columns.
@@ -578,6 +586,7 @@ pub fn render_objects_browser(
     let on_open_for_tb = cb.on_open_object.clone();
     let on_design_for_tb = cb.on_design_object.clone();
     let on_del_for_tb = cb.on_delete_objects.clone();
+    let can_delete = has_conn && !selected_items.is_empty() && (can_modify || are_saved_queries(&selected_items));
     let on_new = cb.on_new_object.clone();
     let on_ai = cb.on_ask_ai.clone();
     let on_imp = cb.on_import.clone();
@@ -660,17 +669,17 @@ pub fn render_objects_browser(
                         }),
                 ))
                 .child(disabled_dim(
-                    !has_conn || sel_for_del.is_empty() || !can_modify,
+                    !can_delete,
                     IconButton::new(
                         "obj-del",
                         IconName::Trash,
-                        if can_modify { "Drop / Delete Object" } else { "Drop Object (Read-only)" },
+                        if can_modify || can_delete { "Drop / Delete Object" } else { "Drop Object (Read-only)" },
                     )
                     .small()
                     .variant(ButtonVariant::Ghost)
-                    .disabled(!has_conn || sel_for_del.is_empty() || !can_modify)
+                    .disabled(!can_delete)
                     .on_click(move |_, w, cx| {
-                        if can_modify {
+                        if can_delete {
                             on_del_for_tb(sel_for_del.to_vec(), w, cx);
                         }
                     }),

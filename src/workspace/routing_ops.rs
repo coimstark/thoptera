@@ -120,9 +120,10 @@ impl ThopteraWorkspace {
     /// Opens an object of the current category in the tab made for it.
     pub fn open_object(&mut self, it: ObjectDetailItem, database: &str, window: &mut Window, cx: &mut Context<Self>) {
         match self.object_category {
-            ToolbarCategory::Query => {
-                self.open_new_query_tab(Some(it.detail_sql_or_meta), window, cx);
-            }
+            ToolbarCategory::Query => match self.saved_query(&it, cx) {
+                Some(saved) => self.open_saved_query(saved, window, cx),
+                None => drop(self.open_new_query_tab(Some(it.detail_sql_or_meta), window, cx)),
+            },
             ToolbarCategory::Backup => self.open_backup_tab(window, cx),
             ToolbarCategory::User => self.open_admin_tab(AdminTab::Users, window, cx),
             ToolbarCategory::Function => {

@@ -6,7 +6,7 @@ use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AsyncWindowContext, Context, Entity, FocusHandle, Focusable,
+    AnyElement, AnyWindowHandle, App, AsyncWindowContext, Context, Entity, EntityId, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -68,6 +68,7 @@ pub mod routing;
 pub mod routing_ext;
 pub mod routing_multi_model;
 pub mod routing_ops;
+mod saved_queries;
 pub mod windows;
 
 pub use fixtures::FixtureKind;
@@ -179,7 +180,7 @@ pub struct ThopteraWorkspace {
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
     pub default_page_size: usize,
     pub tracker: TaskTracker,
-    pub active_query_cancels: HashMap<String, CancellationToken>,
+    pub active_query_cancels: HashMap<EntityId, CancellationToken>,
     pub locale: Locale,
     pub mcp_policy: dbx_core::storage::McpGlobalPolicy,
     pub _subs: Vec<Subscription>,
@@ -199,7 +200,8 @@ impl ThopteraWorkspace {
     fn new_with_session(load_session: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         ensure_real_services(cx);
         let connection_center = cx.new(|cx| ConnectionCenterState::new(window, cx));
-        let explorer = cx.new(|cx| ExplorerState::new(window, cx));
+        let nav_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let explorer = cx.new(|cx| ExplorerState::new(nav_filter, cx));
         let assistant = cx.new(|cx| {
             AssistantState::new(String::new(), String::new(), None, default_ai_config(AiProvider::Openai), window, cx)
         });
@@ -473,7 +475,8 @@ impl ThopteraWorkspace {
         if let Some(existing) = self.explorers_by_conn.get(&conn.id).cloned() {
             return existing;
         }
-        let exp = cx.new(|cx| ExplorerState::new(window, cx));
+        let filter = self.explorer.read(cx).filter_input.clone();
+        let exp = cx.new(|cx| ExplorerState::new(filter, cx));
         exp.update(cx, |e, cx| e.set_db_type(conn.db_type, window, cx));
         self.explorers_by_conn.insert(conn.id.clone(), exp.clone());
         exp
@@ -754,11 +757,8 @@ impl ThopteraWorkspace {
                 let q_tx_b = q.clone();
                 let q_tx_c = q.clone();
                 let q_tx_r = q.clone();
-                let q_hr = q.clone();
-                let q_hd = q.clone();
-                let q_hc = q.clone();
                 let q_ss = q.clone();
-                let q_sd = q.clone();
+                let q_stop = q.clone();
                 let cb = QueryViewCallbacks {
                     on_run: Rc::new({
                         let this = this.clone();
@@ -785,10 +785,7 @@ impl ThopteraWorkspace {
                     on_cancel: Rc::new({
                         let this = this.clone();
                         move |_, cx| {
-                            let _ = this.update(cx, |ws, cx| {
-                                ws.cancel_all_active_queries();
-                                cx.notify();
-                            });
+                            let _ = this.update(cx, |ws, _| ws.cancel_query(q_stop.entity_id()));
                         }
                     }),
                     on_format: Rc::new(move |window, cx| {
@@ -812,35 +809,10 @@ impl ThopteraWorkspace {
                             let _ = this.update(cx, |ws, cx| ws.rollback_query_tx(q_tx_r.clone(), window, cx));
                         }
                     }),
-                    on_history_refresh: Rc::new({
+                    on_save: Rc::new({
                         let this = this.clone();
                         move |window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.refresh_query_library(&q_hr, window, cx));
-                        }
-                    }),
-                    on_history_delete: Rc::new({
-                        let this = this.clone();
-                        move |id, window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.delete_history_entry(q_hd.clone(), id, window, cx));
-                        }
-                    }),
-                    on_history_clear: Rc::new({
-                        let this = this.clone();
-                        move |window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.clear_history_entries_action(q_hc.clone(), window, cx));
-                        }
-                    }),
-                    on_saved_save: Rc::new({
-                        let this = this.clone();
-                        move |window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.save_current_query_script(q_ss.clone(), window, cx));
-                        }
-                    }),
-                    on_saved_delete: Rc::new({
-                        let this = this.clone();
-                        move |id, window, cx| {
-                            let _ =
-                                this.update(cx, |ws, cx| ws.delete_saved_query_script(q_sd.clone(), id, window, cx));
+                            let _ = this.update(cx, |ws, cx| ws.save_query(q_ss.clone(), window, cx));
                         }
                     }),
                     on_inspect_toggle: Rc::new({
@@ -1116,6 +1088,14 @@ impl ThopteraWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Saved queries are kept here and not in the database, so a read-only connection does not matter.
+        if let Some(saved) = items.iter().map(|item| self.saved_query(item, cx)).collect::<Option<Vec<_>>>()
+            && !saved.is_empty()
+            && self.object_category == ToolbarCategory::Query
+        {
+            self.delete_saved_queries(saved, window, cx);
+            return;
+        }
         let Some(cfg) = self.writable_connection(window, cx) else { return };
         let mut statements = Vec::new();
         for item in &items {
@@ -1172,6 +1152,12 @@ impl ThopteraWorkspace {
     }
 
     fn ask_new_name(&mut self, database: String, item: ObjectDetailItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.object_category == ToolbarCategory::Query
+            && let Some(saved) = self.saved_query(&item, cx)
+        {
+            self.rename_saved_query(saved, window, cx);
+            return;
+        }
         let Some(cfg) = self.writable_connection(window, cx) else { return };
         let message =
             format!("Connection: {}\n\nQueries, views and programs that use the old name may stop working.", cfg.name);
@@ -1368,9 +1354,10 @@ impl Render for ThopteraWorkspace {
                     q.update(cx, |st, cx| st.format_editor(window, cx));
                 }
             }))
-            .on_action(cx.listener(|ws, _: &CancelQuery, _, cx| {
-                ws.cancel_all_active_queries();
-                cx.notify();
+            .on_action(cx.listener(|ws, _: &CancelQuery, _, _| {
+                if let Some(tab) = ws.tabs.get(ws.active_tab) {
+                    ws.cancel_query(tab.entity_id());
+                }
             }))
             .key_context(crate::commands::WORKSPACE_CONTEXT)
             .on_action(cx.listener(|ws, _: &DismissModal, _, cx| {
@@ -1383,7 +1370,7 @@ impl Render for ThopteraWorkspace {
                     }
                 }
                 Some(DocumentTab::Query(q)) => {
-                    ws.save_current_query_script(q, window, cx);
+                    ws.save_query(q, window, cx);
                 }
                 _ => {}
             }))
@@ -1413,6 +1400,14 @@ impl Render for ThopteraWorkspace {
                 ws.open_settings_surface(cx);
             }))
             .on_action(cx.listener(|ws, _: &RefreshExplorer, window, cx| {
+                // What is in front: the rows of a table, or else the names in the tree.
+                let front = ws.tabs.get(ws.active_tab).filter(|_| !ws.objects_tab_active);
+                if let Some(DocumentTab::DataGrid(grid)) = front.cloned() {
+                    if !ws.grid_navigation_blocked(&grid, window, cx) {
+                        ws.reload_grid(&grid, window, cx);
+                    }
+                    return;
+                }
                 if let Some(conn) = ws.active_document_connection(cx).cloned()
                     && let Some(db) = ws.active_document_database(cx)
                 {
@@ -1573,15 +1568,9 @@ impl ThopteraWorkspace {
                 move |window, cx| {
                     let _ = this.update(cx, |ws, cx| {
                         if let Some(DocumentTab::Query(q)) = ws.tabs.get(ws.active_tab).cloned() {
-                            ws.save_current_query_script(q, window, cx);
+                            ws.save_query(q, window, cx);
                         }
                     });
-                }
-            }),
-            on_delete_saved_query: Rc::new({
-                let this = this.clone();
-                move |id, window, cx| {
-                    let _ = this.update(cx, |ws, cx| ws.delete_saved_query_from_explorer(id, window, cx));
                 }
             }),
             on_select_connection: Rc::new({
@@ -1720,6 +1709,7 @@ impl ThopteraWorkspace {
         let sidebar = render_explorer_sidebar(
             ExplorerSidebarProps {
                 explorer: &active_exp,
+                explorers: &self.explorers_by_conn,
                 cursor: &self.tree_cursor,
                 connections: &self.connections,
                 groups: &self.groups,
@@ -1966,7 +1956,7 @@ impl ThopteraWorkspace {
                             if matches!(ws.object_category, ToolbarCategory::Table | ToolbarCategory::View) {
                                 ws.open_structure_tab(active_db_d.clone(), it.schema, it.name, window, cx);
                             } else {
-                                ws.open_new_query_tab(Some(it.detail_sql_or_meta), window, cx);
+                                ws.open_object(it, &active_db_d, window, cx);
                             }
                         });
                     }
@@ -2198,6 +2188,12 @@ impl ThopteraWorkspace {
                                         });
                                     },
                                 );
+                            }
+                        }),
+                        on_clear_history: Rc::new({
+                            let this = this.clone();
+                            move |window, cx| {
+                                let _ = this.update(cx, |ws, cx| ws.clear_history(window, cx));
                             }
                         }),
                         on_open_sql: Rc::new({

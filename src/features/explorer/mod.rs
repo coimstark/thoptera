@@ -99,12 +99,19 @@ pub enum NavOutlineRowKind {
 
 #[derive(Clone, Debug)]
 pub struct NavOutlineRow {
+    /// The connection whose database, schema or object it is. Groups and connections have none.
+    pub owner: String,
     pub depth: usize,
     pub kind: NavOutlineRowKind,
 }
 
 impl NavOutlineRow {
-    pub fn key(&self) -> &str {
+    /// Its place in the whole tree. Two connections can have the same tables.
+    fn id(&self) -> String {
+        format!("{}/{}", self.owner, self.key())
+    }
+
+    fn key(&self) -> &str {
         match &self.kind {
             NavOutlineRowKind::GroupHeader { key, .. }
             | NavOutlineRowKind::Connection { key, .. }
@@ -179,7 +186,6 @@ pub struct ExplorerState {
     pub active_tab: ExplorerSidebarTab,
     pub db_type: Option<DatabaseType>,
     pub filter_input: Entity<InputState>,
-    pub filter_text: String,
     pub databases: Vec<DatabaseInfo>,
     pub schemas_by_db: HashMap<String, Vec<String>>,
     pub tables_by_scope: HashMap<(String, String), Vec<TableInfo>>,
@@ -199,11 +205,10 @@ pub struct ExplorerState {
 }
 
 impl ExplorerState {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let sub = cx.subscribe(&filter_input, |this, input, event, cx| {
+    /// The search field is that of the whole tree.
+    pub fn new(filter_input: Entity<InputState>, cx: &mut Context<Self>) -> Self {
+        let sub = cx.subscribe(&filter_input, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                this.filter_text = input.read(cx).value().to_string();
                 this.rebuild_tree(cx);
             }
         });
@@ -211,7 +216,6 @@ impl ExplorerState {
             active_tab: ExplorerSidebarTab::Items,
             db_type: None,
             filter_input,
-            filter_text: String::new(),
             databases: Vec::new(),
             schemas_by_db: HashMap::new(),
             tables_by_scope: HashMap::new(),
@@ -280,7 +284,7 @@ impl ExplorerState {
     }
 
     pub fn rebuild_tree(&mut self, cx: &mut Context<Self>) {
-        let filter = self.filter_text.trim().to_ascii_lowercase();
+        let filter = self.filter_input.read(cx).value().trim().to_ascii_lowercase();
         let family = self.db_type.map(ExplorerFamily::for_db_type).unwrap_or(ExplorerFamily::Relational);
         let mut nodes = HashMap::new();
 
@@ -382,6 +386,7 @@ fn collect_scope_nodes(
 
 pub fn build_nav_outline_rows(
     exp: &ExplorerState,
+    explorers: &HashMap<String, Entity<ExplorerState>>,
     connections: &[ConnectionConfig],
     groups: &[ConnectionGroupEntry],
     connected_ids: &HashSet<String>,
@@ -389,8 +394,9 @@ pub fn build_nav_outline_rows(
     active_connection_id: Option<&str>,
     active_only: bool,
     favorites_only: bool,
+    cx: &App,
 ) -> Vec<NavOutlineRow> {
-    let filter = exp.filter_text.trim().to_ascii_lowercase();
+    let filter = exp.filter_input.read(cx).value().trim().to_ascii_lowercase();
     let active_conn_id = active_connection_id.unwrap_or("");
     let mut group_names: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
     if group_names.is_empty() {
@@ -418,7 +424,7 @@ pub fn build_nav_outline_rows(
                     return false;
                 }
                 if !filter.is_empty()
-                    && cfg.id != active_conn_id
+                    && !is_conn
                     && !cfg.name.to_ascii_lowercase().contains(&filter)
                     && !cfg.host.to_ascii_lowercase().contains(&filter)
                 {
@@ -435,6 +441,7 @@ pub fn build_nav_outline_rows(
         let grp_key = format!("grp:{g_name}");
         let grp_expanded = !filter.is_empty() || !exp.collapsed_keys.contains(&grp_key);
         rows.push(NavOutlineRow {
+            owner: String::new(),
             depth: 0,
             kind: NavOutlineRowKind::GroupHeader { key: grp_key, label: g_name, expanded: grp_expanded },
         });
@@ -446,20 +453,27 @@ pub fn build_nav_outline_rows(
             let is_connected = connected_ids.contains(&cfg.id);
             let is_active = cfg.id == active_conn_id;
             let conn_key = format!("conn:{}", cfg.id);
-            let conn_expanded = is_active && is_connected && !exp.collapsed_keys.contains(&conn_key);
+            // Every open connection keeps its objects in sight, so choosing another one moves no row.
+            let own = if is_active { Some(exp) } else { explorers.get(&cfg.id).map(|own| own.read(cx)) };
+            let own = own.filter(|own| is_connected && !own.collapsed_keys.contains(&conn_key));
 
             rows.push(NavOutlineRow {
+                owner: String::new(),
                 depth: 1,
                 kind: NavOutlineRowKind::Connection {
                     key: conn_key,
                     cfg: Box::new(cfg.clone()),
                     is_connected,
                     is_active,
-                    expanded: conn_expanded,
+                    expanded: own.is_some(),
                 },
             });
-            if conn_expanded {
-                append_explorer_rows(exp, &filter, 2, &mut rows);
+            if let Some(own) = own {
+                let start = rows.len();
+                append_explorer_rows(own, &filter, 2, &mut rows);
+                for row in &mut rows[start..] {
+                    row.owner = cfg.id.clone();
+                }
             }
         }
     }
@@ -482,6 +496,7 @@ fn append_explorer_rows(exp: &ExplorerState, filter: &str, base_depth: usize, ro
                 .collect();
             if filter.is_empty() || !matching.is_empty() || group_name.to_ascii_lowercase().contains(filter) {
                 rows.push(NavOutlineRow {
+                    owner: String::new(),
                     depth: base_depth,
                     kind: NavOutlineRowKind::NonRelationalGroup {
                         key: grp_key,
@@ -492,6 +507,7 @@ fn append_explorer_rows(exp: &ExplorerState, filter: &str, base_depth: usize, ro
                 if grp_expanded {
                     for (name, sub) in matching {
                         rows.push(NavOutlineRow {
+                            owner: String::new(),
                             depth: base_depth + 1,
                             kind: NavOutlineRowKind::NonRelationalEntry {
                                 id: format!("nrentry:{group_name}:{name}"),
@@ -515,6 +531,7 @@ fn append_explorer_rows(exp: &ExplorerState, filter: &str, base_depth: usize, ro
         let db_expanded = !filter.is_empty()
             || if loaded { !exp.collapsed_keys.contains(&db_key) } else { exp.expanded_optional.contains(&db_key) };
         rows.push(NavOutlineRow {
+            owner: String::new(),
             depth: base_depth,
             kind: NavOutlineRowKind::Database { key: db_key, database: db.name.clone(), expanded: db_expanded },
         });
@@ -549,6 +566,7 @@ fn append_explorer_rows(exp: &ExplorerState, filter: &str, base_depth: usize, ro
                         exp.expanded_optional.contains(&schema_key)
                     };
                 rows.push(NavOutlineRow {
+                    owner: String::new(),
                     depth: base_depth + 1,
                     kind: NavOutlineRowKind::Schema {
                         key: schema_key,
@@ -593,6 +611,7 @@ fn append_category_rows(
         let cat_key = format!("cat:{db}:{schema}:tables");
         let expanded = !filter.is_empty() || !exp.collapsed_keys.contains(&cat_key);
         rows.push(NavOutlineRow {
+            owner: String::new(),
             depth,
             kind: NavOutlineRowKind::Category {
                 key: cat_key,
@@ -606,6 +625,7 @@ fn append_category_rows(
         if expanded {
             for t in regular_tables {
                 rows.push(NavOutlineRow {
+                    owner: String::new(),
                     depth: depth + 1,
                     kind: NavOutlineRowKind::Table {
                         id: format!("table:{db}:{schema}:{}", t.name),
@@ -623,6 +643,7 @@ fn append_category_rows(
         let cat_key = format!("cat:{db}:{schema}:views");
         let expanded = !filter.is_empty() || exp.expanded_optional.contains(&cat_key);
         rows.push(NavOutlineRow {
+            owner: String::new(),
             depth,
             kind: NavOutlineRowKind::Category {
                 key: cat_key,
@@ -636,6 +657,7 @@ fn append_category_rows(
         if expanded {
             for v in views {
                 rows.push(NavOutlineRow {
+                    owner: String::new(),
                     depth: depth + 1,
                     kind: NavOutlineRowKind::Table {
                         id: format!("table:{db}:{schema}:{}", v.name),
@@ -655,6 +677,7 @@ fn append_category_rows(
         let cat_key = format!("cat:{db}:{schema}:functions");
         let expanded = !filter.is_empty() || exp.expanded_optional.contains(&cat_key);
         rows.push(NavOutlineRow {
+            owner: String::new(),
             depth,
             kind: NavOutlineRowKind::Category {
                 key: cat_key,
@@ -668,6 +691,7 @@ fn append_category_rows(
         if expanded {
             for f in matching_fns {
                 rows.push(NavOutlineRow {
+                    owner: String::new(),
                     depth: depth + 1,
                     kind: NavOutlineRowKind::Function {
                         id: format!("fn:{db}:{schema}:{}", f.name),
@@ -682,8 +706,9 @@ fn append_category_rows(
 }
 
 /// The tables and views of `database` that the tree shows, from top to bottom.
-fn table_ids(rows: &[NavOutlineRow], database: &str) -> Vec<String> {
+fn table_ids(rows: &[NavOutlineRow], owner: &str, database: &str) -> Vec<String> {
     rows.iter()
+        .filter(|row| row.owner == owner)
         .filter_map(|row| match &row.kind {
             NavOutlineRowKind::Table { id, database: db, .. } if db == database => Some(id.clone()),
             _ => None,
@@ -692,9 +717,10 @@ fn table_ids(rows: &[NavOutlineRow], database: &str) -> Vec<String> {
 }
 
 /// The objects behind `ids`, in the order of `ids`.
-fn selected_tables(rows: &[NavOutlineRow], ids: &[String]) -> Vec<(ObjectKey, ObjectDetailItem)> {
+fn selected_tables(rows: &[NavOutlineRow], owner: &str, ids: &[String]) -> Vec<(ObjectKey, ObjectDetailItem)> {
     let mut found: Vec<_> = rows
         .iter()
+        .filter(|row| row.owner == owner)
         .filter_map(|row| match &row.kind {
             NavOutlineRowKind::Table { id, database, schema, table, table_type } => {
                 let place = ids.iter().position(|other| other == id)?;
@@ -709,14 +735,14 @@ fn selected_tables(rows: &[NavOutlineRow], ids: &[String]) -> Vec<(ObjectKey, Ob
 }
 
 /// The selected objects of one schema, in the order of the tree.
-fn tables_in(rows: &[NavOutlineRow], ids: &[String], database: &str, schema: &str) -> Vec<String> {
+fn tables_in(rows: &[NavOutlineRow], owner: &str, ids: &[String], database: &str, schema: &str) -> Vec<String> {
     let name = |row: &NavOutlineRow| match &row.kind {
         NavOutlineRowKind::Table { id, database: db, schema: sc, table, .. } => {
             (db == database && sc == schema && ids.contains(id)).then(|| table.clone())
         }
         _ => None,
     };
-    rows.iter().filter_map(name).collect()
+    rows.iter().filter(|row| row.owner == owner).filter_map(name).collect()
 }
 
 /// Tables and views on their way out of the tree.
@@ -783,6 +809,8 @@ fn takes_tables(row: Stateful<Div>, place: DropPlace, on_drop: &OnDropTables, hi
 
 pub struct ExplorerSidebarProps<'a> {
     pub explorer: &'a Entity<ExplorerState>,
+    /// Those of all connections that were opened.
+    pub explorers: &'a HashMap<String, Entity<ExplorerState>>,
     pub cursor: &'a Entity<ListCursor>,
     pub connections: &'a [ConnectionConfig],
     pub groups: &'a [ConnectionGroupEntry],
@@ -828,7 +856,6 @@ pub struct ExplorerCallbacks {
     pub on_open_sql: crate::features::UiFn1<String>,
     pub on_new_blank_query: crate::features::UiFn,
     pub on_save_current_query: crate::features::UiFn,
-    pub on_delete_saved_query: crate::features::UiFn1<String>,
     pub on_refresh_library: crate::features::UiFn,
 }
 
@@ -859,10 +886,10 @@ pub fn render_explorer_sidebar(
     let active_conn_id = props.active_connection.map(|cfg| cfg.id.as_str());
     let active_db = props.active_database.unwrap_or("").to_string();
     let selected: Rc<Vec<String>> = Rc::new(exp.selected_ids.clone());
-    let writable = props.active_connection.filter(|cfg| !cfg.read_only).map(|cfg| cfg.db_type);
 
     let rows = build_nav_outline_rows(
         exp,
+        props.explorers,
         props.connections,
         props.groups,
         props.connected_ids,
@@ -870,6 +897,7 @@ pub fn render_explorer_sidebar(
         active_conn_id,
         props.active_only,
         props.favorites_only,
+        cx,
     );
     let rows = Rc::new(rows);
     let row_count = rows.len();
@@ -912,7 +940,6 @@ pub fn render_explorer_sidebar(
                 )
                 .child(Button::new("nav-clear-filters", "Clear Filters").ghost().small().on_click(move |_, w, cx| {
                     exp_clear.update(cx, |e, cx| {
-                        e.filter_text.clear();
                         e.filter_input.update(cx, |inp, cx| inp.set_value("", w, cx));
                         e.rebuild_tree(cx);
                     });
@@ -926,7 +953,17 @@ pub fn render_explorer_sidebar(
                 .into_any_element()
         }
     } else {
-        let exp_handle = props.explorer.clone();
+        let active_exp = props.explorer.clone();
+        let explorers = props.explorers.clone();
+        let explorer_of = {
+            let (active_exp, active) = (active_exp.clone(), active_conn_id.unwrap_or("").to_owned());
+            move |owner: &str| match explorers.get(owner) {
+                Some(own) if owner != active => own.clone(),
+                _ => active_exp.clone(),
+            }
+        };
+        let writable_of: HashMap<String, DatabaseType> =
+            props.connections.iter().filter(|cfg| !cfg.read_only).map(|cfg| (cfg.id.clone(), cfg.db_type)).collect();
         let cb_connect = callbacks.on_connect_connection.clone();
         let cb_disconnect = callbacks.on_disconnect_connection.clone();
         let cb_sel_conn = callbacks.on_select_connection.clone();
@@ -949,19 +986,20 @@ pub fn render_explorer_sidebar(
         let cb_diff = callbacks.on_open_schema_diff.clone();
         let cb_dc = callbacks.on_open_data_compare.clone();
         let cb_drop = callbacks.on_drop_tables.clone();
-        // Databases, schemas and tables are those of the active connection.
+        // What is done with a row is done by the active connection, so its own becomes that first.
         let active_id = props.active_connection.map(|c| c.id.clone()).unwrap_or_default();
         let cb_load_db = callbacks.on_load_database.clone();
         let cb_load_sc = callbacks.on_load_schema.clone();
 
         let on_key = {
-            let (rows, exp, cursor) = (rows.clone(), exp_handle.clone(), props.cursor.clone());
+            let (rows, explorer_of, cursor) = (rows.clone(), explorer_of.clone(), props.cursor.clone());
+            let active_id = active_id.clone();
             let (on_conn, on_sel, on_ldb, on_lsc) =
                 (cb_connect.clone(), cb_sel_conn.clone(), cb_load_db.clone(), cb_load_sc.clone());
             let (on_cat, on_obj, on_open, on_nr) =
                 (cb_sel_cat.clone(), cb_sel_obj.clone(), cb_open_tbl.clone(), cb_open_nr.clone());
             move |event: &KeyDownEvent, w: &mut Window, cx: &mut App| {
-                let at = cursor.read(cx).at.as_ref().and_then(|key| rows.iter().position(|row| row.key() == key));
+                let at = cursor.read(cx).at.as_ref().and_then(|key| rows.iter().position(|row| row.id() == *key));
                 let mut target = step(event, at, rows.len());
                 let row = at.map(|ix| (ix, &rows[ix]));
                 let plain = !event.keystroke.modifiers.modified();
@@ -981,19 +1019,33 @@ pub fn render_explorer_sidebar(
                     }
                     _ => {}
                 }
+                let enter = |row: &NavOutlineRow, w: &mut Window, cx: &mut App| {
+                    if !row.owner.is_empty() && row.owner != active_id {
+                        on_sel(row.owner.clone(), w, cx);
+                    }
+                };
                 if let Some(ix) = target {
                     cx.stop_propagation();
-                    put_cursor(&cursor, ix, rows[ix].key(), cx);
-                    match &rows[ix].kind {
+                    let row = &rows[ix];
+                    put_cursor(&cursor, ix, &row.id(), cx);
+                    if row.expanded().is_none() {
+                        enter(row, w, cx);
+                    }
+                    let exp = explorer_of(&row.owner);
+                    match &row.kind {
                         NavOutlineRowKind::Table { id, database, .. } => {
                             let how = if event.keystroke.modifiers.shift { Pick::Range } else { Pick::Only };
-                            let order = table_ids(&rows, database);
+                            let order = table_ids(&rows, &row.owner, database);
                             let ids = exp.update(cx, |e, cx| {
                                 e.selected_ids = how.apply(&e.selected_ids, &order, id);
                                 cx.notify();
                                 e.selected_ids.clone()
                             });
-                            on_obj(selected_tables(&rows, &ids).into_iter().map(|(key, _)| key).collect(), w, cx);
+                            on_obj(
+                                selected_tables(&rows, &row.owner, &ids).into_iter().map(|(key, _)| key).collect(),
+                                w,
+                                cx,
+                            );
                         }
                         NavOutlineRowKind::Function { id, .. } | NavOutlineRowKind::NonRelationalEntry { id, .. } => {
                             exp.update(cx, |e, cx| {
@@ -1007,15 +1059,19 @@ pub fn render_explorer_sidebar(
                 }
                 let Some((_, row)) = row.filter(|_| open) else { return };
                 cx.stop_propagation();
+                enter(row, w, cx);
+                let exp = explorer_of(&row.owner);
                 match &row.kind {
                     NavOutlineRowKind::GroupHeader { key, .. } | NavOutlineRowKind::NonRelationalGroup { key, .. } => {
                         exp.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
                     }
                     NavOutlineRowKind::Connection { cfg, is_connected: false, .. } => on_conn((**cfg).clone(), w, cx),
-                    NavOutlineRowKind::Connection { key, is_active: true, .. } => {
-                        exp.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                    NavOutlineRowKind::Connection { cfg, is_active: false, .. } if opens(event) => {
+                        on_sel(cfg.id.clone(), w, cx);
                     }
-                    NavOutlineRowKind::Connection { cfg, .. } => on_sel(cfg.id.clone(), w, cx),
+                    NavOutlineRowKind::Connection { key, cfg, .. } => {
+                        explorer_of(&cfg.id).update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                    }
                     NavOutlineRowKind::Database { key, database, .. } => {
                         toggle_database(&exp, key, database, &on_ldb, w, cx);
                     }
@@ -1059,10 +1115,15 @@ pub fn render_explorer_sidebar(
                         .filter_map(|ix| rows.get(ix).map(|r| (ix, r.clone())))
                         .map(|(ix, row)| {
                             let indent_px = 6.0 + row.depth as f32 * 13.0;
-                            let exp_c = exp_handle.clone();
+                            let owner = row.owner.clone();
+                            let exp_c = explorer_of(&owner);
+                            let writable = writable_of.get(&owner).copied();
+                            let none = Rc::default();
+                            let selected = if owner == active_id || owner.is_empty() { &selected } else { &none };
                             let (key, label, open) = (row.key().to_owned(), row.label().to_owned(), row.expanded());
                             let depth = row.depth + 1;
-                            let here = cursor_at.as_deref() == Some(key.as_str());
+                            let row_id = row.id();
+                            let here = cursor_at.as_deref() == Some(row_id.as_str());
                             let picked = here || selected.contains(&key);
                             let body = match row.kind {
                                 NavOutlineRowKind::GroupHeader { key, label, expanded } => div()
@@ -1119,7 +1180,7 @@ pub fn render_explorer_sidebar(
                                     let on_ctx_del = cb_del_conn.clone();
                                     let on_ctx_q = cb_new_blank.clone();
                                     let on_ctx_ref = cb_refresh.clone();
-                                    let exp_chev = exp_handle.clone();
+                                    let (exp_chev, exp_own) = (explorer_of(&cfg.id), explorer_of(&cfg.id));
                                     let key_chev = key.clone();
                                     let (on_open, cfg_open) = (on_conn.clone(), cfg.clone());
 
@@ -1141,7 +1202,7 @@ pub fn render_explorer_sidebar(
                                                     on_conn(cfg_click.clone(), w, cx);
                                                 }
                                             } else if is_active && is_connected {
-                                                exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
+                                                exp_own.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
                                             } else {
                                                 on_sel(cid_sel.clone(), w, cx);
                                             }
@@ -1211,7 +1272,7 @@ pub fn render_explorer_sidebar(
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .when(is_active && is_connected, |d| {
+                                                        .when(is_connected, |d| {
                                                             d.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                                                 cx.stop_propagation();
                                                                 exp_chev.update(cx, |e, cx| {
@@ -1283,14 +1344,14 @@ pub fn render_explorer_sidebar(
                                 }
 
                                 NavOutlineRowKind::Database { key, database, expanded } => {
-                                    let is_curr = active_db.is_empty() || database == active_db;
+                                    let is_curr = owner == active_id && (active_db.is_empty() || database == active_db);
                                     let db_load = database.clone();
                                     let db_ctx = database.clone();
                                     let on_ldb = cb_load_db.clone();
                                     let on_er = cb_er.clone();
                                     let on_diff = cb_diff.clone();
                                     let place = DropPlace {
-                                        connection_id: active_id.clone(),
+                                        connection_id: owner.clone(),
                                         database: Some(database.clone()),
                                         schema: None,
                                     };
@@ -1353,7 +1414,7 @@ pub fn render_explorer_sidebar(
                                     let on_er = cb_er.clone();
                                     let on_diff = cb_diff.clone();
                                     let place = DropPlace {
-                                        connection_id: active_id.clone(),
+                                        connection_id: owner.clone(),
                                         database: Some(database.clone()),
                                         schema: Some(schema.clone()),
                                     };
@@ -1452,7 +1513,10 @@ pub fn render_explorer_sidebar(
                                     let is_sel = selected.contains(&id);
                                     // A right-click inside the selection is about all of it.
                                     let menu_items = if is_sel {
-                                        selected_tables(&rows, &selected).into_iter().map(|(_, item)| item).collect()
+                                        selected_tables(&rows, &owner, selected)
+                                            .into_iter()
+                                            .map(|(_, item)| item)
+                                            .collect()
                                     } else {
                                         vec![ObjectDetailItem::table(&database, &schema, &table, &table_type)]
                                     };
@@ -1461,15 +1525,16 @@ pub fn render_explorer_sidebar(
                                     // label under the pointer says how many come along.
                                     let mut tables = vec![table.clone()];
                                     if is_sel {
-                                        tables = tables_in(&rows, &selected, &database, &schema);
+                                        tables = tables_in(&rows, &owner, selected, &database, &schema);
                                     }
                                     let dragged = DraggedTables {
-                                        connection_id: active_id.clone(),
+                                        connection_id: owner.clone(),
                                         database: database.clone(),
                                         schema: schema.clone(),
                                         tables: Rc::new(tables),
                                     };
-                                    let (rows_click, exp_right) = (rows.clone(), exp_c.clone());
+                                    let (rows_click, exp_right, own_click) =
+                                        (rows.clone(), exp_c.clone(), owner.clone());
                                     let (id_right, on_right) = (id.clone(), cb_sel_obj.clone());
                                     let key_right = ObjectKey::new(&database, &schema, &table);
                                     let db_click = database.clone();
@@ -1520,13 +1585,13 @@ pub fn render_explorer_sidebar(
                                         })
                                         .on_click(move |ev, w, cx| {
                                             let how = Pick::of(ev.modifiers(), cx);
-                                            let order = table_ids(&rows_click, &db_click);
+                                            let order = table_ids(&rows_click, &own_click, &db_click);
                                             let ids = exp_c.update(cx, |e, cx| {
                                                 e.selected_ids = how.apply(&e.selected_ids, &order, &id);
                                                 cx.notify();
                                                 e.selected_ids.clone()
                                             });
-                                            let keys = selected_tables(&rows_click, &ids);
+                                            let keys = selected_tables(&rows_click, &own_click, &ids);
                                             on_obj(keys.into_iter().map(|(key, _)| key).collect(), w, cx);
                                             if ev.click_count() == 2 && how == Pick::Only {
                                                 on_open(d_open.clone(), s_open.clone(), t_open.clone(), w, cx);
@@ -1734,7 +1799,8 @@ pub fn render_explorer_sidebar(
                                         .into_any_element()
                                 }
                             };
-                            let cursor = cursor.clone();
+                            let (cursor, on_sel) = (cursor.clone(), cb_sel_conn.clone());
+                            let elsewhere = !owner.is_empty() && owner != active_id;
                             div()
                                 .id(("nav-item", ix))
                                 .test_support()
@@ -1745,11 +1811,14 @@ pub fn render_explorer_sidebar(
                                 .when_some(open, |item, open| item.aria_expanded(open))
                                 .relative()
                                 .w_full()
-                                .capture_any_mouse_down(move |_, _, cx| {
+                                .capture_any_mouse_down(move |_, w, cx| {
                                     cursor.update(cx, |cursor, cx| {
-                                        cursor.at = Some(key.clone());
+                                        cursor.at = Some(row_id.clone());
                                         cx.notify();
                                     });
+                                    if elsewhere {
+                                        on_sel(owner.clone(), w, cx);
+                                    }
                                 })
                                 .child(body)
                                 .when(here && focused, |item| {

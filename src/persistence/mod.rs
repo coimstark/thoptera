@@ -40,6 +40,8 @@ pub struct SavedTab {
     pub sql: Option<String>,
     /// The text of a query is kept nowhere else.
     pub unsaved: bool,
+    /// The saved query it shows.
+    pub saved_id: Option<String>,
 }
 
 impl Default for SavedTab {
@@ -53,6 +55,7 @@ impl Default for SavedTab {
             table: None,
             sql: None,
             unsaved: false,
+            saved_id: None,
         }
     }
 }

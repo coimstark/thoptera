@@ -45,6 +45,7 @@ pub struct InfoPaneCallbacks {
     pub on_add_snippet: crate::features::UiFn,
     pub on_delete_snippet: crate::features::UiFn1<Snippet>,
     pub on_open_sql: crate::features::UiFn1<String>,
+    pub on_clear_history: crate::features::UiFn,
 }
 
 fn info_meta_row(label: &str, value: impl Into<String>, c: &prism_ui::tokens::SemanticColors) -> AnyElement {
@@ -551,7 +552,22 @@ pub fn render_info_pane(props: InfoPaneProps<'_>, cb: InfoPaneCallbacks, cx: &Ap
                             ),
                     );
                 }
-                list.into_any_element()
+                let on_clear = cb.on_clear_history.clone();
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .child(
+                        div().p(px(6.0)).flex().justify_end().border_t_1().border_color(pal.separator.hsla()).child(
+                            Button::new("info-hist-clear", "Clear History…")
+                                .ghost()
+                                .small()
+                                .on_click(move |_, window, cx| on_clear(window, cx)),
+                        ),
+                    )
+                    .into_any_element()
             }
         }
     };

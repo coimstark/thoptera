@@ -4,23 +4,21 @@ use std::rc::Rc;
 use dbx_core::data_compare::DataCompareFromTablesOptions;
 use dbx_core::history::HistoryEntry;
 use dbx_core::mcp_access::McpConfirmPolicy;
-use dbx_core::saved_sql::SavedSqlFile;
 use dbx_sql::sql_risk::{SqlRisk, classify_sql_risk_for_database, is_dangerous_sql_for_database};
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{Context, Entity, Focusable as _, PathPromptOptions, Window, prelude::*};
+use gpui_kit::{Context, Entity, EntityId, Focusable as _, PathPromptOptions, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::app::{
     AppServices, DocsExportFormat, TablePageQuery, append_query_history, apply_grid_save, begin_manual_tx,
-    clear_query_history, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
-    count_table_rows, delete_connection, delete_query_history, delete_saved_sql, deploy_schema_diff,
-    execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page,
-    first_schema, get_all_columns, get_columns, get_table_ddl, list_foreign_keys, list_foreign_keys_for_database,
-    list_functions, list_schemas, list_tables, load_builder_catalog, load_connections, load_query_history,
-    load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice,
-    save_connection, save_saved_sql, save_session, start_backup_worker, test_connection, unlock_connection_writes,
+    commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection, count_table_rows,
+    delete_connection, deploy_schema_diff, execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs,
+    failed_statement, fetch_table_page, first_schema, get_all_columns, get_columns, get_table_ddl, list_foreign_keys,
+    list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
+    load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
+    rolled_back_notice, save_connection, save_session, start_backup_worker, test_connection, unlock_connection_writes,
 };
 use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
@@ -148,9 +146,12 @@ impl ThopteraWorkspace {
                                         cx,
                                     )
                                 });
-                                if saved.unsaved {
-                                    q.update(cx, |q, _| q.kept_sql.clear());
-                                }
+                                q.update(cx, |q, _| {
+                                    q.saved_id = saved.saved_id;
+                                    if saved.unsaved {
+                                        q.kept_sql.clear();
+                                    }
+                                });
                                 ws.tabs.push(DocumentTab::Query(q));
                             }
                             "assistant" => ws.open_assistant_tab(window, cx),
@@ -232,6 +233,12 @@ impl ThopteraWorkspace {
         })
         .detach();
 
+        // Whatever took the text that had the keyboard away, shortcuts need somebody who has it.
+        self._subs.push(cx.on_focus_lost(window, |ws, window, cx| {
+            if !gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
+                ws.focus_document(window, cx);
+            }
+        }));
         self._subs.push(cx.on_app_quit(|ws, cx| {
             let save = ws.save_session_snapshot(ws.session_snapshot(cx), cx);
             async move {
@@ -288,10 +295,12 @@ impl ThopteraWorkspace {
             }
             DocumentTab::Query(query) => {
                 let query = query.read(cx);
-                query
-                    .txn_session_id
-                    .is_some()
-                    .then(|| format!("{}: open transaction (will be rolled back)", query.title))
+                let running =
+                    query.running.then_some("a statement is still running (it is stopped; what it did may stay)");
+                let open = query.txn_session_id.is_some().then_some("open transaction (will be rolled back)");
+                let losses: Vec<_> =
+                    running.into_iter().chain(open).map(|loss| format!("{}: {loss}", query.title)).collect();
+                (!losses.is_empty()).then(|| losses.join("\n"))
             }
             DocumentTab::Document(doc) => {
                 let doc = doc.read(cx);
@@ -352,6 +361,7 @@ impl ThopteraWorkspace {
                         table: None,
                         sql: Some(st.editor.read(cx).value().to_string()),
                         unsaved: st.has_unsaved_sql(cx),
+                        saved_id: st.saved_id.clone(),
                     })
                 }
                 DocumentTab::DataGrid(g) => {
@@ -365,6 +375,7 @@ impl ThopteraWorkspace {
                         table: Some(st.table.clone()),
                         sql: None,
                         unsaved: false,
+                        saved_id: None,
                     })
                 }
                 DocumentTab::Monitoring(_) => {
@@ -1250,10 +1261,9 @@ impl ThopteraWorkspace {
         let conn_id = cfg.as_ref().map(|c| c.id.clone()).unwrap_or_default();
         let db = self.active_document_database(cx).unwrap_or_default();
         if conn_id.is_empty() {
-            let count = self.tabs.iter().filter(|t| matches!(t, DocumentTab::Query(_))).count() + 1;
+            let title = self.new_query_title("", cx);
             let sql = initial_sql.unwrap_or_else(|| sample_sql(db_type));
-            let q =
-                cx.new(|cx| QueryTabState::new(format!("Query {count}.sql"), None, db_type, db, "", sql, window, cx));
+            let q = cx.new(|cx| QueryTabState::new(title, None, db_type, db, "", sql, window, cx));
             q.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
             self.tabs.push(DocumentTab::Query(q.clone()));
             self.active_tab = self.tabs.len() - 1;
@@ -1275,14 +1285,11 @@ impl ThopteraWorkspace {
     ) -> Option<Entity<QueryTabState>> {
         let db_type =
             self.connections.iter().find(|c| c.id == conn_id).map(|c| c.db_type).unwrap_or(DatabaseType::Postgres);
-        let count = self.tabs.iter().filter(|t| matches!(t, DocumentTab::Query(_))).count() + 1;
+        let title = self.new_query_title(&conn_id, cx);
         let sql = initial_sql.unwrap_or_else(|| sample_sql(db_type));
-        let q = cx.new(|cx| {
-            QueryTabState::new(format!("Query {count}.sql"), Some(conn_id), db_type, db, "", sql, window, cx)
-        });
+        let q = cx.new(|cx| QueryTabState::new(title, Some(conn_id), db_type, db, "", sql, window, cx));
         q.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
         q.update(cx, |q, cx| q.reload_completion(window, cx));
-        self.refresh_query_library(&q, window, cx);
         self.tabs.push(DocumentTab::Query(q.clone()));
         self.active_tab = self.tabs.len() - 1;
         self.active_surface = WorkspaceSurface::Workspace;
@@ -1413,27 +1420,6 @@ impl ThopteraWorkspace {
         .detach();
     }
 
-    pub fn refresh_query_library(&self, q_entity: &Entity<QueryTabState>, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let rt = cx.global::<DbRuntime>();
-        let fut = rt.run(CancellationToken::new(), move |_| async move {
-            let hist = load_query_history(state.clone(), 200).await.unwrap_or_default();
-            let saved = load_saved_sql(state).await.map(|l| l.files).unwrap_or_default();
-            Ok::<_, String>((hist, saved))
-        });
-        let lib = q_entity.read(cx).library.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            if let Ok((hist, saved)) = fut.await {
-                lib.update(cx, |l, cx| {
-                    l.history = hist;
-                    l.saved = saved;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
     pub fn run_active_query(&mut self, run_all: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(DocumentTab::Query(q_entity)) = self.tabs.get(self.active_tab).cloned() else {
             return;
@@ -1457,6 +1443,17 @@ impl ThopteraWorkspace {
             return;
         }
         let q = q_entity.read(cx);
+        // A second press of the shortcut must not do the same work twice.
+        if q.running {
+            toast(
+                window,
+                cx,
+                Status::Info,
+                "This query is still running",
+                Some("Stop it first to run another.".into()),
+            );
+            return;
+        }
         let Some(conn_id) = q.connection_id.clone() else {
             toast(window, cx, Status::Warning, "Select a connection first", None);
             return;
@@ -1574,7 +1571,7 @@ impl ThopteraWorkspace {
 
         let task_id = Uuid::new_v4().to_string();
         let cancel = self.tracker.start(&task_id, format!("Run {q_title}"), TaskKind::Query, Some(conn_id.clone()));
-        self.active_query_cancels.insert(task_id.clone(), cancel.clone());
+        self.active_query_cancels.insert(q_entity.entity_id(), cancel.clone());
         let rt = cx.global::<DbRuntime>();
         let history = state.clone();
         let sql_hist = sql.clone();
@@ -1624,7 +1621,7 @@ impl ThopteraWorkspace {
         cx.spawn_in(window, async move |this, cx| {
             let res = fut.await;
             let _ = in_own_window(&this, cx, |ws, window, cx| {
-                ws.active_query_cancels.remove(&task_id);
+                ws.active_query_cancels.remove(&q_entity.entity_id());
                 let still_valid = q_entity.read(cx).accepts_execution_result(seq, &conn_id_for_check);
                 match res {
                     Ok(results) => {
@@ -1653,7 +1650,6 @@ impl ThopteraWorkspace {
                         }
                     }
                 }
-                ws.refresh_query_library(&q_entity, window, cx);
                 ws.refresh_explorer_library(&conn_id_for_check, window, cx);
                 if changes_structure {
                     ws.reload_completion(&conn_id_for_check, window, cx);
@@ -1671,6 +1667,16 @@ impl ThopteraWorkspace {
     ) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
         let q = q_entity.read(cx);
+        if q.running {
+            toast(
+                window,
+                cx,
+                Status::Info,
+                "This query is still running",
+                Some("Stop it first to run another.".into()),
+            );
+            return;
+        }
         let Some(conn_id) = q.connection_id.clone() else {
             toast(window, cx, Status::Warning, "Select a connection first", None);
             return;
@@ -1689,13 +1695,13 @@ impl ThopteraWorkspace {
         });
         let task_id = Uuid::new_v4().to_string();
         let cancel = self.tracker.start(&task_id, "Explain SQL", TaskKind::Query, Some(conn_id.clone()));
-        self.active_query_cancels.insert(task_id.clone(), cancel.clone());
+        self.active_query_cancels.insert(q_entity.entity_id(), cancel.clone());
         let rt = cx.global::<DbRuntime>();
         let fut = rt.run(cancel, move |tok| explain_sql(state, conn_id, database, schema, sql, tok));
         cx.spawn_in(window, async move |this, cx| {
             let res = fut.await;
             let _ = in_own_window(&this, cx, |ws, window, cx| {
-                ws.active_query_cancels.remove(&task_id);
+                ws.active_query_cancels.remove(&q_entity.entity_id());
                 let still_valid = q_entity.read(cx).accepts_execution_result(seq, &conn_id_for_check);
                 match res {
                     Ok(plan) => {
@@ -1776,124 +1782,10 @@ impl ThopteraWorkspace {
         .detach();
     }
 
-    pub fn delete_history_entry(
-        &self,
-        q_entity: Entity<QueryTabState>,
-        id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| delete_query_history(state, id));
-        cx.spawn_in(window, async move |this, cx| {
-            if succeeded(fut.await, "The history entry was not deleted", cx).is_some() {
-                let _ = in_own_window(&this, cx, |ws, window, cx| ws.refresh_query_library(&q_entity, window, cx));
-            }
-        })
-        .detach();
-    }
-
-    pub fn clear_history_entries_action(
-        &self,
-        q_entity: Entity<QueryTabState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let fut = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| clear_query_history(state));
-        cx.spawn_in(window, async move |this, cx| {
-            if succeeded(fut.await, "The history was not cleared", cx).is_some() {
-                let _ = in_own_window(&this, cx, |ws, window, cx| ws.refresh_query_library(&q_entity, window, cx));
-            }
-        })
-        .detach();
-    }
-
-    pub fn save_current_query_script(
-        &self,
-        q_entity: Entity<QueryTabState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let st = q_entity.read(cx);
-        let now = chrono::Utc::now().to_rfc3339();
-        let file = SavedSqlFile {
-            is_default_query: false,
-            id: Uuid::new_v4().to_string(),
-            connection_id: st.connection_id.clone().unwrap_or_default(),
-            folder_id: None,
-            name: st.title.clone(),
-            database: st.database.clone(),
-            catalog: None,
-            schema: (!st.schema.is_empty()).then(|| st.schema.clone()),
-            sql: st.editor.read(cx).value().to_string(),
-            sql_loaded: true,
-            order_index: 0,
-            open_count: 1,
-            opened_at: Some(now.clone()),
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        let rt = cx.global::<DbRuntime>();
-        let sql = file.sql.clone();
-        let fut = rt.run(CancellationToken::new(), move |_| save_saved_sql(state, file));
-        cx.spawn_in(window, async move |this, cx| {
-            if succeeded(fut.await, "The query was not saved", cx).is_some() {
-                let _ = in_own_window(&this, cx, |ws, window, cx| {
-                    q_entity.update(cx, |q, _| q.kept_sql = sql);
-                    ws.refresh_query_library(&q_entity, window, cx);
-                    toast(window, cx, Status::Success, "Saved SQL script", None);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn delete_saved_query_script(
-        &self,
-        q_entity: Entity<QueryTabState>,
-        id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let conn_id = q_entity.read(cx).connection_id.clone().unwrap_or_default();
-        let rt = cx.global::<DbRuntime>();
-        let fut = rt.run(CancellationToken::new(), move |_| delete_saved_sql(state, id));
-        cx.spawn_in(window, async move |this, cx| {
-            if succeeded(fut.await, "The query was not deleted", cx).is_some() {
-                let _ = in_own_window(&this, cx, |ws, window, cx| {
-                    ws.refresh_query_library(&q_entity, window, cx);
-                    if !conn_id.is_empty() {
-                        ws.refresh_explorer_library(&conn_id, window, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn delete_saved_query_from_explorer(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let conn_id = self.active_document_connection_id(cx).unwrap_or_default();
-        let rt = cx.global::<DbRuntime>();
-        let fut = rt.run(CancellationToken::new(), move |_| delete_saved_sql(state, id));
-        cx.spawn_in(window, async move |this, cx| {
-            if succeeded(fut.await, "The query was not deleted", cx).is_some() {
-                let _ = in_own_window(&this, cx, |ws, window, cx| {
-                    if !conn_id.is_empty() {
-                        ws.refresh_explorer_library(&conn_id, window, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn cancel_all_active_queries(&mut self) {
-        for (_, tok) in self.active_query_cancels.drain() {
-            tok.cancel();
+    /// Stops what the query of this tab is running, and nothing of the others.
+    pub fn cancel_query(&mut self, tab: EntityId) {
+        if let Some(cancel) = self.active_query_cancels.get(&tab) {
+            cancel.cancel();
         }
     }
 
@@ -1930,7 +1822,10 @@ impl ThopteraWorkspace {
         if ix >= self.tabs.len() {
             return;
         }
-        self.tabs.remove(ix);
+        let closed = self.tabs.remove(ix);
+        if let Some(cancel) = self.active_query_cancels.remove(&closed.entity_id()) {
+            cancel.cancel();
+        }
         if ix < self.active_tab {
             // The active document moved one position to the left.
             self.active_tab -= 1;

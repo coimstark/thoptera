@@ -130,8 +130,7 @@ impl ThopteraWorkspace {
         tables.sort_by(|a, b| a.2.cmp(&b.2));
         functions.sort_by(|a, b| a.2.cmp(&b.2));
 
-        let saved_queries: Vec<(String, String)> =
-            exp.saved_queries.iter().map(|q| (q.title.clone(), q.sql.clone())).collect();
+        let saved_queries = exp.saved_queries.clone();
 
         let objects_group =
             CommandGroup::new().label("Tables & Views").items(tables.iter().map(|(db, schema, table)| {
@@ -148,9 +147,9 @@ impl ThopteraWorkspace {
             CommandItem::new().label(label).icon(IconName::Code).keywords([db.clone(), schema.clone(), name.clone()])
         }));
 
-        let queries_group = CommandGroup::new().label("Saved Queries").items(
-            saved_queries.iter().map(|(title, _)| CommandItem::new().label(title.clone()).icon(IconName::FileCode)),
-        );
+        let queries_group = CommandGroup::new()
+            .label("Saved Queries")
+            .items(saved_queries.iter().map(|q| CommandItem::new().label(q.title.clone()).icon(IconName::FileCode)));
 
         let conns = self.connections.clone();
         let conns_group = CommandGroup::new().label("Connections").items(conns.iter().map(|c| {
@@ -179,8 +178,8 @@ impl ThopteraWorkspace {
                     }
                 }
                 2 => {
-                    if let Some((_, sql)) = saved_queries.get(row).cloned() {
-                        let _ = this.update(cx, |ws, cx| ws.open_new_query_tab(Some(sql), window, cx));
+                    if let Some(saved) = saved_queries.get(row).cloned() {
+                        let _ = this.update(cx, |ws, cx| ws.open_saved_query(saved, window, cx));
                     }
                 }
                 3 => {

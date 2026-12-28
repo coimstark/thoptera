@@ -20,8 +20,8 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _, KeyDownEvent, MouseButton,
-    Pixels, SharedString, StatefulInteractiveElement as _, Subscription, TextAlign, Window, div,
-    prelude::FluentBuilder as _, px,
+    MouseDownEvent, MouseMoveEvent, Pixels, SharedString, StatefulInteractiveElement as _, Subscription, TextAlign,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -229,6 +229,10 @@ pub struct GridTableDelegate {
     pub deleted_rows: Vec<usize>,
     pub sort_col: Option<(usize, ColumnSort)>,
     pub selected_cell: Option<(usize, usize)>,
+    /// Several cells: the one where the selection began and the one it reaches to, as the table counts them.
+    range: Option<((usize, usize), (usize, usize))>,
+    /// Where the range begins that Shift or the pressed mouse button is about to extend.
+    range_from: Option<(usize, usize)>,
     /// The cell being edited in place, and its input.
     pub editing: Option<(CellCoord, Entity<InputState>)>,
     /// Ends the in-place edit; the argument is how it ends.
@@ -267,6 +271,8 @@ impl GridTableDelegate {
             deleted_rows: Vec::new(),
             sort_col: None,
             selected_cell: None,
+            range: None,
+            range_from: None,
             editing: None,
             on_end_edit: None,
             on_sort_request: None,
@@ -293,6 +299,31 @@ impl GridTableDelegate {
         self.deleted_rows.clear();
         self.editing = None;
         self.selected_cell = None;
+        self.range = None;
+    }
+
+    /// The rows and data columns of the selected range. The numbers of the rows stand for all columns.
+    fn block(&self) -> Option<(std::ops::RangeInclusive<usize>, Vec<usize>)> {
+        let ((row_a, col_a), (row_b, col_b)) = self.range?;
+        let (first, last) = (col_a.min(col_b), col_a.max(col_b));
+        let columns = match self.data_col_ix(first) {
+            Some(_) => (first..=last).filter_map(|col| self.data_col_ix(col)).collect(),
+            None => self.visible_col_indices(),
+        };
+        Some((row_a.min(row_b)..=row_a.max(row_b), columns))
+    }
+
+    fn in_range(&self, row: usize, visible_col: usize) -> bool {
+        self.range.is_some_and(|((row_a, col_a), (row_b, col_b))| {
+            let columns = col_a.min(col_b)..=col_a.max(col_b);
+            let whole_rows = self.data_col_ix(*columns.start()).is_none();
+            (row_a.min(row_b)..=row_a.max(row_b)).contains(&row) && (whole_rows || columns.contains(&visible_col))
+        })
+    }
+
+    /// The selected rows: those of the range, or `row`.
+    fn selected_rows(&self, row: usize) -> std::ops::RangeInclusive<usize> {
+        self.block().map_or(row..=row, |(rows, _)| rows)
     }
 
     /// Drops every pending change, including rows that were added but not saved.
@@ -385,6 +416,159 @@ impl GridTableDelegate {
             row_values,
         })
     }
+}
+
+impl GridTableDelegate {
+    fn render_cell(&self, row_ix: usize, visible_col_ix: usize, cx: &App) -> AnyElement {
+        let c = *cx.prism().colors();
+        let mono = cx.prism().mono_font();
+        let ty_mono = cx.prism().tokens().typography.mono;
+
+        let Some(col_ix) = self.data_col_ix(visible_col_ix) else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .px(px(6.0))
+                .bg(c.surface_sunken.with_alpha(0.45).hsla())
+                .child(audited_text(
+                    div().font_family(mono).text_size(px(11.0)).text_color(c.text_tertiary.hsla()),
+                    (row_ix + 1).to_string(),
+                ))
+                .into_any_element();
+        };
+
+        if let Some((coord, input)) = &self.editing
+            && *coord == (CellCoord { row: row_ix, col: col_ix })
+        {
+            let end = self.on_end_edit.clone();
+            let on_escape = end.clone();
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .bg(c.background.hsla())
+                .border_1()
+                .border_color(c.accent.hsla())
+                .font_family(mono)
+                .text_size(px(ty_mono.size))
+                // Clicks inside the editor place the caret; they must not reselect the cell.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .capture_action(move |_: &Escape, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(end) = &on_escape {
+                        end(CellEditEnd::Revert, window, cx);
+                    }
+                })
+                .capture_action(move |_: &IndentInline, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(end) = &end {
+                        end(CellEditEnd::KeepAndMoveRight, window, cx);
+                    }
+                })
+                .child(Input::new(input).appearance(false).w_full())
+                .into_any_element();
+        }
+
+        let is_deleted = self.deleted_rows.contains(&row_ix);
+        let is_inserted = self.inserted_row_indices.contains(&row_ix);
+        let is_staged = self.staged_edits.contains_key(&CellCoord { row: row_ix, col: col_ix });
+        let shown = self.effective_value(row_ix, col_ix);
+        let col_type = self.column_types.get(col_ix).map(String::as_str).unwrap_or("");
+        let is_numeric = is_numeric_sql_type(col_type) || shown.is_number();
+        let boolean = boolean_cell(col_type, shown);
+        let is_null = shown.is_null();
+
+        let bg = if is_deleted {
+            c.danger.subtle
+        } else if is_staged {
+            c.warning.subtle
+        } else if is_inserted {
+            c.success.subtle
+        } else {
+            Rgba::TRANSPARENT
+        };
+
+        let mut cell_div = div()
+            .size_full()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .when(is_numeric, |d| d.justify_end())
+            .when(boolean.is_some(), |d| d.justify_center())
+            .px(px(6.0))
+            .bg(bg.hsla())
+            .font_family(mono.clone())
+            .text_size(px(ty_mono.size));
+
+        if is_staged || is_inserted || is_deleted {
+            let accent = if is_deleted {
+                c.danger.base
+            } else if is_staged {
+                c.warning.base
+            } else {
+                c.success.base
+            };
+            cell_div = cell_div.border_l_2().border_color(accent.hsla());
+        }
+
+        if is_null {
+            let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
+            return cell_div
+                .child(audited_text(div().text_size(px(ty_mono.size - 0.5)).text_color(pal.null_text.hsla()), "NULL"))
+                .into_any_element();
+        }
+
+        if let Some(val_bool) = boolean {
+            let badge_status = if val_bool { Status::Success } else { Status::Neutral };
+            return cell_div
+                .child(Badge::new(if val_bool { "true" } else { "false" }).status(badge_status))
+                .into_any_element();
+        }
+
+        // A row is one line high; the line breaks stay in the value and in the detail pane.
+        let text: SharedString = format_cell_preview(shown).replace(['\r', '\n'], " ").into();
+
+        let is_json = !is_staged && (is_json_sql_type(col_type) || looks_like_json_value(shown));
+        let ink = if is_deleted {
+            c.danger.text
+        } else if is_staged {
+            c.warning.text
+        } else if is_json {
+            c.accent_text
+        } else {
+            c.text
+        };
+
+        cell_div
+            .child(audited_text(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .truncate()
+                    // Overflow must cut the end, with an ellipsis. Cutting the start of a
+                    // right-aligned number would show a different, plausible value.
+                    .when(is_numeric, |d| d.text_right())
+                    .text_color(ink.hsla()),
+                text,
+            ))
+            .into_any_element()
+    }
+}
+
+/// Makes `to` the end of the selected range, which begins where the selection was.
+fn extend_range(
+    table: &mut TableState<GridTableDelegate>,
+    to: (usize, usize),
+    cx: &mut Context<TableState<GridTableDelegate>>,
+) {
+    let selected = table.selected_cell();
+    let del = table.delegate_mut();
+    del.range_from = del.range.map(|(from, _)| from).or(del.range_from).or(selected);
+    table.set_selected_cell(to.0, to.1, cx);
 }
 
 impl TableDelegate for GridTableDelegate {
@@ -563,151 +747,40 @@ impl TableDelegate for GridTableDelegate {
             .into_any_element()
     }
 
+    /// A cell, which Shift and the pressed mouse button can make the end of a range.
     fn render_td(
         &mut self,
-        row_ix: usize,
-        visible_col_ix: usize,
+        row: usize,
+        col: usize,
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let c = *cx.prism().colors();
-        let mono = cx.prism().mono_font();
-        let ty_mono = cx.prism().tokens().typography.mono;
-
-        let Some(col_ix) = self.data_col_ix(visible_col_ix) else {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_end()
-                .px(px(6.0))
-                .bg(c.surface_sunken.with_alpha(0.45).hsla())
-                .child(audited_text(
-                    div().font_family(mono).text_size(px(11.0)).text_color(c.text_tertiary.hsla()),
-                    (row_ix + 1).to_string(),
-                ))
-                .into_any_element();
-        };
-
-        if let Some((coord, input)) = &self.editing
-            && *coord == (CellCoord { row: row_ix, col: col_ix })
-        {
-            let end = self.on_end_edit.clone();
-            let on_escape = end.clone();
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .bg(c.background.hsla())
-                .border_1()
-                .border_color(c.accent.hsla())
-                .font_family(mono)
-                .text_size(px(ty_mono.size))
-                // Clicks inside the editor place the caret; they must not reselect the cell.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .capture_action(move |_: &Escape, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(end) = &on_escape {
-                        end(CellEditEnd::Revert, window, cx);
-                    }
-                })
-                .capture_action(move |_: &IndentInline, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(end) = &end {
-                        end(CellEditEnd::KeepAndMoveRight, window, cx);
-                    }
-                })
-                .child(Input::new(input).appearance(false).w_full())
-                .into_any_element();
-        }
-
-        let is_deleted = self.deleted_rows.contains(&row_ix);
-        let is_inserted = self.inserted_row_indices.contains(&row_ix);
-        let is_staged = self.staged_edits.contains_key(&CellCoord { row: row_ix, col: col_ix });
-        let shown = self.effective_value(row_ix, col_ix);
-        let col_type = self.column_types.get(col_ix).map(String::as_str).unwrap_or("");
-        let is_numeric = is_numeric_sql_type(col_type) || shown.is_number();
-        let boolean = boolean_cell(col_type, shown);
-        let is_null = shown.is_null();
-
-        let bg = if is_deleted {
-            c.danger.subtle
-        } else if is_staged {
-            c.warning.subtle
-        } else if is_inserted {
-            c.success.subtle
-        } else {
-            Rgba::TRANSPARENT
-        };
-
-        let mut cell_div = div()
+        let selected = self.in_range(row, col);
+        let tint = cx.prism().colors().accent.with_alpha(0.16).hsla();
+        div()
             .size_full()
-            .min_w_0()
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .when(is_numeric, |d| d.justify_end())
-            .when(boolean.is_some(), |d| d.justify_center())
-            .px(px(6.0))
-            .bg(bg.hsla())
-            .font_family(mono.clone())
-            .text_size(px(ty_mono.size));
-
-        if is_staged || is_inserted || is_deleted {
-            let accent = if is_deleted {
-                c.danger.base
-            } else if is_staged {
-                c.warning.base
-            } else {
-                c.success.base
-            };
-            cell_div = cell_div.border_l_2().border_color(accent.hsla());
-        }
-
-        if is_null {
-            let pal = NavicatPalette::for_theme(cx.prism().is_dark(), &c);
-            return cell_div
-                .child(audited_text(div().text_size(px(ty_mono.size - 0.5)).text_color(pal.null_text.hsla()), "NULL"))
-                .into_any_element();
-        }
-
-        if let Some(val_bool) = boolean {
-            let badge_status = if val_bool { Status::Success } else { Status::Neutral };
-            return cell_div
-                .child(Badge::new(if val_bool { "true" } else { "false" }).status(badge_status))
-                .into_any_element();
-        }
-
-        // A row is one line high; the line breaks stay in the value and in the detail pane.
-        let text: SharedString = format_cell_preview(shown).replace(['\r', '\n'], " ").into();
-
-        let is_json = !is_staged && (is_json_sql_type(col_type) || looks_like_json_value(shown));
-        let ink = if is_deleted {
-            c.danger.text
-        } else if is_staged {
-            c.warning.text
-        } else if is_json {
-            c.accent_text
-        } else {
-            c.text
-        };
-
-        cell_div
-            .child(audited_text(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .truncate()
-                    // Overflow must cut the end, with an ellipsis. Cutting the start of a
-                    // right-aligned number would show a different, plausible value.
-                    .when(is_numeric, |d| d.text_right())
-                    .text_color(ink.hsla()),
-                text,
-            ))
-            .into_any_element()
+            .relative()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |table, event: &MouseDownEvent, _, _| {
+                    let before = table.selected_cell();
+                    let del = table.delegate_mut();
+                    if !event.modifiers.shift {
+                        del.range = None;
+                    }
+                    let begun = del.range.map(|(from, _)| from).or(before);
+                    // The table selects the cell when the button is let go.
+                    del.range_from = begun.filter(|_| event.modifiers.shift).or(Some((row, col)));
+                }),
+            )
+            .on_mouse_move(cx.listener(move |table, event: &MouseMoveEvent, _, cx| {
+                if event.dragging() && !cx.has_active_drag() && table.selected_cell() != Some((row, col)) {
+                    extend_range(table, (row, col), cx);
+                }
+            }))
+            .child(self.render_cell(row, col, cx))
+            .when(selected, |cell| cell.child(div().absolute().inset_0().bg(tint)))
     }
-
     fn cell_label(&self, row_ix: usize, visible_col_ix: usize, _cx: &App) -> Option<SharedString> {
         let Some(col_ix) = self.data_col_ix(visible_col_ix) else {
             return Some((row_ix + 1).to_string().into());
@@ -905,7 +978,12 @@ impl DataGridViewState {
 
         let sub_table = cx.subscribe_in(&table_state, window, |this, tbl, event, window, cx| match event {
             TableEvent::SelectCell(row, col) | TableEvent::DoubleClickedCell(row, col) => {
-                let actual_col = tbl.read(cx).delegate().data_col_ix(*col).unwrap_or(0);
+                let actual_col = tbl.update(cx, |table, _| {
+                    let del = table.delegate_mut();
+                    let to = (*row, *col);
+                    del.range = del.range_from.take().filter(|from| *from != to).map(|from| (from, to));
+                    del.data_col_ix(*col).unwrap_or(0)
+                });
                 this.select_inspected_cell(*row, actual_col, window, cx);
                 if matches!(event, TableEvent::DoubleClickedCell(..)) {
                     this.begin_cell_edit(*row, actual_col, window, cx);
@@ -919,6 +997,7 @@ impl DataGridViewState {
                 }
             }
             TableEvent::SelectRow(row) => {
+                tbl.update(cx, |table, _| table.delegate_mut().range = None);
                 this.select_inspected_cell(*row, 0, window, cx);
             }
             TableEvent::ColumnWidthsChanged(widths) => {
@@ -1276,17 +1355,24 @@ impl DataGridViewState {
         }
     }
 
-    /// The selected cell, or the selected row with its visible columns, for the clipboard.
+    /// The selected cell, range, or row with its visible columns, for the clipboard.
     pub fn copy_selection(&self, cx: &App) -> Option<String> {
         let table = self.table_state.read(cx);
         let del = table.delegate();
         let text = |row, col| self.cell_text(row, col, cx);
+        let line = |row, columns: &[usize]| {
+            let cells: Vec<_> = columns.iter().map(|col| clipboard_cell(text(row, *col))).collect();
+            cells.join("\t")
+        };
+        if let Some((rows, columns)) = del.block() {
+            let lines: Vec<_> = rows.map(|row| line(row, &columns)).collect();
+            return Some(lines.join("\n"));
+        }
         if let Some((row, col)) = table.selected_cell().filter(|(_, col)| del.data_col_ix(*col).is_some()) {
             return Some(text(row, del.data_col_ix(col)?));
         }
         let row = self.keyboard_cell(cx)?.row;
-        let cells: Vec<_> = del.visible_col_indices().into_iter().map(|col| clipboard_cell(text(row, col))).collect();
-        Some(cells.join("\t"))
+        Some(line(row, &del.visible_col_indices()))
     }
 
     /// Stages tab-separated `text` from the selected cell to the right and down, adding
@@ -1295,7 +1381,9 @@ impl DataGridViewState {
         if self.read_only {
             return Err("This table can only be read.".into());
         }
-        let start = self.keyboard_cell(cx).ok_or("Select the cell where the first value goes.")?;
+        let block = self.table_state.read(cx).delegate().block();
+        let corner = block.and_then(|(rows, columns)| Some(CellCoord { row: *rows.start(), col: *columns.first()? }));
+        let start = corner.or(self.keyboard_cell(cx)).ok_or("Select the cell where the first value goes.")?;
         let cells = parse_clipboard(text);
         let del = self.table_state.read(cx).delegate();
         let columns: Vec<_> = del.visible_col_indices().into_iter().skip_while(|col| *col != start.col).collect();
@@ -1356,6 +1444,28 @@ impl DataGridViewState {
                 self.begin_cell_edit(row, col, window, cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+        let step = match key.key.as_str() {
+            "up" => (-1, 0),
+            "down" => (1, 0),
+            "left" => (0, -1),
+            "right" => (0, 1),
+            _ => (0, 0),
+        };
+        if step != (0, 0) && key.modifiers.shift && !key.modifiers.secondary(cx) && !key.modifiers.alt {
+            self.table_state.update(cx, |table, cx| {
+                let Some((row, col)) = table.selected_cell() else { return };
+                let del = table.delegate();
+                let columns = del.visible_col_indices().len() + usize::from(del.show_row_numbers);
+                let to = (row.saturating_add_signed(step.0), col.saturating_add_signed(step.1));
+                if to.0 < del.rows.len() && to.1 < columns && del.editing.is_none() {
+                    extend_range(table, to, cx);
+                    table.scroll_to_row(to.0, cx);
+                    table.scroll_to_col(to.1, cx);
+                }
+            });
+            cx.stop_propagation();
             return;
         }
         if !key.modifiers.secondary(cx) || key.modifiers.shift || key.modifiers.alt || self.loading {
@@ -2043,7 +2153,7 @@ pub fn render_data_grid_view(
                         IconButton::new(
                             "grid-foot-del-row",
                             IconName::Minus,
-                            if is_ro { "Delete Record (Read-only)" } else { "Delete Selected Record" },
+                            if is_ro { "Delete Record (Read-only)" } else { "Delete Selected Records" },
                         )
                         .small()
                         .variant(ButtonVariant::Ghost)
@@ -2053,8 +2163,10 @@ pub fn render_data_grid_view(
                                 let row_ix = g.selected_row_ix;
                                 g.table_state.update(cx, |tbl, cx| {
                                     let del = tbl.delegate_mut();
-                                    if row_ix < del.rows.len() && !del.deleted_rows.contains(&row_ix) {
-                                        del.deleted_rows.push(row_ix);
+                                    for row in del.selected_rows(row_ix) {
+                                        if row < del.rows.len() && !del.deleted_rows.contains(&row) {
+                                            del.deleted_rows.push(row);
+                                        }
                                     }
                                     tbl.refresh(cx);
                                 });
