@@ -15,6 +15,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::app::default_ai_config;
+use crate::components::toast;
 use crate::components::{ProviderIcon, disabled_dim};
 use crate::features::explorer::ExplorerFamily;
 

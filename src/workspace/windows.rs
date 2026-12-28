@@ -14,6 +14,7 @@ use crate::commands::{
     CloseTab, DismissModal, NewConnection, OpenAbout, OpenConnectionCenter, OpenPlugins, OpenSettings,
 };
 use crate::components::open_about;
+use crate::components::toast;
 use crate::features::connections::{
     ConnectionCenterCallbacks, ConnectionEditorState, render_connection_center, render_connection_editor,
 };

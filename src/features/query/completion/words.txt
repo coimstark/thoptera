@@ -1,0 +1,474 @@
+# Words for SQL completion, taken from DBX (Apache-2.0) at eacaa2466109: sqlCompletion.ts and functionSignatures/.
+# Not from DBX: DUAL and [functions tibero].
+[keywords frequent]
+SELECT; FROM; WHERE; AND; OR; JOIN; ON; IN; AS; GROUP; ORDER; BY; GROUP BY; ORDER BY; LEFT; RIGHT; INNER;
+OUTER; CROSS; FULL; INSERT; INTO; VALUES; UPDATE; SET; DELETE; NOT; NULL; IS; LIKE; DISTINCT; HAVING; LIMIT;
+CASE; UNION; ALL; ASC; DESC; BETWEEN; EXISTS
+[keywords common]
+SELECT; FROM; WHERE; JOIN; LEFT; RIGHT; INNER; OUTER; CROSS; FULL; NATURAL; ON; USING; GROUP; ORDER; BY;
+GROUP BY; ORDER BY; PARTITION; PARTITION BY; ASC; DESC; HAVING; LIMIT; OFFSET; INSERT; INTO; VALUES; UPDATE;
+SET; DELETE; CREATE; TABLE; VIEW; AS; AND; OR; NOT; IN; IS; NULL; LIKE; DISTINCT; UNION; ALL; EXISTS; BETWEEN;
+CASE; WHEN; THEN; ELSE; END; ALTER; DROP; ADD; COLUMN; INDEX; PRIMARY; KEY; FOREIGN; REFERENCES; CONSTRAINT;
+DEFAULT; CHECK; UNIQUE; BEGIN; COMMIT; ROLLBACK; TRANSACTION; START; TEMPORARY; SCHEMA; RENAME; CASCADE;
+RESTRICT; RETURNS; LANGUAGE; REVOKE; ROLE; COLLATE; FIRST; LAST; ROWS; LEVEL; DO; VARYING; NULLS; FETCH; ONLY;
+ROLLUP; CUBE; UNBOUNDED; PRECEDING; FOLLOWING; SAVEPOINT; RELEASE; PREPARE; EXECUTE; DEALLOCATE; ISOLATION;
+SERIALIZABLE; REPEATABLE; READ; COMMITTED; UNCOMMITTED; CALL; PROCEDURE; FUNCTION; TRIGGER; TYPE; ENUM;
+ALWAYS; PARTIAL; MAXVALUE; GROUPING; TRUNCATE; EXPLAIN; ANALYZE; WITH; RECURSIVE; OVER; BIGINT; BINARY; BIT;
+CHAR; DATE; DECIMAL; FLOAT; INT; NUMERIC; REAL; SMALLINT; TEXT; TIME; TIMESTAMP; VARCHAR
+[keywords mysql]
+AUTO_INCREMENT; COMMENT; UNSIGNED; ZEROFILL; ENGINE; CHARSET; JSON; BOOL; BOOLEAN; MEDIUMINT; TINYTEXT;
+MEDIUMTEXT; LONGTEXT; TINYBLOB; MEDIUMBLOB; LONGBLOB; SHOW; DESCRIBE; DUPLICATE KEY; FORCE INDEX;
+IGNORE INDEX; USE INDEX; BINARY LOGS; BINLOG EVENTS; PROCESSLIST; REGEXP; RLIKE; WINDOW
+[keywords postgres]
+SHOW; TEMP; SEQUENCE; INCREMENT; MINVALUE; CYCLE; OVERLAPS; INCLUDE; PUBLIC; WITHIN; WITHIN GROUP; COMMENT;
+BIGSERIAL; JSON; JSONB; SMALLSERIAL; SERIAL; UUID; INET; CIDR; MACADDR; MACADDR8; TSVECTOR; TSQUERY; BYTEA;
+BOOLEAN; TIMESTAMPTZ; TIMETZ; INTERVAL; INT2; INT4; INT8; FLOAT4; FLOAT8; MONEY; VARBIT; DOUBLE PRECISION;
+RETURNING; ILIKE; SIMILAR TO; ON CONFLICT; DO NOTHING; DO UPDATE; GENERATED; IDENTITY; MATERIALIZED; VACUUM;
+CURRENT_DATE; CURRENT_TIME; CURRENT_TIMESTAMP; LOCALTIME; LOCALTIMESTAMP
+[keywords sqlite]
+AUTOINCREMENT; INTEGER; BLOB; BOOLEAN; WITHOUT ROWID; VACUUM; PRAGMA
+[keywords sqlserver]
+TOP; IDENTITY; IDENTITY_INSERT; UNIQUEIDENTIFIER; INTEGER; ROWVERSION; HIERARCHYID; SQL_VARIANT; GEOMETRY;
+GEOGRAPHY; NVARCHAR; DATETIME2; DATETIMEOFFSET; GO; MERGE; OUTPUT; OPENJSON; NOCOUNT; XACT_ABORT; ANSI_NULLS;
+ANSI_PADDING; ANSI_WARNINGS; ANSI_DEFAULTS; ARITHABORT; ARITHIGNORE; QUOTED_IDENTIFIER; IMPLICIT_TRANSACTIONS;
+TRANSACTION ISOLATION LEVEL; DATEFIRST; DATEFORMAT; DEADLOCK_PRIORITY; LOCK_TIMEOUT; ROWCOUNT; TEXTSIZE;
+STATISTICS IO; STATISTICS TIME; STATISTICS XML; SHOWPLAN_ALL; SHOWPLAN_TEXT; SHOWPLAN_XML; DECLARE; EXEC;
+PRINT; RETURN; IF; WHILE; BREAK; CONTINUE; GOTO; WAITFOR; RAISERROR; THROW; TRY; CATCH; BEGIN TRY;
+BEGIN CATCH; BEGIN TRANSACTION; COMMIT TRANSACTION; ROLLBACK TRANSACTION; SAVE TRANSACTION; PIVOT; UNPIVOT;
+CROSS APPLY; OUTER APPLY; OPTION; RECOMPILE; MAXRECURSION; IIF; CHOOSE; STRING_AGG; OBJECT_ID; SCOPE_IDENTITY;
+IDENT_CURRENT; SP_EXECUTESQL; SYSTEM_USER; SESSION_USER; CURRENT_USER; USER_NAME; SCHEMA_NAME;
+DATABASEPROPERTYEX; XACT_STATE; ERROR_MESSAGE; ERROR_NUMBER; ERROR_SEVERITY; ERROR_STATE; ERROR_LINE;
+ERROR_PROCEDURE; @@ERROR; @@IDENTITY; @@ROWCOUNT; @@TRANCOUNT; @@FETCH_STATUS; @@SERVERNAME; @@VERSION; @@SPID
+[keywords oracle]
+SYSDATE; SYSTIMESTAMP; SESSIONTIMEZONE; DBTIMEZONE; UID; DUAL; CONNECT_BY_ISCYCLE; CONNECT_BY_ISLEAF; ORA_ROWSCN;
+ABSOLUTE; ACTION; AFTER; ALLOCATE; ANY; ARE; ASSERTION; AT; AUTHORIZATION; BEFORE; BOTH; BREADTH; CASCADED;
+CATALOG; CLOSE; COLLATION; CONDITION; CONNECT; CONNECTION; CONSTRAINTS; CONSTRUCTOR; CONTINUE; CORRESPONDING;
+CURRENT; CURRENT_DATE; CURRENT_DEFAULT_TRANSFORM_GROUP; CURRENT_TRANSFORM_GROUP_FOR_TYPE; CURRENT_PATH;
+CURRENT_ROLE; CURRENT_TIME; CURRENT_TIMESTAMP; CURRENT_USER; CURSOR; CYCLE; DATA; DAY; DECLARE; DEFERRABLE;
+DEFERRED; DEPTH; DEREF; DESCRIBE; DESCRIPTOR; DETERMINISTIC; DIAGNOSTICS; DISCONNECT; DOMAIN; DYNAMIC; EACH;
+EQUALS; ESCAPE; EXCEPT; EXCEPTION; EXEC; EXIT; EXTERNAL; FOR; FOUND; FREE; GENERAL; GET; GLOBAL; GO; GOTO;
+GRANT; HANDLE; HOLD; HOUR; IDENTITY; IF; IMMEDIATE; INDICATOR; INITIALLY; INOUT; INPUT; INTERSECT; LATERAL;
+LEADING; LEAVE; LOCAL; LOCALTIMESTAMP; LOCATOR; LOOP; MAP; MATCH; METHOD; MINUTE; MODIFIES; MODULE; MONTH;
+NAMES; NESTING; NEW; NEXT; NO; NONE; OF; OLD; OPEN; OPTION; ORDINALITY; OUT; OUTPUT; OVERLAPS; PAD; PARAMETER;
+PATH; PRESERVE; PRIOR; PRIVILEGES; PUBLIC; READS; REDO; REF; REFERENCING; RELATIVE; REPEAT; RESIGNAL; RESULT;
+RETURN; ROUTINE; ROW; SCROLL; SEARCH; SECOND; SECTION; SESSION; SESSION_USER; SETS; SIGNAL; SIMILAR; SIZE;
+SOME; SPACE; SPECIFIC; SPECIFICTYPE; SQL; SQLEXCEPTION; SQLSTATE; SQLWARNING; STATE; STATIC; SYSTEM_USER;
+TIMEZONE_HOUR; TIMEZONE_MINUTE; TO; TRAILING; TRANSLATION; UNDER; UNDO; UNNEST; UNTIL; USAGE; USER; VALUE;
+WHENEVER; WHILE; WITHOUT; WORK; WRITE; YEAR; ZONE; ABORT; ACCEPT; ACCESS; ARRAYLEN; ASSERT; ASSIGN;
+ATTRIBUTES; AUDIT; BASE_TABLE; BINARY_INTEGER; BODY; CHAR_BASE; CLUSTER; CLUSTERS; COLAUTH; COMMENT; COMPRESS;
+CONNECTED; CONSTANT; CRASH; CURRVAL; DATA_BASE; DATABASE; DBA; DEBUGOFF; DEBUGON; DEFINITION; DELAY; DIGITS;
+DISPOSE; ELSIF; ENABLE; ENTRY; EXCEPTION_INIT; EXCHANGE; EXCLUSIVE; FAST; FILE; FORCE; FORM; GENERIC;
+IDENTIFIED; INCREMENT; INDEXES; INITIAL; INITRANS; INTERFACE; LIBRARY; LIMITED; LOCK; LOGGING; MASTER;
+MAXEXTENTS; MAXTRANS; MEMBER; MINEXTENTS; MINUS; MISLABEL; MODE; MODIFY; MULTISET; NOAUDIT; NOCOMPRESS;
+NOLOGGING; NOPARALLEL; NOWAIT; NUMBER_BASE; OFF; OFFLINE; ONLINE; PACKAGE; PARALLEL; PCTFREE; PCTINCREASE;
+PCTUSED; PLS_INTEGER; POSITIVE; POSITIVEN; PRAGMA; PRIVATE; RAISE; RANGE; RAW; REBUILD; RECORD; REFRESH;
+RESOURCE; RETURNING; REVERSE; ROWID; ROWLABEL; ROWNUM; RUN; SEGMENT; SEPARATE; SHARE; SNAPSHOT; SPLIT;
+STATEMENT; STORAGE; SUBTYPE; SUCCESSFUL; SYNONYM; TABAUTH; TABLES; TABLESPACE; TASK; TERMINATE; UNLIMITED;
+UNRECOVERABLE; UNUSABLE; VALIDATE; VARIABLE; VIEWS; BFILE; BINARY_DOUBLE; BINARY_FLOAT; BLOB; CLOB; DEC;
+DOUBLE PRECISION; INTEGER; INTERVAL DAY TO SECOND; INTERVAL YEAR TO MONTH; LONG; LONG RAW; NCHAR; NCLOB;
+NUMBER; NVARCHAR2; TIMESTAMP WITH LOCAL TIME ZONE; TIMESTAMP WITH TIME ZONE; UROWID; VARCHAR2; XMLTYPE;
+BULK COLLECT; CONNECT BY; DATABASE LINK; EXECUTE IMMEDIATE; FLASHBACK; FOR UPDATE; MATERIALIZED VIEW; MERGE;
+ORDER SIBLINGS BY; OR REPLACE; PACKAGE BODY; PURGE; RETURNING INTO; SEQUENCE; START WITH; TYPE BODY
+[keywords duckdb]
+COMMENT; ASOF; ANTI; COLUMNS; COPY; DESCRIBE; EXCLUDE; EXPORT; FILTER; GROUP BY ALL; IMPORT; LATERAL; LIST;
+MAP; PIVOT; PIVOT_LONGER; PIVOT_WIDER; POSITIONAL; QUALIFY; READ_CSV; READ_JSON; READ_PARQUET; SAMPLE; SEMI;
+SHOW; STRUCT; SUMMARIZE; TABLESAMPLE; UNION BY NAME; UNPIVOT; USING SAMPLE; WINDOW; TIMESTAMPTZ; INTERVAL
+[keywords clickhouse]
+COMMENT; FINAL; PREWHERE; SAMPLE; TOTALS; GLOBAL; ARRAY; ENGINE; TTL; CODEC; SETTINGS; FORMAT; OUTFILE;
+ATTACH; DETACH; OPTIMIZE; SYSTEM; KILL; MATERIALIZED; PROJECTION; GRANULARITY
+[keywords doris]
+COMMENT; MATERIALIZED; MATERIALIZED VIEW; DISTRIBUTED BY HASH; DUPLICATE KEY; AGGREGATE KEY; UNIQUE KEY;
+PRIMARY KEY; PROPERTIES; BUCKETS; LATERAL VIEW; ARRAY; MAP; STRUCT; BITMAP; HLL
+[keywords starrocks]
+COMMENT; MATERIALIZED; MATERIALIZED VIEW; DISTRIBUTED BY HASH; DUPLICATE KEY; PROPERTIES; BUCKETS;
+LATERAL VIEW
+[keywords saphana]
+TOP; DUMMY; UPSERT; WITHIN GROUP; WINDOW; LIKE_REGEXPR; CURRENT_DATE; CURRENT_TIME; CURRENT_TIMESTAMP;
+CURRENT_UTCDATE; CURRENT_UTCTIME; CURRENT_UTCTIMESTAMP; CURRENT_SCHEMA; CURRENT_USER; SESSION_USER; SYSUUID;
+NVARCHAR; SECONDDATE; SMALLDECIMAL; CLOB; NCLOB; BLOB; VARBINARY; TINYINT; BOOLEAN; ST_GEOMETRY; ST_POINT
+[functions common]
+COUNT(expression); SUM(expression); AVG(expression); MIN(expression); MAX(expression);
+CONCAT(value, ...values); SUBSTRING(string, start, length); SUBSTR(string, start, length);
+REPLACE(string, old, new); TRIM(string); LTRIM(string); RTRIM(string); UPPER(string); LOWER(string);
+LENGTH(string); EXTRACT(unit, date); ROUND(number, decimals); FLOOR(number); CEIL(number); CEILING(number);
+ABS(number); MOD(dividend, divisor); POWER(base, exponent); SQRT(number); SIGN(number);
+COALESCE(value, ...values); NULLIF(expression1, expression2); CAST(expression AS type); GREATEST(...values);
+LEAST(...values); ROW_NUMBER(); RANK(); DENSE_RANK(); CUME_DIST(); PERCENT_RANK(); LAG(expr, offset, default);
+LEAD(expr, offset, default); FIRST_VALUE(expr); LAST_VALUE(expr); NTH_VALUE(expr, n); NTILE(n)
+[functions postgres]
+CONCAT(...values); SUBSTRING(string FROM start FOR count); REPLACE(string, from, to);
+EXTRACT(field FROM source); ROUND(numeric, int); MOD(y, x); POWER(a, b); CHAR_LENGTH(string);
+OCTET_LENGTH(string); INITCAP(string); CONCAT_WS(separator, ...values); LEFT(string, n); RIGHT(string, n);
+LPAD(string, length, fill); RPAD(string, length, fill); BTRIM(string, characters); REPEAT(string, number);
+SPLIT_PART(string, delimiter, n); STRPOS(string, substring); POSITION(substring IN string);
+OVERLAY(string PLACING new FROM start FOR count); FORMAT(format, ...values); TRANSLATE(string, from, to);
+ASCII(string); CHR(code); MD5(string); ENCODE(data, format); DECODE(string, format); QUOTE_IDENT(string);
+QUOTE_LITERAL(string); REGEXP_REPLACE(string, pattern, replacement, flags);
+REGEXP_MATCHES(string, pattern, flags); REGEXP_MATCH(string, pattern, flags);
+REGEXP_SPLIT_TO_ARRAY(string, pattern, flags); REGEXP_SPLIT_TO_TABLE(string, pattern, flags);
+TO_CHAR(value, format); TO_DATE(text, format); TO_TIMESTAMP(text, format); TO_NUMBER(text, format); NOW();
+CLOCK_TIMESTAMP(); STATEMENT_TIMESTAMP(); TRANSACTION_TIMESTAMP(); DATE_TRUNC(field, source);
+DATE_PART(field, source); AGE(timestamp, timestamp); MAKE_DATE(year, month, day); MAKE_TIME(hour, min, sec);
+MAKE_TIMESTAMP(year, month, day, hour, min, sec); JUSTIFY_DAYS(interval); JUSTIFY_HOURS(interval);
+JUSTIFY_INTERVAL(interval); PG_SLEEP(seconds); TRUNC(numeric, int); EXP(number); LN(number); LOG(b, x);
+LOG10(number); RANDOM(); PI(); DEGREES(radians); RADIANS(degrees); WIDTH_BUCKET(operand, low, high, count);
+GCD(a, b); LCM(a, b); ARRAY_AGG(expression); STRING_AGG(expression, delimiter); JSON_AGG(expression);
+JSONB_AGG(expression); JSONB_OBJECT_AGG(key, value); BOOL_AND(expression); BOOL_OR(expression);
+EVERY(expression); PERCENTILE_CONT(fraction); PERCENTILE_DISC(fraction); STDDEV(expression);
+VARIANCE(expression); CORR(y, x); COVAR_POP(y, x); COVAR_SAMP(y, x); UNNEST(array);
+ARRAY_LENGTH(array, dimension); CARDINALITY(array); ARRAY_POSITION(array, element);
+ARRAY_APPEND(array, element); ARRAY_REMOVE(array, element); ARRAY_CAT(array1, array2);
+ARRAY_TO_STRING(array, delimiter); STRING_TO_ARRAY(string, delimiter); GENERATE_SERIES(start, stop, step);
+TO_JSON(value); TO_JSONB(value); JSONB_BUILD_OBJECT(key, value, ...pairs);
+JSON_BUILD_OBJECT(...key_value_pairs); JSONB_SET(target, path, new_value);
+JSONB_EXTRACT_PATH_TEXT(jsonb, ...path_elements); JSONB_ARRAY_ELEMENTS(jsonb);
+JSONB_ARRAY_ELEMENTS_TEXT(jsonb); JSONB_EACH(jsonb); JSONB_OBJECT_KEYS(jsonb); GEN_RANDOM_UUID();
+CURRENT_USER(); SESSION_USER(); CURRENT_SCHEMA(); CURRENT_DATABASE(); PG_BACKEND_PID(); PG_TYPEOF(any)
+[functions mysql]
+EXTRACT(unit FROM date); AES_ENCRYPT(str, key_str); AES_DECRYPT(crypt_str, key_str);
+CONVERT(expression, type); DATE_FORMAT(date, format); FROM_UNIXTIME(unix_timestamp); UNIX_TIMESTAMP();
+VERSION(); SYSDATE(); CURRENT_DATE(); CURRENT_TIME(); CURRENT_TIMESTAMP(); CURDATE(); CURTIME(); LOCALTIME();
+LOCALTIMESTAMP(); UTC_DATE(); UTC_TIME(); UTC_TIMESTAMP(); DATE(expression); TIME(expression);
+DATE_ADD(date, INTERVAL expr unit); DATE_SUB(date, INTERVAL expr unit); DATEDIFF(date1, date2);
+TIMESTAMPDIFF(unit, datetime_expr1, datetime_expr2); TIMESTAMPADD(unit, interval, datetime_expr); YEAR(date);
+MONTH(date); DAY(date); HOUR(datetime); MINUTE(datetime); SECOND(datetime); DAYOFWEEK(date); DAYOFYEAR(date);
+LAST_DAY(date); STR_TO_DATE(string, format); MONTHNAME(date); DAYOFMONTH(date); WEEKDAY(date);
+WEEK(date, mode); QUARTER(date); ADDDATE(date, days); SUBDATE(date, days); ADDTIME(datetime, time);
+SUBTIME(datetime, time); TIMEDIFF(datetime1, datetime2); FROM_DAYS(day_number); TO_DAYS(date);
+MAKEDATE(year, day_of_year); MAKETIME(hour, minute, second); DAYNAME(date); WEEKOFYEAR(date); YEARWEEK(date);
+TIME_TO_SEC(time); SEC_TO_TIME(seconds); CONVERT_TZ(dt, from_tz, to_tz); PERIOD_ADD(period, months);
+PERIOD_DIFF(period1, period2); TO_SECONDS(expr); MICROSECOND(expr); TIME_FORMAT(time, format);
+TIMESTAMP(expr, expr2); GET_FORMAT(type, format); IFNULL(expression, fallback); ISNULL(expr);
+IF(condition, true_value, false_value); CONCAT_WS(separator, ...values); LEFT(string, length);
+RIGHT(string, length); SUBSTRING_INDEX(string, delimiter, count); CHAR_LENGTH(string);
+CHARACTER_LENGTH(string); BIT_LENGTH(string); OCTET_LENGTH(string); ASCII(str); CHAR(...codes); ORD(str);
+MID(str, pos, len); LCASE(str); UCASE(str); SPACE(n); FORMAT(x, d); QUOTE(str); SOUNDEX(str);
+WEIGHT_STRING(str); EXPORT_SET(bits, on, off, separator, number_of_bits); TO_BASE64(str); FROM_BASE64(str);
+COMPRESS(string_to_compress); UNCOMPRESS(string_to_uncompress); INSTR(string, substring);
+LOCATE(substring, string); LPAD(string, length, pad); RPAD(string, length, pad); REVERSE(string);
+POSITION(substring, string); REPEAT(string, count); STRCMP(string1, string2);
+FIND_IN_SET(string, string_list); ELT(index, string1, ...strings); FIELD(value, value1, ...values);
+MAKE_SET(bits, string1, ...strings); REGEXP_LIKE(expr, pattern); REGEXP_REPLACE(expr, pattern, replacement);
+REGEXP_SUBSTR(expr, pattern); REGEXP_INSTR(expr, pattern); RAND(); POW(base, exponent); EXP(number);
+LN(number); LOG(base, number); LOG10(number); LOG2(number); SIN(number); PI(); COS(number); TAN(number);
+COT(number); ASIN(number); ACOS(number); ATAN(number); ATAN2(y, x); DEGREES(radians); RADIANS(degrees);
+BIN(number); HEX(value); UNHEX(string); OCT(number); CONV(number, from_base, to_base);
+TRUNCATE(number, decimals); CRC32(expr); MD5(string); SHA(string); SHA1(string); SHA2(string, bit_length);
+RANDOM_BYTES(len); JSON_EXTRACT(json, path); JSON_VALUE(json_doc, path); JSON_UNQUOTE(json);
+JSON_OBJECT(key, value, ...pairs); JSON_ARRAY(...values); JSON_ARRAY_APPEND(json_doc, path, val);
+JSON_ARRAY_INSERT(json_doc, path, val); JSON_ARRAYAGG(col_or_expr); JSON_OBJECTAGG(key, value);
+JSON_SET(json, path, value, ...path_value_pairs); JSON_INSERT(json, path, value, ...path_value_pairs);
+JSON_REPLACE(json, path, value, ...path_value_pairs); JSON_REMOVE(json, path, ...paths);
+JSON_CONTAINS(target, candidate); JSON_CONTAINS_PATH(json_doc, one_or_all, path); JSON_DEPTH(json_doc);
+JSON_KEYS(json_doc, path); JSON_LENGTH(json); JSON_MERGE_PATCH(json_doc1, json_doc2);
+JSON_MERGE_PRESERVE(json_doc1, json_doc2); JSON_OVERLAPS(json_doc1, json_doc2); JSON_PRETTY(json_val);
+JSON_QUOTE(string); JSON_SCHEMA_VALID(schema, document); JSON_SCHEMA_VALIDATION_REPORT(schema, document);
+JSON_SEARCH(json_doc, one_or_all, search_str); JSON_STORAGE_FREE(json_val); JSON_STORAGE_SIZE(json_val);
+JSON_TYPE(json_val); JSON_VALID(val); ANY_VALUE(arg); GROUPING(...exprs); GROUP_CONCAT(expression); STD(expr);
+STDDEV(expr); STDDEV_POP(expr); STDDEV_SAMP(expr); VARIANCE(expr); VAR_POP(expr); VAR_SAMP(expr);
+BIT_AND(expr); BIT_OR(expr); BIT_XOR(expr); BIT_COUNT(n); PASSWORD(string); DATABASE(); SCHEMA(); USER();
+CURRENT_USER(); SESSION_USER(); SYSTEM_USER(); CONNECTION_ID(); COLLATION(string); FOUND_ROWS(); ROW_COUNT();
+LAST_INSERT_ID(); BENCHMARK(count, expression); SLEEP(seconds); UUID(); UUID_SHORT();
+UUID_TO_BIN(string_uuid, swap_flag); BIN_TO_UUID(binary_uuid, swap_flag); IS_UUID(string_uuid);
+INET_ATON(expr); INET_NTOA(expr); INET6_ATON(expr); INET6_NTOA(expr); GET_LOCK(str, timeout);
+RELEASE_LOCK(str); IS_FREE_LOCK(str); FORMAT_BYTES(count); FORMAT_PICO_TIME(time_val); NOW()
+[functions sqlite]
+JSON_EXTRACT(json, path); JSON_SET(json, path, value); STRFTIME(format, time); IFNULL(expression, fallback)
+[functions sqlserver]
+CONVERT(type, expression); TRY_CAST(expression AS type); TRY_CONVERT(type, expression);
+JSON_VALUE(expression, path); JSON_QUERY(expression, path); NEWID(); GETDATE(); GETUTCDATE(); SYSDATETIME();
+SYSUTCDATETIME(); DATEADD(datepart, number, date); DATEDIFF(datepart, startdate, enddate);
+DATEPART(datepart, date); DATENAME(datepart, date); EOMONTH(start_date); CHARINDEX(substring, string);
+PATINDEX(pattern, string); LEN(string); STUFF(string, start, length, replace); ISNULL(expression, replacement)
+[functions oracle]
+CONCAT(string1, string2); SUBSTR(string, position, length); REPLACE(string, search, replacement);
+TRIM(trim_source); LTRIM(string, set); RTRIM(string, set); EXTRACT(unit FROM datetime);
+COALESCE(expr, ...exprs); NULLIF(expr1, expr2); CAST(expr AS type); NVL(expr1, expr2);
+NVL2(expr1, expr2, expr3); DECODE(expr, search, result, ...default); LNNVL(condition);
+NANVL(value, replacement); TO_CHAR(value, format); TO_DATE(char, format); TO_NUMBER(expr, format);
+TO_TIMESTAMP(char, format); TO_TIMESTAMP_TZ(char, format); TO_NCHAR(expr); TO_CLOB(char); TO_BLOB(raw);
+TO_DSINTERVAL(char); TO_YMINTERVAL(char); TO_MULTI_BYTE(char); TO_SINGLE_BYTE(char); TREAT(expr AS type);
+RAWTOHEX(raw); HEXTORAW(char); SYS_GUID(); EMPTY_CLOB(); EMPTY_BLOB(); SUBSTRB(string, position, length);
+INSTR(string, substring, position, occurrence); INSTRB(string, substring, position, occurrence);
+LENGTHB(string); LPAD(expr, length, pad); RPAD(expr, length, pad); TRANSLATE(expr, from, to); INITCAP(string);
+ASCII(char); CHR(number); SOUNDEX(char); NLSSORT(char, nlsparam); UNISTR(string); COMPOSE(string);
+DECOMPOSE(string); REGEXP_LIKE(source, pattern, match_param);
+REGEXP_REPLACE(source, pattern, replacement, position, occurrence, match_param);
+REGEXP_SUBSTR(source, pattern, position, occurrence, match_param);
+REGEXP_INSTR(source, pattern, position, occurrence, return_option, match_param);
+REGEXP_COUNT(source, pattern, position, match_param); TRUNC(number, decimals); REMAINDER(n1, n2); EXP(number);
+LN(number); LOG(base, number); BITAND(expr1, expr2); WIDTH_BUCKET(expr, min_value, max_value, num_buckets);
+ADD_MONTHS(date, months); MONTHS_BETWEEN(date1, date2); LAST_DAY(date); NEXT_DAY(date, day);
+NEW_TIME(date, zone1, zone2); NUMTODSINTERVAL(n, unit); NUMTOYMINTERVAL(n, unit); SYS_EXTRACT_UTC(datetime);
+TZ_OFFSET(time_zone); FROM_TZ(timestamp, time_zone); POSITION(substring IN string); LISTAGG(expr, delimiter);
+MEDIAN(expr); STATS_MODE(expr); RATIO_TO_REPORT(expr); STDDEV(expr); VARIANCE(expr); CORR(expr1, expr2);
+COVAR_POP(expr1, expr2); COVAR_SAMP(expr1, expr2); GROUPING(expr); GROUPING_ID(...exprs);
+APPROX_COUNT_DISTINCT(expr); JSON_VALUE(json, path); JSON_QUERY(json, path); JSON_EXISTS(json, path);
+JSON_OBJECT(key, value, ...pairs); JSON_ARRAY(...values); JSON_MERGEPATCH(target, patch);
+JSON_EQUAL(expr1, expr2); XMLAGG(xml); EXTRACTVALUE(xml, xpath); XMLELEMENT(name, ...content);
+XMLFOREST(...values); SYS_CONTEXT(namespace, parameter); USERENV(parameter); ORA_HASH(expr, max_bucket, seed);
+STANDARD_HASH(expr, hash_method); DUMP(expr); VSIZE(expr)
+[functions duckdb]
+CONCAT(...values); SUBSTRING(string FROM start FOR count); REPLACE(string, from, to);
+EXTRACT(field FROM source); ROUND(numeric, int); MOD(y, x); POWER(a, b); CHAR_LENGTH(string);
+OCTET_LENGTH(string); INITCAP(string); CONCAT_WS(separator, ...values); LEFT(string, n); RIGHT(string, n);
+LPAD(string, length, fill); RPAD(string, length, fill); BTRIM(string, characters); REPEAT(string, number);
+SPLIT_PART(string, delimiter, n); STRPOS(string, substring); POSITION(substring IN string);
+OVERLAY(string PLACING new FROM start FOR count); FORMAT(format, ...values); TRANSLATE(string, from, to);
+ASCII(string); CHR(code); MD5(string); ENCODE(data, format); DECODE(string, format); QUOTE_IDENT(string);
+QUOTE_LITERAL(string); REGEXP_REPLACE(string, pattern, replacement, flags);
+REGEXP_MATCHES(string, pattern, flags); REGEXP_MATCH(string, pattern, flags);
+REGEXP_SPLIT_TO_ARRAY(string, pattern, flags); REGEXP_SPLIT_TO_TABLE(string, pattern, flags);
+TO_CHAR(value, format); TO_DATE(text, format); TO_TIMESTAMP(text, format); TO_NUMBER(text, format); NOW();
+CLOCK_TIMESTAMP(); STATEMENT_TIMESTAMP(); TRANSACTION_TIMESTAMP(); DATE_TRUNC(field, source);
+DATE_PART(field, source); AGE(timestamp, timestamp); MAKE_DATE(year, month, day); MAKE_TIME(hour, min, sec);
+MAKE_TIMESTAMP(year, month, day, hour, min, sec); JUSTIFY_DAYS(interval); JUSTIFY_HOURS(interval);
+JUSTIFY_INTERVAL(interval); PG_SLEEP(seconds); TRUNC(numeric, int); EXP(number); LN(number); LOG(b, x);
+LOG10(number); RANDOM(); PI(); DEGREES(radians); RADIANS(degrees); WIDTH_BUCKET(operand, low, high, count);
+GCD(a, b); LCM(a, b); ARRAY_AGG(expression); STRING_AGG(expression, delimiter); JSON_AGG(expression);
+JSONB_AGG(expression); JSONB_OBJECT_AGG(key, value); BOOL_AND(expression); BOOL_OR(expression);
+EVERY(expression); PERCENTILE_CONT(fraction); PERCENTILE_DISC(fraction); STDDEV(expression);
+VARIANCE(expression); CORR(y, x); COVAR_POP(y, x); COVAR_SAMP(y, x); UNNEST(array); ARRAY_LENGTH(list);
+CARDINALITY(array); ARRAY_POSITION(array, element); ARRAY_APPEND(array, element);
+ARRAY_REMOVE(array, element); ARRAY_CAT(array1, array2); ARRAY_TO_STRING(array, delimiter);
+STRING_TO_ARRAY(string, delimiter); GENERATE_SERIES(start, stop, step); TO_JSON(value); TO_JSONB(value);
+JSONB_BUILD_OBJECT(key, value, ...pairs); JSON_BUILD_OBJECT(...key_value_pairs);
+JSONB_SET(target, path, new_value); JSONB_EXTRACT_PATH_TEXT(jsonb, ...path_elements);
+JSONB_ARRAY_ELEMENTS(jsonb); JSONB_ARRAY_ELEMENTS_TEXT(jsonb); JSONB_EACH(jsonb); JSONB_OBJECT_KEYS(jsonb);
+GEN_RANDOM_UUID(); CURRENT_USER(); SESSION_USER(); CURRENT_SCHEMA(); CURRENT_DATABASE(); PG_BACKEND_PID();
+PG_TYPEOF(any); STRFTIME(date, format); STRPTIME(text, format); DATE_DIFF(part, startdate, enddate);
+DATEDIFF(part, startdate, enddate); DATE_ADD(date, interval); DATE_SUB(date, interval); EPOCH(timestamp);
+EPOCH_MS(milliseconds); TODAY(); LIST_VALUE(...values); LIST_EXTRACT(list, index);
+LIST_TRANSFORM(list, lambda); LIST_FILTER(list, lambda); LIST_SORT(list); LIST_REVERSE(list);
+LIST_CONTAINS(list, element); LIST_POSITION(list, element); LEN(string); RANGE(start, stop, step);
+STRUCT_PACK(...name_value_pairs); MAP_KEYS(map); MAP_VALUES(map); MAP_EXTRACT(map, key);
+STRING_SPLIT(string, separator); STRING_SPLIT_REGEX(string, regex); REGEXP_EXTRACT(string, pattern, group);
+REGEXP_EXTRACT_ALL(string, pattern, group); REGEXP_FULL_MATCH(string, pattern, options);
+PREFIX(string, search_string); SUFFIX(string, search_string); CONTAINS(string, search_string);
+LEVENSHTEIN(string1, string2); JACCARD(string1, string2); ARG_MAX(arg, val); ARG_MIN(arg, val);
+ARBITRARY(expr); FIRST(expr); LAST(expr); HISTOGRAM(expr); MODE(expr); MEDIAN(expr); QUANTILE_CONT(expr, pos);
+QUANTILE_DISC(expr, pos); APPROX_COUNT_DISTINCT(expr); CURRENT_SETTING(setting)
+[functions doris]
+COUNT(expr); SUM(expr); AVG(expr); MIN(expr); MAX(expr); CONCAT(expr); SUBSTRING(str, pos);
+REPLACE(str, old, new); TRIM(str); LTRIM(str); RTRIM(str); LENGTH(str); EXTRACT(unit); ROUND(x); FLOOR(a);
+CEIL(a); ABS(x); MOD(col_a, col_b); SQRT(a); SIGN(x); COALESCE(expr); NULLIF(expr1, expr2); GREATEST(expr);
+LEAST(expr); AES_DECRYPT(str, key_str); UNIX_TIMESTAMP(arg1); DATEDIFF(expr1, expr2); YEAR(DATETIME_date);
+DAY(dt); HOUR(dt); DAYOFWEEK(dt); DAYOFYEAR(dt); STR_TO_DATE(datetime_str, format); WEEKDAY(DATETIME_date);
+WEEK(DATE_date); QUARTER(datetime); TIMEDIFF(end_datetime, start_datetime); FROM_DAYS(dt);
+TO_DAYS(datetime_or_date_value); DAYNAME(dt); WEEKOFYEAR(DATETIME_DATE); YEARWEEK(DATE_date);
+MICROSECOND(date); TIMESTAMP(string); IFNULL(expr1, expr2); IF(condition, value_true, value_false_or_null);
+CONCAT_WS(sep, str); SUBSTRING_INDEX(content, delimiter, field); CHAR_LENGTH(str); BIT_LENGTH(str);
+SPACE(len); QUOTE(VARCHAR_str); INSTR(str, substr); LOCATE(substr, str); LPAD(str, len, pad);
+RPAD(str, len, pad); REVERSE(seq); REPEAT(str, count); STRCMP(str0, str1); FIND_IN_SET(str, strlist);
+ELT(pos, str); FIELD(expr, param); REGEXP_REPLACE(str, pattern, repl); POW(a, b); EXP(x); LN(x); LOG(b);
+LOG10(x); LOG2(x); SIN(a); COS(a); TAN(x); ASIN(x); ACOS(x); ATAN(x); DEGREES(a); RADIANS(x); BIN(a);
+HEX(str); UNHEX(str); CONV(input, from_base, to_base); TRUNCATE(x, d); CRC32(str); MD5(str); SHA1(str);
+SHA2(str, digest_length); JSON_EXTRACT(json_str, path); JSON_UNQUOTE(a); JSON_OBJECT(key, value);
+JSON_ARRAY(a); JSON_SET(json_str, path, val); JSON_INSERT(json_str, path, val);
+JSON_REPLACE(json_str, path, val); JSON_CONTAINS(json_str, candidate); JSON_KEYS(str); JSON_LENGTH(json_str);
+JSON_QUOTE(a); JSON_SEARCH(str, one_or_all, search_value); JSON_TYPE(json, json_path); JSON_VALID(str);
+ANY_VALUE(expr); GROUPING(column_expression); GROUP_CONCAT(str); BIT_COUNT(x); NOW(precision);
+APPEND_TRAILING_CHAR_IF_ABSENT(str, trailing_char); APPROX_COUNT_DISTINCT(expr); ARRAY_AGG(col);
+ARRAY_APPLY(arr, op, val); ARRAY_AVG(arr); ARRAY_COMPACT(arr); ARRAY_CONCAT(arr1); ARRAY_CONTAINS(T, T_value);
+ARRAY_COUNT(arr); ARRAY_CUM_SUM(arr); ARRAY_DIFFERENCE(arr); ARRAY_DISTINCT(arr); ARRAY_ENUMERATE(arr);
+ARRAY_ENUMERATE_UNIQ(arr1); ARRAY_EXCEPT(arr1, arr2); ARRAY_EXISTS(lambda); ARRAY_FILTER(lambda, arr);
+ARRAY_FIRST(lambda, arr); ARRAY_FIRST_INDEX(lambda, arr); ARRAY_INTERSECT(arr1, arr2); ARRAY_JOIN(arr, sep);
+ARRAY_LAST(lambda, arr); ARRAY_LAST_INDEX(lambda, arr); ARRAY_MAP(lambda, arr); ARRAY_MATCH_ALL(lambda, arr);
+ARRAY_MATCH_ANY(lambda, arr); ARRAY_MAX(arr); ARRAY_MIN(arr); ARRAY_POPBACK(arr); ARRAY_POPFRONT(arr);
+ARRAY_POSITION(arr, value); ARRAY_PRODUCT(arr); ARRAY_PUSHBACK(arr, value); ARRAY_PUSHFRONT(arr, value);
+ARRAY_RANGE(end); ARRAY_REMOVE(arr, val); ARRAY_REPEAT(element, n); ARRAY_REVERSE_SORT(arr);
+ARRAY_REVERSE_SPLIT(arr, cond); ARRAY_SHUFFLE(array, seed); ARRAY_SIZE(arr); ARRAY_SLICE(arr, off, len);
+ARRAY_SORT(arr); ARRAY_SORTBY(src, key); ARRAY_SPLIT(arr, cond); ARRAY_SUM(src); ARRAY_UNION(array, array);
+ARRAY_WITH_CONSTANT(n, element); ARRAY_ZIP(array); ARRAYS_OVERLAP(left, right);
+AUTO_PARTITION_NAME(RANGE, VARCHAR_unit, DATETIME_datetime); AVG_WEIGHTED(x, weight); BACKENDS();
+BIT_SHIFT_LEFT(x, bits); BIT_SHIFT_RIGHT(x, bits); BITAND(lhs, rhs); BITMAP_AGG(expr);
+BITMAP_AND(bitmap, bitmap, bitmap); BITMAP_AND_COUNT(bitmap, bitmap, bitmap); BITMAP_CONTAINS(bitmap, bigint);
+BITMAP_COUNT(bitmap); BITMAP_EMPTY(); BITMAP_FROM_ARRAY(arr); BITMAP_FROM_BASE64(base64_str);
+BITMAP_FROM_STRING(str); BITMAP_HAS_ALL(bitmap1, bitmap2); BITMAP_HAS_ANY(bitmap1, bitmap2);
+BITMAP_HASH(expr); BITMAP_HASH64(expr); BITMAP_INTERSECT(value); BITMAP_MAX(bitmap); BITMAP_MIN(bitmap);
+BITMAP_NOT(bitmap1, bitmap2); BITMAP_OR(bitmap1, bitmap2, bitmapN);
+BITMAP_OR_COUNT(bitmap1, bitmap2, bitmapN); BITMAP_REMOVE(bitmap, value);
+BITMAP_SUBSET_IN_RANGE(bitmap, range_start_include, range_end_exclude);
+BITMAP_SUBSET_LIMIT(bitmap, position, cardinality_limit); BITMAP_TO_ARRAY(bitmap); BITMAP_TO_BASE64(bitmap);
+BITMAP_TO_STRING(bitmap); BITMAP_UNION(expr); BITMAP_UNION_COUNT(expr); BITMAP_XOR(bitmap1, bitmap2, bitmapN);
+BITMAP_XOR_COUNT(bitmap1, bitmap2, bitmapN); BITNOT(x); BITOR(lhs, rhs); CATALOGS(); CBRT(a);
+COLLECT_LIST(expr); COLLECT_SET(expr); CONVERT_TO(column, character); CORR(expr1, expr2);
+CORR_WELFORD(expr1, expr2); COSH(x); COSINE_DISTANCE(array1, array2); COUNT_BY_ENUM(expr1, expr2, exprN);
+COUNT_SUBSTRINGS(str, pattern); COUNTEQUAL(arr, value); COVAR_SAMP(expr1, expr2); CURRENT_CATALOG();
+CUT_IPV6(ipv6, cut_ipv6_bytes, cut_ipv4_bytes); CUT_TO_FIRST_SIGNIFICANT_SUBDOMAIN(url);
+DATE_CEIL(datetime, period); DATE_FLOOR(datetime, period); DATE_TRUNC(datetime, time_unit);
+DAY_CEIL(datetime); DAY_FLOOR(datetime); DAYS_ADD(expression); DAYS_SUB(expression);
+DIGITAL_MASKING(digital_number); DOMAIN(url); DOMAIN_WITHOUT_WWW(url); E(); ENDS_WITH(str, suffix);
+ESQUERY(field, query_dsl); EXPLODE(array); EXPLODE_BITMAP(bitmap); EXPLODE_JSON_ARRAY_DOUBLE(json);
+EXPLODE_JSON_ARRAY_INT(json); EXPLODE_JSON_ARRAY_JSON(json); EXPLODE_JSON_ARRAY_STRING(json);
+EXPLODE_JSON_OBJECT(json); EXPLODE_MAP(kv); EXPLODE_NUMBERS(n); EXPLODE_SPLIT(str, delimiter);
+EXTRACT_URL_PARAMETER(url, name); FIRST_SIGNIFICANT_SUBDOMAIN(url); FMOD(expression); FORMAT_ROUND(number, D);
+FROM_MICROSECOND(unix_timestamp); FROM_MILLISECOND(millisecond); FROM_SECOND(unix_timestamp); FRONTENDS();
+FRONTENDS_DISKS(); GET_JSON_BIGINT(json_str, json_path); GET_JSON_DOUBLE(json_str, json_path);
+GET_JSON_INT(json_str, json_path); GET_JSON_STRING(json_str, json_path); GROUP_ARRAY_INTERSECT(expr);
+GROUP_BIT_AND(expr); GROUP_BIT_OR(expr); GROUP_BIT_XOR(expr); GROUP_BITMAP_XOR(expr);
+GROUPING_ID(column_expression); HISTOGRAM(expr); HLL_CARDINALITY(hll); HLL_EMPTY(); HLL_FROM_BASE64(input);
+HLL_HASH(value); HLL_RAW_AGG(hll); HLL_TO_BASE64(hll_input); HLL_UNION_AGG(hll); HOUR_CEIL(datetime);
+HOUR_FLOOR(datetime); HOURS_ADD(date, hours); HOURS_DIFF(end_date, start_date); HOURS_SUB(date, hours);
+HUDI_META(table, query_type); ICEBERG_META(table, query_type); INITCAP(str); INNER_PRODUCT(array1, array2);
+INT_TO_UUID(int128); INTERSECT_COUNT(bitmap_column, column_to_filter, filter_values);
+IPV4_CIDR_TO_RANGE(ip_v4, cidr); IPV4_NUM_TO_STRING(ipv4_num); IPV4_STRING_TO_NUM(ipv4_string);
+IPV4_STRING_TO_NUM_OR_DEFAULT(ipv4_string); IPV4_STRING_TO_NUM_OR_NULL(ipv4_string); IPV4_TO_IPV6(ipv4);
+IPV6_CIDR_TO_RANGE(ip_v6, cidr); IPV6_NUM_TO_STRING(ipv6_num); IPV6_STRING_TO_NUM(ipv6_string);
+IPV6_STRING_TO_NUM_OR_DEFAULT(ipv6_string); IPV6_STRING_TO_NUM_OR_NULL(ipv6_string);
+IS_IP_ADDRESS_IN_RANGE(ip_str, cidr_prefix); IS_IPV4_COMPAT(ipv4_addr); IS_IPV4_MAPPED(ipv4_addr);
+IS_IPV4_STRING(ipv4_str); IS_IPV6_STRING(ipv6_str); JOBS(type); JSON_EXISTS_PATH(json_str, path);
+JSON_PARSE(json_str); JSON_PARSE_ERROR_TO_INVALID(expression); JSON_PARSE_ERROR_TO_NULL(expression);
+JSON_PARSE_ERROR_TO_VALUE(expression); JSON_PARSE_NOTNULL(expression);
+JSON_PARSE_NOTNULL_ERROR_TO_INVALID(str); JSON_PARSE_NOTNULL_ERROR_TO_VALUE(str, default_value);
+JSON_PARSE_NULLABLE(str); JSON_PARSE_NULLABLE_ERROR_TO_INVALID(str); JSON_PARSE_NULLABLE_ERROR_TO_NULL(str);
+JSON_PARSE_NULLABLE_ERROR_TO_VALUE(str, default_value); L1_DISTANCE(array1, array2);
+L2_DISTANCE(array1, array2); LAST_QUERY_ID(); LEAD(expr); LOCAL(file_path, backend_id, format); LTRIM_IN(str);
+MAP_AGG(expr1, expr2); MAP_CONTAINS_KEY(map, key); MAP_CONTAINS_VALUE(map, value); MAP_KEYS(map);
+MAP_SIZE(map); MAP_VALUES(map); MASK(str); MASK_FIRST_N(str); MASK_LAST_N(str); MAX_BY(expr1, expr2);
+MD5SUM(str); MICROSECOND_TIMESTAMP(datetime); MICROSECONDS_ADD(basetime, delta);
+MICROSECONDS_DIFF(enddate, startdate); MICROSECONDS_SUB(basetime, delta); MILLISECOND_TIMESTAMP(datetime);
+MILLISECONDS_ADD(basetime, delta); MILLISECONDS_DIFF(enddate, startdate); MILLISECONDS_SUB(basetime, delta);
+MIN_BY(expr1, expr2); MINUTE_CEIL(datetime); MINUTE_FLOOR(datetime); MINUTES_ADD(datetime, minutes);
+MINUTES_DIFF(enddate, startdate); MINUTES_SUB(date, minutes); MONEY_FORMAT(number); MONTH_CEIL(datetime);
+MONTH_FLOOR(datetime); MONTHS_ADD(datetimedate, nums); MONTHS_BETWEEN(enddate, startdate);
+MONTHS_DIFF(enddate, startdate); MONTHS_SUB(datetimedate, nums); MULTI_MATCH_ANY(VARCHAR_haystack, VARCHAR);
+MULTI_SEARCH_ALL_POSITIONS(VARCHAR_haystack, VARCHAR); MURMUR_HASH3_32(str); MURMUR_HASH3_64(str);
+MV_INFOS(database); NAMED_STRUCT(field_name, filed_value); NEGATIVE(x); NEXT_DAY(datetimedate, day_of_week);
+NGRAM_SEARCH(VARCHAR_text, VARCHAR_pattern, INT_gram_num); NORMAL_CDF(mean, sd, x); NOT_NULL_OR_EMPTY(str);
+NTILE(constant_value); NULL_OR_EMPTY(str); NUMBERS(number); OVERLAY(str, pos, len, newstr);
+PARSE_URL(url, name); PARTITION_VALUES(catalog, database, table); PARTITIONS(catalog, database, table);
+PERCENTILE(col, p); PERCENTILE_APPROX(col, p); PERCENTILE_APPROX_WEIGHTED(col, weight, p);
+PERCENTILE_ARRAY(col, array_p); PMOD(x, y); POSEXPLODE(arr); POSITIVE(x); PRINTF(format, args); PROTOCOL(url);
+QUANTILE_PERCENT(quantile_state, percent); QUANTILE_STATE_EMPTY(); QUANTILE_UNION(query_state);
+QUARTER_CEIL(datetime); QUARTER_FLOOR(datetime); QUARTERS_ADD(datedatetime, quarters);
+QUARTERS_DIFF(enddate, startdate); QUARTERS_SUB(datedatetime, quarters); QUERY(catalog, query_sql); RANDOM();
+REGEXP(str, pattern); REGEXP_EXTRACT(str, pattern, pos); REGEXP_EXTRACT_ALL(str, pattern);
+REGEXP_EXTRACT_OR_NULL(str, pattern, pos); REGEXP_REPLACE_ONE(str, pattern, repl);
+REPLACE_EMPTY(str, old, new); RETENTION(event_1); ROUND_BANKERS(x); RTRIM_IN(str); SECOND_CEIL(datetime);
+SECOND_FLOOR(datetime); SECONDS_ADD(datetime, seconds); SECONDS_DIFF(end_datetime, start_datetime);
+SECONDS_SUB(datetime, seconds); SEQUENCE_COUNT(pattern, timestamp, cond_1);
+SEQUENCE_MATCH(pattern, timestamp, cond_1); SM3(str); SM3SUM(str); SM4_DECRYPT(str, key_str);
+SM4_ENCRYPT(str, key_str); SPLIT_BY_STRING(str, separator); SPLIT_PART(str, separator, part_index);
+ST_ANGLE(point1, point2, point3); ST_ANGLE_SPHERE(x_lng, x_lat, y_lng, y_lat); ST_AREA_SQUARE_KM(geo);
+ST_AREA_SQUARE_METERS(geo); ST_ASBINARY(geo); ST_ASTEXT(geo); ST_AZIMUTH(point1, point2);
+ST_CIRCLE(center_lng, center_lat, radius); ST_CONTAINS(shape1, shape2); ST_DISJOINT(shape1, shape2);
+ST_DISTANCE_SPHERE(x_lng, x_lat, y_lng, y_lat); ST_GEOMETRYFROMTEXT(wkt); ST_GEOMETRYFROMWKB(wkb);
+ST_INTERSECTS(shape1, shape2); ST_LINEFROMTEXT(wkt); ST_POINT(x, y); ST_POLYGON(wkt);
+ST_TOUCHES(shape1, shape2); ST_X(point); ST_Y(point); STARTS_WITH(str, prefix); STR_TO_MAP(str);
+STRLEFT(str, len); STRRIGHT(str, len); STRUCT_ELEMENT(struct, filed_location);
+SUB_BITMAP(bitmap, position, cardinality_limit); SUB_REPLACE(str, new_str, start); SUM0(expr); TANH(x);
+TASKS(type); TO_BITMAP(expr); TO_DATE(datetime_value); TO_IPV4(ipv4_str); TO_IPV4_OR_DEFAULT(ipv4_str);
+TO_IPV4_OR_NULL(ipv4_str); TO_IPV6(ipv6_str); TO_IPV6_OR_DEFAULT(ipv6_str); TO_IPV6_OR_NULL(ipv6_str);
+TO_MONDAY(DATETIME_date); TO_QUANTILE_STATE(raw_data, compression); TOKENIZE(VARCHAR_str, VARCHAR_properties);
+TOP_LEVEL_DOMAIN(url); TOPN(expr, top_num); TOPN_ARRAY(expr, top_num); TOPN_WEIGHTED(expr, weight, top_num);
+TRANSLATE(source, from, to); TRIM_IN(str); URL_DECODE(str); URL_ENCODE(str); UUID_NUMERIC();
+WEEKS_ADD(datetime_or_date_value, weeks_value); WEEKS_DIFF(end_date, start_date);
+WEEKS_SUB(date_value, week_period); WIDTH_BUCKET(expr, min_value, max_value, num_buckets);
+WINDOW_FUNNEL(window, mode, timestamp, event_1); XOR(expression); XPATH_STRING(xml_string, xpath_expression);
+XXHASH_32(str); XXHASH_64(str); YEAR_CEIL(DATETIME_datetime); YEAR_FLOOR(date_value, period);
+YEARS_ADD(date, years); YEARS_DIFF(enddate, startdate); YEARS_SUB(date, years);
+JSON_EXTRACT_STRING(json_string, path)
+[functions starrocks]
+BITMAP_AGG(col); BITMAP_AND(lhs, rhs); BITMAP_CONTAINS(bitmap, input); BITMAP_FROM_STRING(input);
+BITMAP_HAS_ANY(lhs, rhs); BITMAP_INTERSECT(bitmap); BITMAP_OR(lhs, rhs); BITMAP_REMOVE(bitmap, input);
+BITMAP_SUBSET_IN_RANGE(bitmap, start_range, end_range); BITMAP_SUBSET_LIMIT(bitmap, start_range, limit);
+BITMAP_UNION(bitmap); BITMAP_UNION_COUNT(bitmap); BITMAP_XOR(lhs, rhs); RETENTION(conditions);
+SUB_BITMAP(bitmap, offset, len); WINDOW_FUNNEL(window, time, mode, conditions); BASE64_TO_BITMAP(base64);
+BITMAP_ANDNOT(lhs, rhs); BITMAP_FROM_BINARY(binary); BITMAP_TO_BINARY(bitmap); BITMAP_UNION_INT(expr);
+APPROX_TOP_K(expr, k); DS_HLL_ACCUMULATE(expr); DS_HLL_COMBINE(sketch); DS_HLL_COUNT_DISTINCT(expr);
+DS_HLL_ESTIMATE(sketch); DS_THETA_COUNT_DISTINCT(expr); HLL_UNION(hll);
+PERCENTILE_APPROX_WEIGHT(expr, weight, percentile); PERCENTILE_DISC_LC(expr, percentile); SUM_MAP(map_expr)
+[functions saphana]
+CONCAT(string1, string2); SUBSTRING(string, start_position, length);
+REPLACE(original_string, search_string, replace_string); LTRIM(string, remove_set); RTRIM(string, remove_set);
+EXTRACT(datetime_part FROM datetime); ROUND(number, position, rounding_mode); MOD(number, divisor);
+COALESCE(expression, ...expressions); IFNULL(expression1, expression2);
+MAP(expression, search, result, ...default); NDIV0(numerator, denominator); TO_ALPHANUM(value);
+TO_BIGINT(value); TO_BINARY(value); TO_BLOB(value); TO_BOOLEAN(value); TO_CHAR(value, format); TO_CLOB(value);
+TO_DATE(string, format); TO_DATS(date); TO_DECIMAL(value, precision, scale); TO_DOUBLE(value);
+TO_FIXEDCHAR(string, size); TO_INT(value); TO_INTEGER(value); TO_JSON_BOOLEAN(value); TO_NCHAR(value);
+TO_NCLOB(value); TO_NVARCHAR(value, format); TO_REAL(value); TO_SECONDDATE(string, format);
+TO_SMALLDECIMAL(value); TO_SMALLINT(value); TO_TIME(string, format); TO_TIMESTAMP(string, format);
+TO_TINYINT(value); TO_VARBINARY(value); TO_VARCHAR(value, format); ABAP_ALPHANUM(string, chars);
+ABAP_LOWER(string); ABAP_NUMC(string, chars); ABAP_UPPER(string); ALPHANUM(string, length); ASCII(string);
+BINTOHEX(value); BINTOSTR(value); CHAR(number); CONCAT_NAZ(string1, string2); ESCAPE_DOUBLE_QUOTES(string);
+ESCAPE_SINGLE_QUOTES(string); HEXTOBIN(string); INITCAP(string); LCASE(string); LEFT(string, length);
+LOCATE(haystack, needle, start_position, occurrences); LPAD(string, length, pad); NCHAR(number);
+NORMALIZE(string, form); RIGHT(string, length); RPAD(string, length, pad); SOUNDEX(string);
+STRTOBIN(string, codepage); SUBSTR_AFTER(string, pattern); SUBSTR_BEFORE(string, pattern); UCASE(string);
+UNICODE(string); SUBSTRING_REGEXPR(pattern IN string); LOCATE_REGEXPR(pattern IN string);
+OCCURRENCES_REGEXPR(pattern IN string); REPLACE_REGEXPR(pattern IN string WITH replacement); NOW();
+ADD_DAYS(date, days); ADD_MONTHS(date, months); ADD_MONTHS_LAST(date, months);
+ADD_NANO100(timestamp, nanoseconds); ADD_SECONDS(timestamp, seconds);
+ADD_WORKDAYS(factory_calendar_id, start_date, workdays); ADD_YEARS(date, years); DAYNAME(date);
+DAYOFMONTH(date); DAYOFYEAR(date); DAYS_BETWEEN(date1, date2); HOUR(time); ISOWEEK(date); LAST_DAY(date);
+LOCALTOUTC(timestamp, timezone); MINUTE(time); MONTH(date); MONTHNAME(date); MONTHS_BETWEEN(date1, date2);
+NANO100_BETWEEN(timestamp1, timestamp2); NEXT_DAY(date); QUARTER(date, start_month); SECOND(time);
+SECONDS_BETWEEN(timestamp1, timestamp2); UTCTOLOCAL(timestamp, timezone); WEEK(date); WEEKDAY(date);
+WORKDAYS_BETWEEN(factory_calendar_id, start_date, end_date); YEAR(date); YEARS_BETWEEN(date1, date2);
+ACOS(number); ASIN(number); ATAN(number); ATAN2(number1, number2); BITAND(number1, number2); BITCOUNT(number);
+BITNOT(number); BITOR(number1, number2); BITSET(target, start_bit, num_bits);
+BITUNSET(target, start_bit, num_bits); BITXOR(number1, number2); COS(number); COSH(number); COT(number);
+EXP(number); LN(number); LOG(base, number); RAND(); RAND_SECURE(); SIN(number); SINH(number); TAN(number);
+TANH(number); UMINUS(number); STRING_AGG(expression, delimiter); MEDIAN(expression); STDDEV(expression);
+STDDEV_POP(expression); STDDEV_SAMP(expression); VAR(expression); VAR_POP(expression); VAR_SAMP(expression);
+CORR(expression1, expression2); CORR_SPEARMAN(expression1, expression2); COVAR_POP(expression1, expression2);
+COVAR_SAMP(expression1, expression2); GROUPING(column); GROUPING_ID(...columns); PERCENTILE_CONT(fraction);
+PERCENTILE_DISC(fraction); ARRAY_AGG(expression); CARDINALITY(array); MEMBER_AT(array, position);
+TRIM_ARRAY(array, quantity); JSON_VALUE(json, path); JSON_QUERY(json, path); JSON_OBJECT(key, value);
+JSON_ARRAY(...values); HASH_MD5(...values); HASH_SHA256(...values); NEWUID(); SESSION_CONTEXT(key);
+RECORD_COUNT(table_name); IS_SQL_INJECTION_SAFE(value); CONTAINS(columns, search_string); SCORE();
+HIGHLIGHTED(column); SNIPPETS(column); PLAINTEXT(column); MIMETYPE(column); SERIES_ROUND(value, interval);
+CONVERT_CURRENCY(AMOUNT => amount, SOURCE_UNIT => source_unit, TARGET_UNIT => target_unit, REFERENCE_DATE => ref_date, CLIENT => client);
+CONVERT_UNIT(QUANTITY => quantity, SOURCE_UNIT => source_unit, TARGET_UNIT => target_unit, CLIENT => client)
+[functions hive]
+CONCAT(...values); SUBSTRING(str, pos, len); SUBSTR(str, pos, len); TRIM(str); LTRIM(trim_str, str);
+RTRIM(trim_str, str); UPPER(str); LOWER(str); LENGTH(str); ROUND(expr, d); FLOOR(expr); CEIL(expr); ABS(expr);
+POWER(a, b); SQRT(expr); SIGN(expr); COALESCE(...values); NULLIF(value1, value2); NVL(expr, replacement);
+NVL2(expr, if_not_null, if_null); IF(condition, true_value, false_value); ISNULL(expr); ISNOTNULL(expr);
+ZEROIFNULL(expr); NULLIFZERO(expr); ASSERT_TRUE(condition); CONCAT_WS(separator, ...values); INITCAP(str);
+LPAD(str, len, pad); RPAD(str, len, pad); REPEAT(str, n); REVERSE(str); SPLIT(str, pattern);
+INSTR(str, substr); LOCATE(substr, str, pos); REGEXP_EXTRACT(str, pattern, idx);
+REGEXP_EXTRACT_ALL(str, pattern); REGEXP_REPLACE(str, pattern, replacement); ASCII(str); CHR(num);
+SOUNDEX(str); TRANSLATE(input, from, to); BASE64(bin); UNBASE64(str); HEX(expr); UNHEX(expr); MD5(expr);
+SHA2(expr, bit_length); CRC32(expr); HASH(...values); NOW(); UNIX_TIMESTAMP();
+TO_UNIX_TIMESTAMP(date, pattern); FROM_UNIXTIME(unixtime, format); DATE_FORMAT(date, format);
+DATE_ADD(start_date, days); DATE_SUB(start_date, days); DATEDIFF(enddate, startdate);
+DATE_TRUNC(format, timestamp); TRUNC(date, format); MONTHS_BETWEEN(date1, date2); ADD_MONTHS(date, months);
+LAST_DAY(date); NEXT_DAY(date, day_of_week); TO_DATE(date, format); YEAR(date); QUARTER(date); MONTH(date);
+DAY(date); HOUR(date); MINUTE(date); SECOND(date); WEEKOFYEAR(date); DAYOFWEEK(date); DAYOFMONTH(date);
+DAYOFYEAR(date); FROM_UTC_TIMESTAMP(ts, tz); TO_UTC_TIMESTAMP(ts, tz); GET_JSON_OBJECT(json, path);
+FROM_JSON(json, schema); TO_JSON(obj); JSON_TUPLE(json, ...paths); EXPLODE(array); POSEXPLODE(array);
+INLINE(array_of_struct); SIZE(array); ARRAY(...values); SORT_ARRAY(array, ascending);
+ARRAY_CONTAINS(array, value); MAP(...key_value_pairs); MAP_KEYS(map); MAP_VALUES(map); STRUCT(...values);
+NAMED_STRUCT(name, ...name_value_pairs); COLLECT_LIST(expr); COLLECT_SET(expr); PERCENTILE(expr, percentage);
+PERCENTILE_APPROX(expr, percentage); APPROX_COUNT_DISTINCT(expr); HISTOGRAM_NUMERIC(expr, bins); STDDEV(expr);
+VARIANCE(expr); CORR(expr1, expr2); COVAR_POP(expr1, expr2); COVAR_SAMP(expr1, expr2); EXP(expr); LN(expr);
+LOG(base, expr); LOG10(expr); LOG2(expr); PMOD(a, b); FACTORIAL(n); BIN(expr); CONV(num, from_base, to_base);
+TRANSFORM(array, func); FILTER(array, func); EXISTS(array, func); AGGREGATE(array, start, merge, finish)
+[functions trino]
+CONCAT(...strings); SUBSTRING(string FROM start FOR length); REPLACE(string, search, replacement);
+EXTRACT(field FROM source); ROUND(x, d); FLOOR(x); CEIL(x); CEILING(x); ABS(x); MOD(n, m); POWER(x, p);
+SQRT(x); SIGN(x); COALESCE(...values); NULLIF(value1, value2); CHR(n); CODEPOINT(string);
+LPAD(string, size, padstring); RPAD(string, size, padstring); REVERSE(string); SPLIT(string, delimiter);
+SPLIT_PART(string, delimiter, index); STRPOS(string, substring); POSITION(substring IN string);
+LEVENSHTEIN_DISTANCE(string1, string2); HAMMING_DISTANCE(string1, string2); NORMALIZE(string, form);
+FORMAT(format, ...args); REGEXP_EXTRACT(string, pattern, group); REGEXP_EXTRACT_ALL(string, pattern);
+REGEXP_LIKE(string, pattern); REGEXP_REPLACE(string, pattern, replacement); REGEXP_SPLIT(string, pattern);
+NOW(); DATE(x); DATE_ADD(unit, value, timestamp); DATE_DIFF(unit, timestamp1, timestamp2);
+DATE_FORMAT(timestamp, format); DATE_PARSE(string, format); DATE_TRUNC(unit, x);
+FORMAT_DATETIME(timestamp, format); PARSE_DATETIME(string, format); FROM_UNIXTIME(unixtime);
+TO_UNIXTIME(timestamp); TO_ISO8601(timestamp); AT_TIMEZONE(timestamp, zone); WITH_TIMEZONE(timestamp, zone);
+TRUNCATE(x, d); EXP(x); LN(x); LOG(b, x); LOG2(x); LOG10(x); RANDOM(n); PI(); E(); DEGREES(x); RADIANS(x);
+ARRAY_AGG(x); ARRAY_DISTINCT(array); ARRAY_JOIN(array, delimiter); CARDINALITY(array);
+CONTAINS(array, element); ELEMENT_AT(array, index); FLATTEN(array); FILTER(array, lambda);
+TRANSFORM(array, lambda); REDUCE(array, initial, lambda, lambda); SLICE(array, start, length);
+SEQUENCE(start, stop, step); ZIP(array1, array2); ZIP_WITH(array1, array2, lambda); MAP_KEYS(map);
+MAP_VALUES(map); MAP_FROM_ENTRIES(entries); APPROX_DISTINCT(x, e); HISTOGRAM(x); MAX_BY(x, y); MIN_BY(x, y);
+STDDEV(x); VARIANCE(x); CORR(y, x); JSON_EXTRACT(json, path); JSON_EXTRACT_SCALAR(json, path);
+JSON_FORMAT(json); JSON_PARSE(string); JSON_QUERY(json, path); JSON_VALUE(json, path);
+JSON_ARRAY_GET(json, index); JSON_SIZE(json, path); TRY(expression); TRY_CAST(expression AS type);
+IF(condition, true_value, false_value)
+[functions tibero]
+AGGR_CONCAT(expression, delimiter)

@@ -1,0 +1,98 @@
+//! The keywords and functions of each kind of database.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
+
+use dbx_types::models::connection::DatabaseType;
+
+const WORDS: &str = include_str!("words.txt");
+
+pub struct Words {
+    /// Most used first.
+    pub keywords: Vec<&'static str>,
+    /// How many of `keywords` appear in nearly every query.
+    pub frequent: usize,
+    /// Names, with what goes between the parentheses.
+    pub functions: BTreeMap<&'static str, &'static str>,
+}
+
+/// Which lists apply. A later list replaces the functions of an earlier one.
+fn families(db_type: DatabaseType) -> &'static [&'static str] {
+    use DatabaseType::*;
+    match db_type {
+        Postgres | Redshift | Gaussdb | OpenGauss | Kingbase | Highgo | Uxdb | Vastbase | Sundb | Kwdb | Gbase8c => {
+            &["postgres"]
+        }
+        Mysql | Goldendb | Gbase | Databend => &["mysql"],
+        Doris => &["mysql", "doris"],
+        StarRocks => &["mysql", "doris", "starrocks"],
+        Sqlite | Rqlite | Turso | CloudflareD1 => &["sqlite"],
+        SqlServer => &["sqlserver"],
+        Oracle | OceanbaseOracle | Dameng | Yashandb | Oscar | Xugu => &["oracle"],
+        Tibero => &["oracle", "tibero"],
+        DuckDb => &["duckdb"],
+        ClickHouse => &["clickhouse"],
+        SapHana => &["saphana"],
+        Hive | Spark | Databricks | Impala | Transwarp | Kyuubi | Argo => &["hive"],
+        Trino | PrestoSql => &["trino"],
+        _ => &[],
+    }
+}
+
+/// Words of the common list that these databases do not know.
+fn unknown(db_type: DatabaseType) -> &'static [&'static str] {
+    match families(db_type).first() {
+        Some(&"oracle") => &["LIMIT", "TEXT", "TIME", "BIGINT", "BIT", "BINARY", "RECURSIVE", "DEALLOCATE"],
+        Some(&"sqlserver") => &["LIMIT", "RECURSIVE", "NULLS"],
+        _ => &[],
+    }
+}
+
+fn section(title: &str) -> impl Iterator<Item = &'static str> {
+    let title = format!("[{title}]");
+    let lines = WORDS.lines().skip_while(move |line| *line != title).skip(1);
+    lines
+        .take_while(|line| !line.starts_with('['))
+        .flat_map(|line| line.split(';'))
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+}
+
+impl Words {
+    pub fn of(db_type: DatabaseType) -> Self {
+        let mut functions = BTreeMap::new();
+        let lists = ["common"].into_iter().chain(families(db_type).iter().copied());
+        for family in lists.clone() {
+            for function in section(&format!("functions {family}")) {
+                let (name, rest) = function.split_once('(').unwrap_or((function, ")"));
+                functions.insert(name, rest.strip_suffix(')').unwrap_or(rest));
+            }
+        }
+        let mut seen: HashSet<&str> = unknown(db_type).iter().copied().collect();
+        let mut fresh = |word: &&'static str| !functions.contains_key(word) && seen.insert(word);
+        let joins = ["LEFT JOIN", "INNER JOIN", "INSERT INTO", "DELETE FROM", "RIGHT JOIN", "FULL JOIN"];
+        let mut keywords: Vec<_> = section("keywords frequent").chain(joins).filter(&mut fresh).collect();
+        let frequent = keywords.len();
+        let more = ["CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE VIEW", "UNION ALL", "IS NULL", "IS NOT NULL"];
+        keywords.extend(more.into_iter().filter(&mut fresh));
+        for family in lists {
+            keywords.extend(section(&format!("keywords {family}")).filter(&mut fresh));
+        }
+        Self { keywords, frequent, functions }
+    }
+}
+
+/// Words that cannot name a table or a column without quotes, nor stand for an alias.
+static RESERVED: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "ADD ALL ALTER ANALYZE AND ANY AS ASC BETWEEN BY CASE CAST CHECK COLUMN CONNECT CONSTRAINT CREATE CROSS CURRENT \
+     DEFAULT DELETE DESC DISTINCT DO DROP ELSE END EXCEPT EXISTS FETCH FOR FOREIGN FROM FULL GRANT GROUP HAVING IN \
+     INDEX INNER INSERT INTERSECT INTO IS JOIN KEY LATERAL LEFT LIKE LIMIT MERGE MINUS NATURAL NOT NULL OFFSET ON OR \
+     ORDER OUTER PARTITION PRIMARY PROCEDURE REFERENCES RETURNING RIGHT ROW ROWS SELECT SET SOME START TABLE THEN TO \
+     TRIGGER TRUNCATE UNION UNIQUE UPDATE USER USING VALUES VIEW WHEN WHERE WINDOW WITH"
+        .split_whitespace()
+        .collect()
+});
+
+pub fn is_reserved(word: &str) -> bool {
+    RESERVED.contains(word.to_ascii_uppercase().as_str())
+}

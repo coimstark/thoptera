@@ -1,5 +1,5 @@
-#[path = "visual/server.rs"]
-mod server;
+#[path = "support/screen.rs"]
+mod screen;
 #[path = "visual/shop.rs"]
 mod shop;
 
@@ -14,7 +14,6 @@ fn main() {
         // SAFETY: nothing else runs yet. The app must never open the profile of whoever runs this.
         unsafe { std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile")) };
         shop::capture(folder.path());
-        server::operate(folder.path());
     }
 
     // The JSON column is the last one, and at 1440 the grid shows all but 3 px of it: the table is

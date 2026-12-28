@@ -293,6 +293,12 @@ pub fn home_schema<'a>(cfg: &ConnectionConfig, schemas: &'a [String]) -> Option<
     schemas.iter().find(|s| *s == name).or_else(|| schemas.iter().find(|s| s.eq_ignore_ascii_case(name)))
 }
 
+/// The schema to begin with: the one that names without a schema belong to, as far as that is known.
+pub fn first_schema<'a>(cfg: Option<&ConnectionConfig>, schemas: &'a [String]) -> Option<&'a String> {
+    let usual = || ["public", "dbo"].iter().find_map(|name| schemas.iter().find(|s| s == name));
+    cfg.and_then(|cfg| home_schema(cfg, schemas)).or_else(usual).or(schemas.first())
+}
+
 /// The schema that a connection stands for in a comparison.
 async fn compared_schema(state: &AppState, cfg: &ConnectionConfig, database: &str) -> Result<String, String> {
     if let Some(schema) = cfg.default_schema.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -382,13 +388,82 @@ pub async fn compare_schemas(
     }))
 }
 
-pub async fn list_completion_objects(
+/// Where the names in a statement can belong.
+pub struct Places {
+    /// Schemas, or databases where a statement reaches those.
+    pub schemas: Vec<String>,
+    /// The one that names without a schema belong to.
+    pub schema: String,
+}
+
+/// Here a statement reaches the tables of every database of the server, and there are no schemas.
+fn by_database(db_type: DatabaseType) -> bool {
+    matches!(db_type, DatabaseType::Mysql | DatabaseType::Goldendb | DatabaseType::StarRocks | DatabaseType::Doris)
+}
+
+/// The database and schema that `schema` of [`Places`] stands for.
+fn place_of(db_type: DatabaseType, database: String, schema: String) -> (String, String) {
+    if by_database(db_type) { (schema, String::new()) } else { (database, schema) }
+}
+
+/// Finds the schema `wanted`, or the usual one if there is none of that name.
+pub async fn list_places(
+    state: &Arc<AppState>,
+    connection_id: &str,
+    db_type: DatabaseType,
+    database: &str,
+    wanted: &str,
+) -> Result<Places, String> {
+    let by_database = by_database(db_type);
+    let schemas: Vec<String> = if db_type == DatabaseType::Sqlite {
+        // The engine lists none, but a statement can name it.
+        vec!["main".into()]
+    } else if by_database {
+        let databases = dbx_core::schema::list_databases_core(state, connection_id).await?;
+        databases.into_iter().map(|database| database.name).collect()
+    } else {
+        list_schemas(state.clone(), connection_id.into(), database.into()).await?
+    };
+    let known = |name: &str| schemas.iter().find(|schema| *schema == name);
+    let cfg = state.configs.read().await.get(connection_id).cloned();
+    let schema = known(wanted)
+        .or_else(|| if by_database { known(database) } else { first_schema(cfg.as_ref(), &schemas) })
+        .or(schemas.first())
+        .cloned();
+    Ok(Places { schemas, schema: schema.unwrap_or_else(|| wanted.into()) })
+}
+
+/// The names and kinds of everything in a schema that a statement can name.
+pub async fn list_completion_names(
     state: Arc<AppState>,
     connection_id: String,
+    db_type: DatabaseType,
     database: String,
     schema: String,
-) -> Result<Vec<db::ObjectInfo>, String> {
-    dbx_core::schema::list_completion_objects_core(&state, &connection_id, &database, &schema).await
+) -> Result<Vec<(String, String)>, String> {
+    let (database, schema) = place_of(db_type, database, schema);
+    let tables = list_tables(state.clone(), connection_id.clone(), database.clone(), schema.clone()).await?;
+    let mut names: Vec<_> = tables.into_iter().map(|table| (table.name, table.table_type)).collect();
+    // Tables matter most, and not every server tells about the others.
+    match dbx_core::schema::list_completion_objects_core(&state, &connection_id, &database, &schema).await {
+        Ok(others) => names.extend(others.into_iter().map(|object| (object.name, object.object_type))),
+        Err(error) => tracing::warn!("no functions for the suggestions: {error}"),
+    }
+    Ok(names)
+}
+
+/// The names and types of the columns of a table.
+pub async fn list_completion_columns(
+    state: Arc<AppState>,
+    connection_id: String,
+    db_type: DatabaseType,
+    database: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<(String, String)>, String> {
+    let (database, schema) = place_of(db_type, database, schema);
+    let columns = get_columns(state, connection_id, database, schema, table).await?;
+    Ok(columns.into_iter().map(|column| (column.name, column.data_type)).collect())
 }
 
 pub async fn get_table_ddl(
@@ -463,21 +538,8 @@ pub async fn load_builder_catalog(
     database: String,
     wanted: String,
 ) -> Result<BuilderCatalog, String> {
-    // Here a statement reaches the tables of every database of the server, and there are no schemas.
-    let by_database =
-        matches!(db_type, DatabaseType::Mysql | DatabaseType::Goldendb | DatabaseType::StarRocks | DatabaseType::Doris);
-    let schemas: Vec<String> = if by_database {
-        let databases = dbx_core::schema::list_databases_core(&state, &connection_id).await?;
-        databases.into_iter().map(|database| database.name).collect()
-    } else {
-        list_schemas(state.clone(), connection_id.clone(), database.clone()).await?
-    };
-    let usual = [wanted.as_str(), if by_database { &database } else { "public" }, "dbo"];
-    let usual = usual.into_iter().find(|name| schemas.iter().any(|schema| schema == name));
-    let cfg = state.configs.read().await.get(&connection_id).cloned();
-    let home = cfg.as_ref().filter(|_| !by_database).and_then(|cfg| home_schema(cfg, &schemas));
-    let schema = usual.map(str::to_string).or_else(|| home.or(schemas.first()).cloned()).unwrap_or(wanted);
-    let place = if by_database { (schema.clone(), String::new()) } else { (database, schema.clone()) };
+    let Places { schemas, schema } = list_places(&state, &connection_id, db_type, &database, &wanted).await?;
+    let place = place_of(db_type, database, schema.clone());
     let (columns, mut problems) =
         get_all_columns(state.clone(), connection_id.clone(), place.0.clone(), place.1.clone()).await?;
     // Without them the tables can still be joined by hand.

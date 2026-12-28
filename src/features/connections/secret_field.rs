@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::ConnectionEditorState;
 use crate::app::{AppServices, secret_error};
+use crate::components::toast;
 use crate::tasks::DbRuntime;
 
 /// The secret is hidden until the user asks for it. While the saved passwords are locked, showing

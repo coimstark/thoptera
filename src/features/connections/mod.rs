@@ -1306,7 +1306,6 @@ fn render_connection_detail(
             let cfg_dup = cfg_clone.clone();
             let id_fav = cfg_clone.id.clone();
             let id_del = cfg_clone.id.clone();
-            let name_del = cfg_clone.name.clone();
             let on_dup = on_dup.clone();
             let on_fav_m = on_fav.clone();
             let on_delete = on_delete.clone();
@@ -1314,7 +1313,6 @@ fn render_connection_detail(
                 let cfg_dup = cfg_dup.clone();
                 let id_fav = id_fav.clone();
                 let id_del = id_del.clone();
-                let name_del = name_del.clone();
                 let on_dup = on_dup.clone();
                 let on_fav_m = on_fav_m.clone();
                 let on_delete = on_delete.clone();
@@ -1326,19 +1324,10 @@ fn render_connection_detail(
                     on_dup(cfg_dup.clone(), window, cx);
                 }))
                 .separator()
-                .item(PopupMenuItem::new("Delete Connection…").on_click(move |_, window, cx| {
-                    let id_del = id_del.clone();
-                    let on_delete = on_delete.clone();
-                    confirm(
-                        window,
-                        cx,
-                        "Delete Connection",
-                        format!("Remove \"{name_del}\" and its stored credentials from Thoptera?"),
-                        "Delete",
-                        true,
-                        move |window, cx| on_delete(id_del.clone(), window, cx),
-                    );
-                }))
+                .item(
+                    PopupMenuItem::new("Delete Connection…")
+                        .on_click(move |_, window, cx| on_delete(id_del.clone(), window, cx)),
+                )
             }
         },
     );

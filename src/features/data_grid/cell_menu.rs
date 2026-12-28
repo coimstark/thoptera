@@ -12,6 +12,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 
 use super::DataGridViewState;
+use crate::components::toast;
 use crate::features::schema::foreign_key_groups;
 
 /// The row of another table that a foreign key points to.

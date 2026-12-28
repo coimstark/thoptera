@@ -10,6 +10,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 
 use crate::app::DocsExportFormat;
+use crate::components::toast;
 use crate::components::{NavIcon, NavIconKind};
 use crate::theme::NavicatPalette;
 

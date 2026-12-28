@@ -5,13 +5,14 @@ use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 
-use crate::app::{DecodedRedisBlob, decode_redis_blob};
-use crate::components::{NavIcon, NavIconKind, disabled_dim};
+use crate::app::{DecodedRedisBlob, NewRedisValue, decode_redis_blob, redis_key_name};
+use crate::components::{DialogField, NavIcon, NavIconKind, disabled_dim, field_dialog, toast};
 
 #[derive(Clone, Debug)]
 pub enum RedisTreeRow {
@@ -73,8 +74,6 @@ pub struct RedisWorkbenchState {
     pub new_key_type: usize,
     pub new_key_name_input: Entity<InputState>,
     pub new_key_val_input: Entity<InputState>,
-    pub rename_open: bool,
-    pub rename_input: Entity<InputState>,
     pub hash_field_input: Entity<InputState>,
     pub hash_val_input: Entity<InputState>,
     pub list_val_input: Entity<InputState>,
@@ -102,7 +101,6 @@ impl RedisWorkbenchState {
         let ttl_input = cx.new(|cx| InputState::new(window, cx).placeholder("TTL sec (-1 persist)"));
         let new_key_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("New key (e.g. session:usr_200)"));
         let new_key_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Initial value or field=value"));
-        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("New key name"));
         let hash_field_input = cx.new(|cx| InputState::new(window, cx).placeholder("Field"));
         let hash_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("Value"));
         let list_val_input = cx.new(|cx| InputState::new(window, cx).placeholder("List item value"));
@@ -142,8 +140,6 @@ impl RedisWorkbenchState {
             new_key_type: 0,
             new_key_name_input,
             new_key_val_input,
-            rename_open: false,
-            rename_input,
             hash_field_input,
             hash_val_input,
             list_val_input,
@@ -164,14 +160,12 @@ impl RedisWorkbenchState {
     /// Populates typed editors/controls cleanly when a key is loaded or updated in fixtures.
     pub fn set_selected_value(&mut self, val: Option<RedisValue>, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_key = val.as_ref().map(|v| v.key_raw.clone());
-        self.rename_open = false;
         self.binary_preview = None;
         self.value_is_json = false;
 
         if let Some(v) = &val {
             let ttl_str = if v.ttl < 0 { String::new() } else { v.ttl.to_string() };
             self.ttl_input.update(cx, |i, cx| i.set_value(ttl_str, window, cx));
-            self.rename_input.update(cx, |i, cx| i.set_value(v.key_display.clone(), window, cx));
 
             match &v.data {
                 RedisValueData::String { content, .. } => match decode_redis_blob(content) {
@@ -217,6 +211,7 @@ pub struct RedisWorkbenchCallbacks {
     pub on_save_string: crate::features::UiFn3<u32, String, String>,
     pub on_save_json: crate::features::UiFn3<u32, String, String>,
     pub on_set_ttl: crate::features::UiFn3<u32, String, i64>,
+    pub on_create_key: crate::features::UiFn3<u32, String, NewRedisValue>,
     pub on_rename_key: crate::features::UiFn3<u32, String, String>,
     pub on_delete_key: crate::features::UiFn2<u32, String>,
     pub on_hash_set: crate::features::UiFn3<u32, String, (String, String)>,
@@ -448,11 +443,7 @@ pub fn render_redis_workbench(
     let new_key_bar: Option<AnyElement> = if st.new_key_open && !ro {
         let kn = st.new_key_name_input.clone();
         let kv = st.new_key_val_input.clone();
-        let on_s = callbacks.on_save_string.clone();
-        let on_h = callbacks.on_hash_set.clone();
-        let on_l = callbacks.on_list_push.clone();
-        let on_set = callbacks.on_set_add.clone();
-        let on_z = callbacks.on_zadd.clone();
+        let on_create = callbacks.on_create_key.clone();
         let rd_close = rd.clone();
         let rd_type = rd.clone();
         let k_type = st.new_key_type;
@@ -496,16 +487,17 @@ pub fn render_redis_workbench(
                     if key.is_empty() {
                         return;
                     }
-                    match k_type {
+                    let val = match k_type {
                         1 => {
                             let (f, v) = val.split_once('=').unwrap_or(("field", val.as_str()));
-                            on_h(current_db, key, (f.to_string(), v.to_string()), window, cx);
+                            NewRedisValue::HashField(f.to_owned(), v.to_owned())
                         }
-                        2 => on_l(current_db, key, (val, ListPushSide::Right), window, cx),
-                        3 => on_set(current_db, key, val, window, cx),
-                        4 => on_z(current_db, key, (1.0, val), window, cx),
-                        _ => on_s(current_db, key, val, window, cx),
-                    }
+                        2 => NewRedisValue::ListItem(val),
+                        3 => NewRedisValue::SetMember(val),
+                        4 => NewRedisValue::ScoredMember(val),
+                        _ => NewRedisValue::Text(val),
+                    };
+                    on_create(current_db, key, val, window, cx);
                     rd_close.update(cx, |s, cx| {
                         s.new_key_open = false;
                         cx.notify();
@@ -547,18 +539,28 @@ pub fn render_redis_workbench(
                     ro,
                     div()
                         .id("rd-bottom-add")
+                        .role(Role::Button)
+                        .aria_label("New Key")
+                        .test_support()
                         .size(px(22.0))
                         .rounded(px(4.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .when(!ro, |d| {
-                            d.cursor_pointer().hover(move |s| s.bg(pal.hover_bg.hsla())).on_click(move |_, _, cx| {
-                                rd_add_btn.update(cx, |s, cx| {
-                                    s.new_key_open = !s.new_key_open;
-                                    cx.notify();
-                                });
-                            })
+                            d.cursor_pointer().hover(move |s| s.bg(pal.hover_bg.hsla())).on_click(
+                                move |_, window, cx| {
+                                    rd_add_btn.update(cx, |s, cx| {
+                                        s.new_key_open = !s.new_key_open;
+                                        s.new_key_val_input.update(cx, |value, cx| value.set_value("", window, cx));
+                                        s.new_key_name_input.update(cx, |name, cx| {
+                                            name.set_value("", window, cx);
+                                            name.focus(window, cx);
+                                        });
+                                        cx.notify();
+                                    });
+                                },
+                            )
                         })
                         .tooltip(move |w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(if ro {
@@ -883,14 +885,15 @@ fn render_redis_value_detail(
         "rd-key-more",
         IconButton::new("rd-key-more-btn", IconName::Ellipsis, "Key actions").small().variant(ButtonVariant::Secondary),
         {
-            let rd_ren = rd.clone();
+            let on_ren = callbacks.on_rename_key.clone();
             let k_copy = val.key_display.clone();
             let k_del = key_owned.clone();
             let disp_del = val.key_display.clone();
             let on_del = callbacks.on_delete_key.clone();
             let read_only = st.read_only;
             move |menu, _, _| {
-                let rd_ren = rd_ren.clone();
+                let on_ren = on_ren.clone();
+                let k_ren = k_del.clone();
                 let k_copy = k_copy.clone();
                 let k_del = k_del.clone();
                 let disp_del = disp_del.clone();
@@ -899,13 +902,22 @@ fn render_redis_value_detail(
                     cx.write_to_clipboard(ClipboardItem::new_string(k_copy.clone()));
                     toast(window, cx, Status::Info, "Key copied", None);
                 }))
-                .item(PopupMenuItem::new("Rename Key…").on_click(move |_, _, cx| {
-                    if !read_only {
-                        rd_ren.update(cx, |s, cx| {
-                            s.rename_open = !s.rename_open;
-                            cx.notify();
-                        });
+                .item(PopupMenuItem::new("Rename Key…").on_click(move |_, window, cx| {
+                    if read_only {
+                        return;
                     }
+                    let (k, on_ren) = (k_ren.clone(), on_ren.clone());
+                    let fields = vec![DialogField::new("New name", redis_key_name(&k))];
+                    field_dialog(window, cx, "Rename Key", "", fields, "Rename", move |values, window, cx| {
+                        let name = values[0].trim();
+                        if name.is_empty() {
+                            return Err("Enter a name.".into());
+                        }
+                        if name != redis_key_name(&k) {
+                            on_ren(current_db, k.clone(), name.to_owned(), window, cx);
+                        }
+                        Ok(())
+                    });
                 }))
                 .separator()
                 .item(PopupMenuItem::new("Delete Key…").on_click(move |_, window, cx| {
@@ -987,43 +999,7 @@ fn render_redis_value_detail(
                         })
                         .child(more_menu),
                 ),
-        )
-        .when(st.rename_open, |d| {
-            let ren_inp = st.rename_input.clone();
-            let k_old = key_owned.clone();
-            let on_ren = callbacks.on_rename_key.clone();
-            let rd_close = rd.clone();
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(space.xs))
-                    .child(div().flex_1().min_w_0().child(control_sized(
-                        Input::new(&st.rename_input),
-                        ControlSize::Small,
-                        cx,
-                    )))
-                    .child(Button::new("rd-rename-apply", "Rename").primary().small().on_click(move |_, window, cx| {
-                        let new_name = ren_inp.read(cx).value().trim().to_string();
-                        if !new_name.is_empty() {
-                            on_ren(current_db, k_old.clone(), new_name, window, cx);
-                            rd_close.update(cx, |s, cx| {
-                                s.rename_open = false;
-                                cx.notify();
-                            });
-                        }
-                    }))
-                    .child(Button::new("rd-rename-cancel", "Cancel").ghost().small().on_click({
-                        let rd_close = rd.clone();
-                        move |_, _, cx| {
-                            rd_close.update(cx, |s, cx| {
-                                s.rename_open = false;
-                                cx.notify();
-                            });
-                        }
-                    })),
-            )
-        });
+        );
 
     let value_body: AnyElement = match &val.data {
         RedisValueData::String { total_bytes, truncated, .. } => {

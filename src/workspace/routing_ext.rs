@@ -18,6 +18,7 @@ use crate::app::{
     save_ai_config, save_mcp_policy, stop_plugin, uninstall_plugin,
 };
 use crate::components::confirm_destructive_sql;
+use crate::components::toast;
 use crate::features::assistant::{
     AssistantCallbacks, AssistantChatMessage, AssistantState, PendingApprovalCard, render_assistant_view,
 };

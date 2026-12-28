@@ -893,7 +893,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     .items_center()
                                     .gap(px(5.0))
                                     .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
-                                    .on_click(move |_, _, cx| {
+                                    .on_click(move |click, _, cx| {
+                                        if click.click_count() > 1 {
+                                            return; // The first click of the two opened it.
+                                        }
                                         exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
                                     })
                                     .child(
@@ -965,7 +968,6 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                             let cfg3 = cfg_ctx.clone();
                                             let cid_disc = cfg_ctx.id.clone();
                                             let cid_del = cfg_ctx.id.clone();
-                                            let name_del = cfg_ctx.name.clone();
                                             let on_conn_m = on_ctx_conn.clone();
                                             let on_disc_m = on_ctx_disc.clone();
                                             let on_edit_m = on_ctx_edit.clone();
@@ -1003,19 +1005,8 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                             ))
                                             .separator()
                                             .item(
-                                                PopupMenuItem::new("Delete Connection…").on_click(move |_, w, cx| {
-                                                    let cid = cid_del.clone();
-                                                    let on_d = on_del_m.clone();
-                                                    confirm(
-                                                        w,
-                                                        cx,
-                                                        "Delete Connection",
-                                                        format!("Remove \"{name_del}\" from Thoptera?"),
-                                                        "Delete",
-                                                        true,
-                                                        move |w, cx| on_d(cid.clone(), w, cx),
-                                                    );
-                                                }),
+                                                PopupMenuItem::new("Delete Connection…")
+                                                    .on_click(move |_, w, cx| on_del_m(cid_del.clone(), w, cx)),
                                             )
                                         })
                                         .flex()
@@ -1130,7 +1121,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .items_center()
                                         .gap(px(5.0))
                                         .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
-                                        .on_click(move |_, w, cx| {
+                                        .on_click(move |click, w, cx| {
+                                            if click.click_count() > 1 {
+                                                return; // The first click of the two opened it.
+                                            }
                                             let needs_load = !exp_c.read(cx).schemas_by_db.contains_key(&db_load);
                                             exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), !needs_load, cx));
                                             if needs_load {
@@ -1194,7 +1188,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .items_center()
                                         .gap(px(5.0))
                                         .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
-                                        .on_click(move |_, w, cx| {
+                                        .on_click(move |click, w, cx| {
+                                            if click.click_count() > 1 {
+                                                return; // The first click of the two opened it.
+                                            }
                                             let (default_open, needs_load) = {
                                                 let r = exp_c.read(cx);
                                                 let has_t = r
@@ -1263,7 +1260,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                         .items_center()
                                         .gap(px(5.0))
                                         .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
-                                        .on_click(move |_, w, cx| {
+                                        .on_click(move |click, w, cx| {
+                                            if click.click_count() > 1 {
+                                                return; // The first click of the two opened it.
+                                            }
                                             exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), default_open, cx));
                                             on_cat(database.clone(), cat_enum, w, cx);
                                         })
@@ -1492,7 +1492,10 @@ pub fn render_explorer_sidebar(props: ExplorerSidebarProps<'_>, callbacks: Explo
                                     .items_center()
                                     .gap(px(5.0))
                                     .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.5).hsla()))
-                                    .on_click(move |_, _, cx| {
+                                    .on_click(move |click, _, cx| {
+                                        if click.click_count() > 1 {
+                                            return; // The first click of the two opened it.
+                                        }
                                         exp_c.update(cx, |e, cx| e.toggle_key(key.clone(), true, cx));
                                     })
                                     .child(

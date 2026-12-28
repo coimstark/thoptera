@@ -2,11 +2,12 @@ use dbx_types::models::connection::ConnectionConfig;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Entity, InteractiveElement as _, MouseButton, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, ClipboardItem, Entity, InteractiveElement as _, MouseButton, ParentElement as _, Role, Styled as _,
+    TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 
+use crate::components::toast;
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
 use crate::features::data_grid::{DataGridViewState, InspectedCell, render_details_panel_body};
 use crate::features::explorer::{ExplorerQueryEntry, ExplorerState};
@@ -74,24 +75,29 @@ pub fn render_info_pane(props: InfoPaneProps<'_>, cb: InfoPaneCallbacks, cx: &Ap
     let pal = NavicatPalette::for_theme(dark, &c);
 
     let on_tab = cb.on_select_tab.clone();
-    let tab_btn = |id: &'static str, icon: NavIconKind, tip: &'static str, target: InfoPaneTab| {
+    let tab = |id: &'static str, icon: AnyElement, tip: &'static str, target: InfoPaneTab| {
         let active = props.active_tab == target;
         let on_tab = on_tab.clone();
         div()
             .id(id)
+            .test_support()
             .cursor_pointer()
             .size(px(24.0))
             .rounded(px(4.0))
             .flex()
             .items_center()
             .justify_center()
+            .role(Role::Tab)
+            .aria_label(tip)
+            .aria_selected(active)
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
             .bg(if active { pal.toolbar_btn_selected } else { Rgba::TRANSPARENT }.hsla())
             .hover(move |s| s.bg(pal.hover_bg.with_alpha(0.6).hsla()))
             .on_mouse_down(MouseButton::Left, move |_, w, cx| on_tab(target, w, cx))
-            .child(NavIcon::new(icon).size(15.0))
+            .child(icon)
             .into_any_element()
     };
+    let tab_btn = |id, icon, tip, target| tab(id, NavIcon::new(icon).size(15.0).into_any_element(), tip, target);
 
     let sub_header = div()
         .id("navicat-info-subtabs")
@@ -110,27 +116,12 @@ pub fn render_info_pane(props: InfoPaneProps<'_>, cb: InfoPaneCallbacks, cx: &Ap
         .child(tab_btn("info-tab-ddl", NavIconKind::Ddl, "DDL", InfoPaneTab::Ddl))
         .child(tab_btn("info-tab-prop", NavIconKind::Others, "Properties", InfoPaneTab::Properties))
         .when(props.query_tab_active, |d| {
-            d.child(tab_btn("info-tab-snip", NavIconKind::Snippet, "Snippets", InfoPaneTab::Snippets)).child(
-                div()
-                    .id("info-tab-hist")
-                    .cursor_pointer()
-                    .size(px(24.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(if props.active_tab == InfoPaneTab::History {
-                        pal.toolbar_btn_selected
-                    } else {
-                        Rgba::TRANSPARENT
-                    }
-                    .hsla())
-                    .on_mouse_down(MouseButton::Left, {
-                        let on_tab = on_tab.clone();
-                        move |_, w, cx| on_tab(InfoPaneTab::History, w, cx)
-                    })
-                    .child(Icon::new(IconName::Clock).size(14.5).tone(Tone::Primary)),
-            )
+            d.child(tab_btn("info-tab-snip", NavIconKind::Snippet, "Snippets", InfoPaneTab::Snippets)).child(tab(
+                "info-tab-hist",
+                Icon::new(IconName::Clock).size(14.5).tone(Tone::Primary).into_any_element(),
+                "History",
+                InfoPaneTab::History,
+            ))
         });
 
     let body: AnyElement = match props.active_tab {

@@ -17,6 +17,10 @@ path = "src/main.rs"
 name = "visual"
 harness = false
 
+[[test]]
+name = "behavior"
+harness = false
+
 [features]
 default = [
     "duckdb-sidecar",

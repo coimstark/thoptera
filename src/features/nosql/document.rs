@@ -11,6 +11,7 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{DOCUMENT_PAGE, DocumentQuery, MongoIndexDraft};
+use crate::components::toast;
 use crate::components::{ProviderIcon, disabled_dim};
 use crate::theme::NavicatPalette;
 

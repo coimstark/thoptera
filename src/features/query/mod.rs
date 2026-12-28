@@ -1,5 +1,5 @@
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, RwLock};
 
 use dbx_core::db::QueryResult;
 use dbx_core::query::ExecuteMultiResult;
@@ -12,11 +12,13 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::table::{DataTable, TableEvent, TableState};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, MouseButton, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, ClipboardItem, Context, Entity, MouseButton, Role, Subscription, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 
 use crate::app::failed_statement;
+use crate::components::toast;
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
 use crate::features::data_grid::{GridTableDelegate, InspectedCell};
 use crate::features::explorer::{DraggedTables, dialect_badge_name};
@@ -30,7 +32,7 @@ pub mod history_drawer;
 pub mod plan;
 
 pub use builder_view::QueryBuilderState;
-pub use completion::{CompletionCatalog, SqlCompletionProvider};
+pub use completion::SqlCompletionProvider;
 pub use format::{extract_statement_at_cursor, format_sql};
 pub use history_drawer::{HistoryDrawerCallbacks, QueryLibraryState, render_history_drawer};
 
@@ -41,7 +43,10 @@ pub struct QueryTabState {
     pub database: String,
     pub schema: String,
     pub editor: Entity<EditorState>,
-    pub completion_catalog: Arc<RwLock<CompletionCatalog>>,
+    pub completion: Rc<SqlCompletionProvider>,
+    pub completion_catalog: Rc<RefCell<completion::Catalog>>,
+    /// Counts how often the catalog was started anew: what was read for an earlier one is dropped.
+    completion_epoch: u64,
     pub library: Entity<QueryLibraryState>,
     pub execution_seq: u64,
     pub executed_sql: Option<String>,
@@ -65,6 +70,8 @@ pub struct QueryTabState {
     pub elapsed_ms: Option<u128>,
     pub affected_rows: Option<u64>,
     pub dirty: bool,
+    /// The text that is kept elsewhere: as it was opened or last saved.
+    pub kept_sql: String,
     pub inspected_cell: Option<InspectedCell>,
     pub details_search_input: Entity<InputState>,
     /// Kept while hidden, so that going back to the text loses nothing.
@@ -86,12 +93,20 @@ impl QueryTabState {
         cx: &mut Context<Self>,
     ) -> Self {
         let initial_sql = initial_sql.into();
-        let completion_catalog = Arc::new(RwLock::new(CompletionCatalog::default()));
-        let provider = Rc::new(SqlCompletionProvider::new(db_type, completion_catalog.clone()));
+        let completion_catalog = Rc::<RefCell<completion::Catalog>>::default();
+        let tab = cx.weak_entity();
+        let completion =
+            Rc::new(SqlCompletionProvider::new(db_type, completion_catalog.clone(), move |needs, window, cx| {
+                // The editor asks while it is being changed itself.
+                let tab = tab.clone();
+                window.defer(cx, move |window, cx| completion::load(&tab, needs, window, cx));
+            }));
+        let provider = completion.clone();
         let editor = code_editor_state("sql", initial_sql.clone(), window, cx);
         editor.update(cx, |ed, cx| {
             ed.set_folding(false, window, cx);
             ed.lsp_mut().completion_provider = Some(provider);
+            ed.lsp_mut().set_completion_highlighter(Rc::new(|_, item| completion::matched(item)));
         });
         let library = cx.new(|cx| QueryLibraryState::new(window, cx));
         let details_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search for field…"));
@@ -102,10 +117,12 @@ impl QueryTabState {
             database: database.into(),
             schema: schema.into(),
             editor,
+            completion,
             completion_catalog,
+            completion_epoch: 0,
             library,
             execution_seq: 0,
-            executed_sql: Some(initial_sql),
+            executed_sql: Some(initial_sql.clone()),
             executed_connection_id: connection_id,
             row_limit: Some(2000),
             running: false,
@@ -125,12 +142,19 @@ impl QueryTabState {
             elapsed_ms: None,
             affected_rows: None,
             dirty: false,
+            kept_sql: initial_sql.clone(),
             inspected_cell: None,
             details_search_input,
             builder: None,
             builder_open: false,
             _result_sub: None,
         }
+    }
+
+    /// The text that closing this tab would lose. What it started with is a sample or can be opened again.
+    pub fn has_unsaved_sql(&self, cx: &App) -> bool {
+        let sql = self.editor.read(cx).value();
+        !sql.trim().is_empty() && sql.trim() != self.kept_sql.trim()
     }
 
     /// Marks the start of a query execution and returns the monotonic `execution_seq`
@@ -188,13 +212,7 @@ impl QueryTabState {
         let sql = self.editor.read(cx).value().to_string();
         let formatted = format_sql(&sql, self.db_type);
         if !formatted.is_empty() && formatted != sql {
-            self.editor.update(cx, |ed, cx| ed.set_value(formatted, window, cx));
-        }
-    }
-
-    pub fn update_completion_catalog(&mut self, catalog: CompletionCatalog) {
-        if let Ok(mut guard) = self.completion_catalog.write() {
-            *guard = catalog;
+            self.editor.update(cx, |ed, cx| ed.replace_all(formatted, window, cx));
         }
     }
 
@@ -349,6 +367,14 @@ impl QueryTabState {
         self.drawer_tab = 1;
         cx.notify();
     }
+
+    /// Tells something in Messages without taking the user there.
+    fn log_warning(&mut self, message: String, cx: &mut Context<Self>) {
+        let source = dialect_badge_name(self.db_type).into();
+        let line = LogLine { time: now_hms().into(), level: LogLevel::Warn, source, message: message.into() };
+        Rc::make_mut(&mut self.logs).push(line);
+        cx.notify();
+    }
 }
 
 pub struct QueryViewCallbacks {
@@ -444,6 +470,8 @@ pub fn render_query_workspace(
 
     let query_top_toolbar = div()
         .id("navicat-query-top-toolbar")
+        // A button here does something with the text, so the keyboard stays there.
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
         .w_full()
         .min_h(px(32.0))
         .px(px(8.0))
@@ -482,6 +510,9 @@ pub fn render_query_workspace(
                 .child(
                     div()
                         .id("q-run-btn")
+                        .role(Role::Button)
+                        .aria_label("Run")
+                        .test_support()
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -894,6 +925,7 @@ pub fn render_query_workspace(
             names.update(cx, |st, cx| st.insert_names(dragged, window, cx));
         })
         .child(CodeEditor::new(&state.editor));
+    let text = completion::with_keys(text, query);
     let body = match builder {
         Some(builder) => builder_view::render_query_builder(query, &builder, callbacks.on_builder_load, cx),
         None => v_resizable("query-vsplit")

@@ -22,6 +22,7 @@ use crate::commands::{
     RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
     ToggleSplitPane,
 };
+use crate::components::toast;
 use crate::components::{
     DialogField, NavIconKind, StatusStripProps, TabIcon, TabItemView, ToolbarCategory, WorkspaceToolbarCallbacks,
     WorkspaceToolbarProps, confirm_destructive_sql, field_dialog, open_about, render_status_strip, render_tab_strip,
@@ -477,16 +478,19 @@ impl ThopteraWorkspace {
         if self.split_tab.is_some() {
             self.split_tab = None;
         } else if self.tabs.len() > 1 {
-            let fallback = if self.active_tab > 0 { 0 } else { 1 };
-            self.split_tab = Some(fallback);
+            // The document beside this one.
+            self.split_tab = Some(self.active_tab.checked_sub(1).unwrap_or(1));
         }
         cx.notify();
     }
 
-    pub fn toggle_right_dock(&mut self, mode: RightDockMode, cx: &mut Context<Self>) {
+    pub fn toggle_right_dock(&mut self, mode: RightDockMode, window: &mut Window, cx: &mut Context<Self>) {
         self.right_dock = if self.right_dock == mode { RightDockMode::Closed } else { mode };
         if self.right_dock == RightDockMode::Assistant {
             self.sync_assistant_context(cx);
+            self.assistant.read(cx).prompt_textarea.clone().update(cx, |prompt, cx| prompt.focus(window, cx));
+        } else if mode == RightDockMode::Assistant {
+            self.focus_document(window, cx);
         }
         self.persist_session(cx);
         cx.notify();
@@ -836,8 +840,9 @@ impl ThopteraWorkspace {
                     }),
                     on_inspect_toggle: Rc::new({
                         let this = this.clone();
-                        move |_, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, cx));
+                        move |window, cx| {
+                            let _ =
+                                this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, window, cx));
                         }
                     }),
                     on_builder_load: Rc::new({
@@ -898,8 +903,9 @@ impl ThopteraWorkspace {
                     }),
                     on_inspect_toggle: Rc::new({
                         let this = this.clone();
-                        move |_, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, cx));
+                        move |window, cx| {
+                            let _ =
+                                this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, window, cx));
                         }
                     }),
                     on_open_inspector: Rc::new({
@@ -1016,16 +1022,19 @@ impl ThopteraWorkspace {
                                             .detach();
                                     }
                                 };
-                                if ws.safety_prefs.requires_confirmation(cfg.is_production, true) {
+                                let deletes = dc_app.read(cx).prep.as_ref().map_or(0, |p| p.result.removed.len());
+                                if deletes > 0 || ws.safety_prefs.requires_confirmation(cfg.is_production, true) {
+                                    let count = stmts.len();
+                                    let mut question =
+                                        format!("Apply {count} synchronization statement(s) to target {}?", cfg.name);
+                                    if deletes > 0 {
+                                        question = format!("{question} Rows that are deleted there: {deletes}.");
+                                    }
                                     confirm_destructive_sql(
                                         window,
                                         cx,
                                         "Confirm Data Synchronization",
-                                        format!(
-                                            "Apply {} synchronization statement(s) to target {}?",
-                                            stmts.len(),
-                                            cfg.name
-                                        ),
+                                        question,
                                         "Apply Sync",
                                         run_sync,
                                     );
@@ -1308,7 +1317,7 @@ impl Render for ThopteraWorkspace {
                     ws.request_close_tab(active, window, cx);
                 }
             }))
-            .on_action(cx.listener(|ws, _: &NextTab, _, cx| {
+            .on_action(cx.listener(|ws, _: &NextTab, window, cx| {
                 if ws.active_surface == WorkspaceSurface::Workspace && !ws.tabs.is_empty() {
                     if ws.objects_tab_active {
                         ws.objects_tab_active = false;
@@ -1318,11 +1327,12 @@ impl Render for ThopteraWorkspace {
                     } else {
                         ws.active_tab += 1;
                     }
+                    ws.focus_document(window, cx);
                     ws.sync_assistant_context(cx);
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|ws, _: &PrevTab, _, cx| {
+            .on_action(cx.listener(|ws, _: &PrevTab, window, cx| {
                 if ws.active_surface == WorkspaceSurface::Workspace && !ws.tabs.is_empty() {
                     if ws.objects_tab_active {
                         ws.objects_tab_active = false;
@@ -1332,6 +1342,7 @@ impl Render for ThopteraWorkspace {
                     } else {
                         ws.active_tab -= 1;
                     }
+                    ws.focus_document(window, cx);
                     ws.sync_assistant_context(cx);
                     cx.notify();
                 }
@@ -1379,14 +1390,14 @@ impl Render for ThopteraWorkspace {
             .on_action(cx.listener(|ws, _: &ToggleSplitPane, _, cx| {
                 ws.toggle_split_pane(cx);
             }))
-            .on_action(cx.listener(|ws, _: &ToggleInspector, _, cx| {
-                ws.toggle_right_dock(RightDockMode::Inspector, cx);
+            .on_action(cx.listener(|ws, _: &ToggleInspector, window, cx| {
+                ws.toggle_right_dock(RightDockMode::Inspector, window, cx);
             }))
-            .on_action(cx.listener(|ws, _: &ToggleAssistant, _, cx| {
+            .on_action(cx.listener(|ws, _: &ToggleAssistant, window, cx| {
                 if ws.active_surface != WorkspaceSurface::Workspace && !ws.tabs.is_empty() {
                     ws.active_surface = WorkspaceSurface::Workspace;
                 }
-                ws.toggle_right_dock(RightDockMode::Assistant, cx);
+                ws.toggle_right_dock(RightDockMode::Assistant, window, cx);
             }))
             .on_action(cx.listener(|ws, _: &OpenSettings, _, cx| {
                 ws.open_settings_surface(cx);
@@ -1876,10 +1887,13 @@ impl ThopteraWorkspace {
             },
             {
                 let this = this.clone();
-                move |ix, _, cx| {
+                move |ix, window, cx| {
                     let _ = this.update(cx, |ws, cx| {
                         ws.objects_tab_active = false;
                         ws.active_tab = ix;
+                        ws.focus_document(window, cx);
+                        // The press that chose the tab would take the keyboard to the workspace.
+                        window.prevent_default();
                         ws.sync_assistant_context(cx);
                         cx.notify();
                     });
@@ -1982,8 +1996,8 @@ impl ThopteraWorkspace {
                 }),
                 on_ask_ai: Rc::new({
                     let this = this.clone();
-                    move |_, _, cx| {
-                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Assistant, cx));
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Assistant, window, cx));
                     }
                 }),
                 on_import: Rc::new({
@@ -2467,14 +2481,14 @@ impl ThopteraWorkspace {
                 }),
                 on_toggle_info_pane: Rc::new({
                     let this = this.clone();
-                    move |_, cx| {
-                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, cx));
+                    move |window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Inspector, window, cx));
                     }
                 }),
                 on_toggle_assistant_pane: Rc::new({
                     let this = this.clone();
-                    move |_, cx| {
-                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Assistant, cx));
+                    move |window, cx| {
+                        let _ = this.update(cx, |ws, cx| ws.toggle_right_dock(RightDockMode::Assistant, window, cx));
                     }
                 }),
                 on_open_er_diagram: Rc::new({

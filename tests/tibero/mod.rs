@@ -315,6 +315,7 @@ fn tibero_in_the_window() {
                 schema: Some(site.schema.clone()),
                 table: sql.is_none().then(|| table.clone()),
                 sql,
+                unsaved: false,
             };
             let insert = format!("INSERT INTO {table} VALUES (9, 'from the editor', 9.5, SYSDATE)");
             let session = WorkspaceSession {

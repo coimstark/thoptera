@@ -203,9 +203,7 @@ pub fn render_query_builder(
     cx: &mut App,
 ) -> AnyElement {
     let error = builder.read(cx).error.clone();
-    let is_view = |(name, kind): &(String, String)| kind.to_uppercase().contains("VIEW").then(|| name.clone());
-    let known = query.read(cx).completion_catalog.read();
-    let views = known.map(|known| known.tables.iter().filter_map(is_view).collect()).unwrap_or_default();
+    let views = query.read(cx).completion_catalog.borrow().views();
     let tables = render_table_list(builder, views, on_load, cx);
     let (from, schema) = (query.clone(), builder.clone());
     let (over, add_to) = (builder.clone(), builder.clone());

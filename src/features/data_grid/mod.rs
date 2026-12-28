@@ -29,6 +29,7 @@ use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{TablePageQuery, build_table_page_sql};
+use crate::components::toast;
 use crate::components::{NavIcon, NavIconKind, disabled_dim};
 use crate::features::schema::TableStructureState;
 use crate::theme::{NavicatPalette, code_editor_no_fold, sidebar_surface};

@@ -140,7 +140,10 @@ impl SchemaDiffState {
         self.running = false;
         self.error = None;
         let patch = build_unified_schema_patch(&prep);
-        self.diff_view_state = diff_state(&patch, cx).ok();
+        match diff_state(&patch, cx) {
+            Ok(view) => self.diff_view_state = Some(view),
+            Err(err) => self.error = Some(format!("The differences cannot be shown: {err}")),
+        }
         // Exactly the script that is shown.
         self.sync_statements = dbx_sql::sql::split_sql_statements(&prep.sync_sql);
         self.prep = Some(prep);
@@ -148,38 +151,39 @@ impl SchemaDiffState {
     }
 }
 
+/// What differs, and below it the whole script that a deployment runs.
 fn build_unified_schema_patch(prep: &SchemaDiffPreparation) -> String {
-    let mut out = String::from("--- a/target_schema.sql\n+++ b/sync_migration.sql\n@@ -1,1 +1,12 @@\n");
+    let mut lines: Vec<(char, String)> = Vec::new();
+    let mut add = |mark: char, text: &str| lines.extend(text.lines().map(|line| (mark, line.to_owned())));
     for d in &prep.diffs {
         match d.diff_type.as_str() {
             "added" => {
-                out.push_str(&format!("+ -- CREATE TABLE {} (missing in target)\n", d.name));
-                if let Some(ddl) = &d.ddl {
-                    for line in ddl.lines() {
-                        out.push_str(&format!("+{line}\n"));
-                    }
-                }
+                add('+', &format!("-- {} is missing in the target", d.name));
+                add('+', d.ddl.as_deref().unwrap_or_default());
             }
             "removed" => {
-                out.push_str(&format!("- -- EXTRA TABLE {} in target\n", d.name));
+                add('-', &format!("-- {} exists only in the target", d.name));
+                add('-', d.target_ddl.as_deref().unwrap_or_default());
             }
             _ => {
-                out.push_str(&format!("~ -- ALTER TABLE {}\n", d.name));
-                if let Some(cols) = &d.columns {
-                    for c in cols {
-                        out.push_str(&format!("+ -- column {} ({})\n", c.name, c.diff_type));
-                    }
+                add(' ', &format!("-- {} is different", d.name));
+                for column in d.columns.iter().flatten() {
+                    let mark = if column.diff_type == "removed" { '-' } else { '+' };
+                    add(mark, &format!("--   column {} ({})", column.name, column.diff_type));
                 }
             }
         }
     }
     if !prep.sync_sql.trim().is_empty() {
-        out.push_str("+ -- Generated Sync SQL:\n");
-        for line in prep.sync_sql.lines() {
-            out.push_str(&format!("+{line}\n"));
-        }
+        add('+', "-- The script for the target:");
+        add('+', &prep.sync_sql);
     }
-    out
+    // The numbers of the header have to agree with the lines, or the text is not a patch.
+    let count = |other: char| lines.iter().filter(|(mark, _)| *mark != other).count();
+    let range = |count: usize| format!("{},{count}", count.min(1));
+    let header = format!("@@ -{} +{} @@", range(count('+')), range(count('-')));
+    let body: String = lines.iter().map(|(mark, line)| format!("{mark}{line}\n")).collect();
+    format!("--- a/target_schema.sql\n+++ b/sync_migration.sql\n{header}\n{body}")
 }
 
 pub struct SchemaDiffCallbacks {

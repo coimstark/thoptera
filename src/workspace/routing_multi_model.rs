@@ -10,12 +10,14 @@ use tokio_util::sync::CancellationToken;
 use crate::app::{
     AppServices, aggregation_write_stage, consul_delete_key, consul_get_key, consul_list_keys, consul_put_key,
     doc_find as app_doc_find, doc_insert, doc_list_collections, mongo_aggregate, mongo_create_index, mongo_delete,
-    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics, redis_delete_key, redis_exec,
-    redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_list_dbs, redis_list_push, redis_list_remove,
-    redis_rename_key, redis_scan, redis_set_add, redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog,
-    redis_stream_add, redis_zadd, redis_zrem, vector_collection_detail, vector_list_collections,
+    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, mq_cluster_and_topics, redis_create_key,
+    redis_delete_key, redis_exec, redis_get, redis_hash_del, redis_hash_set, redis_json_set, redis_key_name,
+    redis_key_of_name, redis_list_dbs, redis_list_push, redis_list_remove, redis_rename_key, redis_scan, redis_set_add,
+    redis_set_remove, redis_set_string, redis_set_ttl, redis_slowlog, redis_stream_add, redis_zadd, redis_zrem,
+    vector_collection_detail, vector_list_collections,
 };
 use crate::components::confirm_destructive_sql;
+use crate::components::toast;
 use crate::features::messaging::{MessagingCallbacks, MessagingWorkbenchState, render_messaging_workbench};
 use crate::features::nosql::{
     AggregationKind, CollectionCommand, DocumentCommand, DocumentPage, DocumentWorkbenchCallbacks,
@@ -245,7 +247,7 @@ impl ThopteraWorkspace {
                         let this_c = this.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
-                            format!("Update string '{key}'"),
+                            format!("Update string '{}'", redis_key_name(&key)),
                             window,
                             cx,
                             move |window, cx| {
@@ -290,7 +292,7 @@ impl ThopteraWorkspace {
                         let this_c = this.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
-                            format!("Update JSON '{key}'"),
+                            format!("Update JSON '{}'", redis_key_name(&key)),
                             window,
                             cx,
                             move |window, cx| {
@@ -334,7 +336,7 @@ impl ThopteraWorkspace {
                         let rd_c = rd.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
-                            format!("Update TTL for '{key}'"),
+                            format!("Update TTL for '{}'", redis_key_name(&key)),
                             window,
                             cx,
                             move |window, cx| {
@@ -383,7 +385,7 @@ impl ThopteraWorkspace {
                         let this_c = this.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
-                            format!("Rename '{key}' -> '{new_key}'"),
+                            format!("Rename '{}' -> '{new_key}'", redis_key_name(&key)),
                             window,
                             cx,
                             move |window, cx| {
@@ -393,8 +395,10 @@ impl ThopteraWorkspace {
                                 let k1 = key.clone();
                                 let k2 = new_key.clone();
                                 let rt = cx.global::<DbRuntime>();
-                                let fut = rt.run(CancellationToken::new(), move |_| {
-                                    redis_rename_key(state, conn_id, db, k1, k2)
+                                let fut = rt.run(CancellationToken::new(), move |_| async move {
+                                    redis_rename_key(state.clone(), conn_id.clone(), db, k1, k2.clone()).await?;
+                                    // What is open is the key under its new name, not one that is gone.
+                                    Ok::<_, String>(redis_get(state, conn_id, db, redis_key_of_name(&k2)).await.ok())
                                 });
                                 let this_in = this_c.clone();
                                 let rd_in = rd_c.clone();
@@ -402,7 +406,8 @@ impl ThopteraWorkspace {
                                     .spawn(cx, async move |cx| {
                                         let res = fut.await;
                                         let _ = cx.update(|window, cx| match res {
-                                            Ok(()) => {
+                                            Ok(value) => {
+                                                rd_in.update(cx, |s, cx| s.set_selected_value(value, window, cx));
                                                 toast(window, cx, Status::Success, "Key renamed", None);
                                                 let _ = this_in.update(cx, |ws, cx| {
                                                     ws.reload_redis_tab(&rd_in, db, pat, window, cx)
@@ -428,7 +433,7 @@ impl ThopteraWorkspace {
                         let this_c = this.clone();
                         ws.run_guarded_redis_mutation(
                             &rd,
-                            format!("Delete key '{key}'"),
+                            format!("Delete key '{}'", redis_key_name(&key)),
                             window,
                             cx,
                             move |window, cx| {
@@ -456,6 +461,58 @@ impl ThopteraWorkspace {
                                             Err(err) => {
                                                 toast(window, cx, Status::Danger, "Redis DEL failed", Some(err.into()))
                                             }
+                                        });
+                                    })
+                                    .detach();
+                            },
+                        );
+                    });
+                }
+            }),
+            on_create_key: Rc::new({
+                let this = this.clone();
+                let rd = rd.clone();
+                move |db, name, val, window, cx| {
+                    let key = redis_key_of_name(&name);
+                    let _ = this.update(cx, |ws, cx| {
+                        let rd_c = rd.clone();
+                        let this_c = this.clone();
+                        ws.run_guarded_redis_mutation(
+                            &rd,
+                            format!("Create key '{name}'"),
+                            window,
+                            cx,
+                            move |window, cx| {
+                                let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+                                let conn_id = rd_c.read(cx).connection_id.clone();
+                                let pat = rd_c.read(cx).pattern.clone();
+                                let key_s = key.clone();
+                                let val_s = val.clone();
+                                let rt = cx.global::<DbRuntime>();
+                                let fut = rt.run(CancellationToken::new(), move |_| async move {
+                                    redis_create_key(state.clone(), conn_id.clone(), db, key_s.clone(), val_s).await?;
+                                    Ok::<_, String>(redis_get(state, conn_id, db, key_s).await.ok())
+                                });
+                                let this_in = this_c.clone();
+                                let rd_in = rd_c.clone();
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let res = fut.await;
+                                        let _ = cx.update(|window, cx| match res {
+                                            Ok(value) => {
+                                                rd_in.update(cx, |s, cx| s.set_selected_value(value, window, cx));
+                                                toast(window, cx, Status::Success, "Key created", None);
+                                                let _ = this_in.update(cx, |ws, cx| {
+                                                    ws.reload_redis_tab(&rd_in, db, pat, window, cx)
+                                                });
+                                            }
+                                            Err(err) => toast(
+                                                window,
+                                                cx,
+                                                Status::Danger,
+                                                "The key was not created",
+                                                Some(err.into()),
+                                            ),
                                         });
                                     })
                                     .detach();

@@ -9,6 +9,7 @@ pub mod secret_prompt;
 pub mod ssh_prompt;
 pub mod status_strip;
 pub mod tab_strip;
+pub mod toast;
 pub mod toolbar;
 
 use gpui_kit::{AnyElement, IntoElement, ParentElement as _, Styled as _, div};
@@ -24,6 +25,7 @@ pub use secret_prompt::install_secret_prompts;
 pub use ssh_prompt::install_ssh_prompts;
 pub use status_strip::{StatusStripProps, render_status_strip};
 pub use tab_strip::{TabIcon, TabItemView, render_tab_strip};
+pub use toast::toast;
 pub use toolbar::{ToolbarCategory, WorkspaceToolbarCallbacks, WorkspaceToolbarProps, render_workspace_toolbar};
 
 /// Workaround for PRISM 0.4.0 ghost IconButton ignoring `disabled` opacity:

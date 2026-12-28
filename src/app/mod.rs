@@ -594,7 +594,7 @@ mod tests {
 
     #[test]
     fn phase3_structure_diff_compare_history_and_completion() {
-        use crate::features::query::completion::{CompletionCatalog, SqlCompletionProvider};
+        use crate::features::query::completion::{Catalog, Need, SqlCompletionProvider};
         use dbx_core::data_compare::DataComparePreparationOptions;
         use dbx_core::history::HistoryEntry;
         use dbx_core::saved_sql::SavedSqlFile;
@@ -602,7 +602,10 @@ mod tests {
         use dbx_sql::table_structure_sql::{
             EditableStructureColumn, TableStructureSqlOptions, build_table_structure_change_sql_plan,
         };
-        use std::sync::{Arc, RwLock};
+        use gpui_kit::component::input::Rope;
+        use std::cell::RefCell;
+        use std::collections::HashSet;
+        use std::rc::Rc;
 
         ensure_dialects_registered();
 
@@ -693,14 +696,19 @@ mod tests {
         assert!(dc.sync_sql.contains("INSERT INTO"));
 
         // 4. SQL Completion Provider
-        let mut cols = HashMap::new();
-        cols.insert("invoices".into(), vec![("id".into(), "INTEGER".into()), ("amount_usd".into(), "DECIMAL".into())]);
-        let catalog = Arc::new(RwLock::new(CompletionCatalog {
-            tables: vec![("invoices".into(), "TABLE".into())],
-            columns_by_table: cols,
+        let public = || "public".to_string();
+        let columns = vec![("id".into(), "INTEGER".into()), ("amount_usd".into(), "DECIMAL".into())];
+        let catalog = Rc::new(RefCell::new(Catalog {
+            known: true,
+            schemas: vec![public()],
+            home: public(),
+            objects: HashMap::from([(public(), vec![("invoices".into(), "TABLE".into())])]),
+            columns: HashMap::from([((public(), "invoices".into()), columns)]),
+            asked: HashSet::from([Need::Schemas]),
         }));
-        let provider = SqlCompletionProvider::new(DatabaseType::Postgres, catalog);
-        let scoped = provider.suggest_from_str("SELECT invoices.am", "SELECT invoices.am".len());
+        let provider = SqlCompletionProvider::new(DatabaseType::Postgres, catalog, |_, _, _| {});
+        let text = "SELECT invoices.am FROM invoices";
+        let scoped = provider.answer(&Rope::from(text), "SELECT invoices.am".len(), false).items;
         assert!(scoped.iter().any(|i| i.label == "amount_usd"));
 
         // 5. History. Earlier versions wrote a JSON file, which kept every backup from running.

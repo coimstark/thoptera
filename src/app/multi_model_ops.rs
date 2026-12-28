@@ -14,15 +14,17 @@ use dbx_core::mongo_ops::{
 use dbx_core::mq::service::{mq_list_topics_core, mq_test_connection_core};
 use dbx_core::mq::types::{ListTopicsOpts, MqClusterInfo, NamespaceRef, TopicInfo};
 use dbx_core::redis_ops::{
-    redis_delete_key_in_db_core, redis_execute_command_core, redis_get_value_in_db_core, redis_hash_del_in_db_core,
-    redis_hash_set_in_db_core, redis_json_set_in_db_core, redis_list_databases_core, redis_list_push_in_db_core,
-    redis_list_remove_in_db_core, redis_list_set_in_db_core, redis_rename_key_in_db_core, redis_scan_keys_batch_core,
-    redis_set_add_in_db_core, redis_set_remove_in_db_core, redis_set_string_in_db_core, redis_set_ttl_in_db_core,
-    redis_slowlog_get_core, redis_stream_add_in_db_core, redis_zadd_in_db_core, redis_zrem_in_db_core,
+    redis_delete_key_in_db_core, redis_execute_command_core, redis_get_ttl_in_db_core, redis_get_value_in_db_core,
+    redis_hash_del_in_db_core, redis_hash_set_in_db_core, redis_json_set_in_db_core, redis_list_databases_core,
+    redis_list_push_in_db_core, redis_list_remove_in_db_core, redis_list_set_in_db_core, redis_rename_key_in_db_core,
+    redis_scan_keys_batch_core, redis_set_add_in_db_core, redis_set_remove_in_db_core, redis_set_string_in_db_core,
+    redis_set_ttl_in_db_core, redis_slowlog_get_core, redis_stream_add_in_db_core, redis_zadd_in_db_core,
+    redis_zrem_in_db_core,
 };
 use dbx_drivers::db::document_result::DocumentQueryResult;
 use dbx_drivers::db::redis_driver::{
     ListPushSide, RedisBlob, RedisBlobEncoding, RedisCommandResult, RedisDatabaseInfo, RedisScanResult, RedisValue,
+    redis_key_bytes_to_display, redis_key_bytes_to_raw, redis_key_raw_to_bytes,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,15 +181,59 @@ pub async fn redis_set_ttl(
     redis_set_ttl_in_db_core(&state, &conn_id, db, &key, ttl).await
 }
 
+/// What people see of a key. Everywhere else a key travels in the engine's encoding of its bytes.
+pub fn redis_key_name(key: &str) -> String {
+    redis_key_raw_to_bytes(key).map_or_else(|_| key.to_owned(), |bytes| redis_key_bytes_to_display(&bytes))
+}
+
+/// The engine's encoding of a name that somebody typed.
+pub fn redis_key_of_name(name: &str) -> String {
+    redis_key_bytes_to_raw(name.as_bytes())
+}
+
+/// The content of a key that is about to be created.
+#[derive(Clone, Debug)]
+pub enum NewRedisValue {
+    Text(String),
+    HashField(String, String),
+    ListItem(String),
+    SetMember(String),
+    ScoredMember(String),
+}
+
+/// Creates a key. One that is there already stays as it is, and that is an error.
+pub async fn redis_create_key(
+    state: Arc<AppState>,
+    conn_id: String,
+    db: u32,
+    key: String,
+    value: NewRedisValue,
+) -> Result<(), String> {
+    ensure_writable(&state, &conn_id, "SET").await?;
+    if redis_get_ttl_in_db_core(&state, &conn_id, db, &key).await? != -2 {
+        return Err(format!("The key \"{}\" exists already.", redis_key_name(&key)));
+    }
+    match value {
+        NewRedisValue::Text(text) => redis_set_string(state, conn_id, db, key, text, None).await,
+        NewRedisValue::HashField(field, text) => redis_hash_set(state, conn_id, db, key, field, text, None).await,
+        NewRedisValue::ListItem(item) => {
+            redis_list_push(state, conn_id, db, key, item, None, ListPushSide::Right).await
+        }
+        NewRedisValue::SetMember(member) => redis_set_add(state, conn_id, db, key, member, None).await,
+        NewRedisValue::ScoredMember(member) => redis_zadd(state, conn_id, db, key, member, 1.0, None).await,
+    }
+}
+
+/// `new_name` is what was typed. The server refuses a name that is taken.
 pub async fn redis_rename_key(
     state: Arc<AppState>,
     conn_id: String,
     db: u32,
     key: String,
-    new_key: String,
+    new_name: String,
 ) -> Result<(), String> {
     ensure_writable(&state, &conn_id, "RENAME").await?;
-    redis_rename_key_in_db_core(&state, &conn_id, db, &key, &new_key).await
+    redis_rename_key_in_db_core(&state, &conn_id, db, &key, &redis_key_of_name(&new_name)).await
 }
 
 pub async fn redis_hash_set(

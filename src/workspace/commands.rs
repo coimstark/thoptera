@@ -1,5 +1,5 @@
 use gpui_kit::component::command::{CommandGroup, CommandItem};
-use gpui_kit::{Context, Window};
+use gpui_kit::{Action, Context, Window};
 use prism_ui::prelude::*;
 
 use crate::commands::{
@@ -13,98 +13,67 @@ use crate::features::explorer::ExplorerNode;
 use super::ThopteraWorkspace;
 
 impl ThopteraWorkspace {
+    /// The keywords are the names that the toolbar and the menus use.
     pub fn open_command_palette_modal(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let nav_group = CommandGroup::new()
-            .label("Workspace")
-            .item(CommandItem::new().label("New SQL Query Tab").icon(IconName::FileCode).action(Box::new(NewQueryTab)))
-            .item(
-                CommandItem::new()
-                    .label("Connection Center")
-                    .icon(IconName::Server)
-                    .action(Box::new(OpenConnectionCenter)),
-            )
-            .item(CommandItem::new().label("New Connection").icon(IconName::Plus).action(Box::new(NewConnection)))
-            .item(
-                CommandItem::new()
-                    .label("Toggle Explorer Sidebar")
-                    .icon(IconName::PanelLeft)
-                    .action(Box::new(ToggleSidebar)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Toggle Split Pane")
-                    .icon(IconName::LayoutDashboard)
-                    .action(Box::new(ToggleSplitPane)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Toggle Contextual Inspector")
-                    .icon(IconName::PanelRight)
-                    .action(Box::new(ToggleInspector)),
-            )
-            .item(CommandItem::new().label("Settings").icon(IconName::Settings).action(Box::new(OpenSettings)));
-
-        let query_group = CommandGroup::new()
-            .label("Query & Data")
-            .item(CommandItem::new().label("Run Current Statement").icon(IconName::Play).action(Box::new(RunQuery)))
-            .item(
-                CommandItem::new().label("Run All Statements").icon(IconName::Play).action(Box::new(RunAllStatements)),
-            )
-            .item(CommandItem::new().label("Explain Execution Plan").icon(IconName::Eye).action(Box::new(ExplainQuery)))
-            .item(
-                CommandItem::new()
-                    .label("Format SQL Document")
-                    .icon(IconName::WandSparkles)
-                    .action(Box::new(FormatSql)),
-            )
-            .item(CommandItem::new().label("Cancel Running Query").icon(IconName::Square).action(Box::new(CancelQuery)))
-            .item(
-                CommandItem::new().label("Schema Compare").icon(IconName::GitCompare).action(Box::new(OpenSchemaDiff)),
-            )
-            .item(CommandItem::new().label("Data Compare").icon(IconName::Table).action(Box::new(OpenDataCompare)))
-            .item(CommandItem::new().label("ER Diagram").icon(IconName::GitBranch).action(Box::new(OpenErDiagram)))
-            .item(CommandItem::new().label("Apply Staged Changes").icon(IconName::Check).action(Box::new(SaveOrApply)));
-
-        let ops_group = CommandGroup::new()
-            .label("Operations & Administration")
-            .item(
-                CommandItem::new()
-                    .label("Administration (Sessions, Users, Variables)")
-                    .icon(IconName::Server)
-                    .action(Box::new(OpenAdministration)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Monitoring & Driver Runtimes")
-                    .icon(IconName::Activity)
-                    .action(Box::new(OpenMonitoring)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Transfer / Import / Export")
-                    .icon(IconName::ArrowLeftRight)
-                    .action(Box::new(OpenTransfer)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Backup & Restore Schedules")
-                    .icon(IconName::HardDrive)
-                    .action(Box::new(OpenBackup)),
-            )
-            .item(
-                CommandItem::new()
-                    .label("Toggle AI Assistant")
-                    .icon(IconName::Sparkles)
-                    .action(Box::new(ToggleAssistant)),
-            )
-            .item(CommandItem::new().label("AI SQL Assistant").icon(IconName::Sparkles).action(Box::new(OpenAssistant)))
-            .item(
-                CommandItem::new()
-                    .label("Plugins & Extensions Manager")
-                    .icon(IconName::Blocks)
-                    .action(Box::new(OpenPlugins)),
-            )
-            .item(CommandItem::new().label("About Thoptera").icon(IconName::Info).action(Box::new(OpenAbout)));
+        type Entry = (&'static str, &'static str, IconName, Box<dyn Action>);
+        let commands: [(&str, Vec<Entry>); 3] = [
+            (
+                "Workspace",
+                vec![
+                    ("New SQL Query Tab", "New Query", IconName::FileCode, Box::new(NewQueryTab)),
+                    ("Connection Center", "Connection Manager", IconName::Server, Box::new(OpenConnectionCenter)),
+                    ("New Connection", "", IconName::Plus, Box::new(NewConnection)),
+                    ("Toggle Explorer Sidebar", "Navigation Pane", IconName::PanelLeft, Box::new(ToggleSidebar)),
+                    ("Toggle Split Pane", "", IconName::LayoutDashboard, Box::new(ToggleSplitPane)),
+                    (
+                        "Toggle Contextual Inspector",
+                        "Information Pane",
+                        IconName::PanelRight,
+                        Box::new(ToggleInspector),
+                    ),
+                    ("Settings", "Preferences", IconName::Settings, Box::new(OpenSettings)),
+                ],
+            ),
+            (
+                "Query & Data",
+                vec![
+                    ("Run Current Statement", "", IconName::Play, Box::new(RunQuery)),
+                    ("Run All Statements", "", IconName::Play, Box::new(RunAllStatements)),
+                    ("Explain Execution Plan", "", IconName::Eye, Box::new(ExplainQuery)),
+                    ("Format SQL Document", "", IconName::WandSparkles, Box::new(FormatSql)),
+                    ("Cancel Running Query", "", IconName::Square, Box::new(CancelQuery)),
+                    ("Schema Compare", "Structure Synchronization", IconName::GitCompare, Box::new(OpenSchemaDiff)),
+                    ("Data Compare", "Data Synchronization", IconName::Table, Box::new(OpenDataCompare)),
+                    ("ER Diagram", "Model", IconName::GitBranch, Box::new(OpenErDiagram)),
+                    ("Apply Staged Changes", "", IconName::Check, Box::new(SaveOrApply)),
+                ],
+            ),
+            (
+                "Operations & Administration",
+                vec![
+                    (
+                        "Administration (Sessions, Users, Variables)",
+                        "Users & Administration",
+                        IconName::Server,
+                        Box::new(OpenAdministration),
+                    ),
+                    ("Monitoring & Driver Runtimes", "Server Monitor", IconName::Activity, Box::new(OpenMonitoring)),
+                    ("Transfer / Import / Export", "", IconName::ArrowLeftRight, Box::new(OpenTransfer)),
+                    ("Backup & Restore Schedules", "", IconName::HardDrive, Box::new(OpenBackup)),
+                    ("Toggle AI Assistant", "", IconName::Sparkles, Box::new(ToggleAssistant)),
+                    ("AI SQL Assistant", "", IconName::Sparkles, Box::new(OpenAssistant)),
+                    ("Plugins & Extensions Manager", "", IconName::Blocks, Box::new(OpenPlugins)),
+                    ("About Thoptera", "", IconName::Info, Box::new(OpenAbout)),
+                ],
+            ),
+        ];
+        let groups = commands.iter().map(|(name, entries)| {
+            CommandGroup::new().label(*name).items(entries.iter().map(|(label, keyword, icon, action)| {
+                // Only for its shortcut to be shown: see below.
+                CommandItem::new().label(*label).keywords([*keyword]).icon(*icon).action(action.boxed_clone())
+            }))
+        });
+        let mut groups: Vec<_> = groups.collect();
 
         let conn_group = CommandGroup::new().label("Connections").items(self.connections.iter().map(|c| {
             CommandItem::new()
@@ -113,21 +82,20 @@ impl ThopteraWorkspace {
                 .keywords([c.host.clone(), c.db_type.as_str().to_string()])
         }));
 
+        groups.push(conn_group);
+
         let conns = self.connections.clone();
         let this = cx.entity().downgrade();
-        open_command_palette_with(
-            window,
-            cx,
-            "",
-            vec![nav_group, query_group, ops_group, conn_group],
-            move |group, row, window, cx| {
-                if group == 3
-                    && let Some(cfg) = conns.get(row).cloned()
-                {
-                    let _ = this.update(cx, |ws, cx| ws.connect_and_open(cfg, window, cx));
-                }
-            },
-        );
+        open_command_palette_with(window, cx, "", groups, move |group, row, window, cx| {
+            if let Some((_, _, _, action)) = commands.get(group).and_then(|(_, entries)| entries.get(row)) {
+                // An item's own action would go to the palette, which has the keyboard and knows
+                // no commands. Once it is closed the keyboard is back where the command belongs.
+                let action = action.boxed_clone();
+                window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+            } else if let Some(cfg) = conns.get(row).cloned() {
+                let _ = this.update(cx, |ws, cx| ws.connect_and_open(cfg, window, cx));
+            }
+        });
     }
 
     pub fn open_quick_open_modal(&self, window: &mut Window, cx: &mut Context<Self>) {

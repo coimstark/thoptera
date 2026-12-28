@@ -33,7 +33,44 @@ Status words are defined in [`AGENTS.md`](../AGENTS.md). "Inherited" marks code 
 | AI assistant | `core/ai` | AI button | Unit-tested: read-only by default, tool approval | No live provider was used |
 | Plugins | `dbx-plugin-runtime` | Others → Plugins | Unit-tested | HTML workbenches open `dbx-web` in a browser and need it to be running |
 | CLI, MCP, web | `dbx-cli`, `dbx-mcp`, `dbx-web` | Separate binaries | Compiled | They read Thoptera's profile only if `DBX_DATA_DIR` points to it |
+| Workspace: tabs, panes, keys, settings | not in DBX | `src/workspace`, `src/commands`, `src/platform` | Automatically tested in the headless whole app: tabs, split view, the command palette, Quick Open, settings after a restart, smaller windows | The Objects list and the tree are not operated with the arrow keys and Enter. Notices can lie over Commit and Discard for a few seconds |
 | Tibero 7 | not in DBX | `dbx-driver-tibero` → `tibero-rs` | See [`tibero-integration.md`](tibero-integration.md). Reading live verified on macOS ARM64 and Linux x86_64, writing on macOS ARM64: grid, editor, transactions, structure, files, transfers with PostgreSQL and MariaDB | |
+
+## Behaviour scenarios
+
+Journeys through the whole app with mouse and keyboard, without a display (`tests/behavior`). They are simulated: the events are GPUI's own, the databases are real. The scenario `register::every_capability_is_accounted_for` fails when this table and the scenarios differ. How to run them: [`testing.md`](testing.md).
+
+| Capability | Scenarios | Not covered by a journey |
+|---|---|---|
+| Connections, URI parsing, test | `connections::a_lost_server_comes_back`<br>`connections::a_server_is_added_by_hand_and_kept`<br>`connections::a_server_that_is_down_is_tried_again`<br>`connections::a_silent_server_is_given_up`<br>`connections::an_address_is_pasted`<br>`connections::one_is_renamed_copied_and_deleted`<br>`connections::read_only_means_read_only`<br>`connections::wrong_input_is_refused_and_corrected` | Servers other than PostgreSQL |
+| SSH, TLS, proxies |  | No journey. The transports are tested against real servers by `tests/integration.rs`, without the window |
+| Credential storage | `secrets::a_master_password_is_asked_after_a_restart` | Showing and copying a saved password |
+| Object tree | `objects::the_tree_is_searched`<br>`query::a_schema_decides_which_table_is_meant` | Dragging, which `tests/visual.rs` and unit tests cover |
+| Objects list and actions | `objects::a_table_is_copied_emptied_and_deleted`<br>`objects::a_table_is_renamed` | Views, functions and procedures |
+| SQL editor, run, cancel, snippets | `completion::a_new_table_is_known_at_once`<br>`completion::a_shortcut_opens_the_list`<br>`completion::a_statement_is_written_and_run`<br>`completion::a_word_is_replaced_from_its_middle`<br>`completion::any_accepted_word_replaces_only_itself`<br>`completion::arrows_and_mouse_choose`<br>`completion::deleting_goes_on_with_the_word`<br>`completion::enter_replaces_the_typed_letters`<br>`completion::escape_keeps_what_was_typed`<br>`completion::fast_typing_loses_nothing`<br>`completion::names_appear_when_they_arrive`<br>`completion::nothing_disturbs_text_comments_and_pasting`<br>`completion::other_scripts_stay_whole`<br>`completion::schemas_of_a_server_are_told_apart`<br>`completion::tab_accepts_or_indents`<br>`completion::tables_columns_and_aliases_come_from_the_database`<br>`completion::undo_brings_back_the_typed_letters`<br>`query::a_batch_stops_at_its_mistake`<br>`query::a_long_statement_is_stopped`<br>`query::a_mistake_is_shown_and_corrected`<br>`query::a_result_is_copied`<br>`query::a_saved_query_is_opened_again`<br>`query::a_snippet_is_kept_and_used`<br>`query::a_statement_is_formatted_and_that_undone`<br>`query::only_the_statement_at_the_cursor_runs`<br>`query::the_history_brings_a_statement_back`<br>`query::unsaved_text_is_not_closed_by_accident` | Opening and saving .sql files: the dialogs belong to the system. Suggestions for Tibero are tested as a unit only |
+| Visual query builder | `builder::a_join_is_built_and_run`<br>`builder::a_union_is_built_and_run` | Subqueries |
+| Explain | `query::a_plan_is_shown` | Servers other than PostgreSQL |
+| Manual transactions | `query::a_transaction_is_taken_back_and_kept` | Servers other than PostgreSQL |
+| Data grid: paging, sort, filter | `grid::a_value_filters_and_a_key_is_followed`<br>`grid::rows_are_sorted_and_paged`<br>`grid::tables_opened_in_a_hurry_stay_apart` | Views, frozen columns and very large tables |
+| Data grid: edit, insert, delete, paste | `grid::a_draft_is_kept_until_it_is_decided`<br>`grid::any_text_arrives_as_it_was_typed`<br>`grid::cells_are_copied_and_pasted_with_keys`<br>`grid::rows_are_edited_refused_added_and_deleted` | Binary values |
+| Table designer | `designer::a_column_and_an_index_are_added`<br>`designer::a_refused_foreign_key_is_corrected`<br>`designer::checks_are_added_changed_refused_and_dropped`<br>`designer::triggers_are_added_refused_and_dropped` | Moving columns (MySQL) |
+| Schema and data compare | `compare::the_rows_of_two_tables_are_made_equal`<br>`compare::two_schemas_are_made_equal` | Two different kinds of server |
+| ER diagram, docs export | `diagram::the_tables_are_drawn` | Exports: the dialogs belong to the system |
+| Transfer | `transfer::a_table_goes_into_another_database` | Two different kinds of server |
+| CSV, JSON, XLSX import; CSV export |  | No journey: files are chosen in dialogs of the system, which the headless platform does not answer. Tested without the window by `tests/integration.rs` |
+| Backup, restore, schedules | `backup::a_schedule_is_kept_and_deleted` | Making and restoring a backup by hand: the dialogs belong to the system |
+| Users and privileges | `users::an_account_is_created_and_deleted`<br>`users::one_column_is_granted` | Roles; servers other than PostgreSQL |
+| Server sessions, locks, settings | `sessions::a_lock_names_who_holds_it`<br>`sessions::another_session_is_ended` | Changing a setting of the server |
+| Monitoring | `monitor::it_is_paused_and_goes_on` |  |
+| Redis | `redis::a_key_is_renamed_and_deleted`<br>`redis::a_value_is_changed_and_gets_a_time`<br>`redis::the_fields_of_a_hash_are_changed` | JSON, lists, sets and streams; the command line and the slow log |
+| MongoDB documents |  | No journey |
+| MongoDB aggregation and indexes |  | No journey |
+| Other document stores, vector, KV, messaging |  | No journey, and no server was ever used |
+| AI assistant | `assistant::it_takes_the_question_and_says_what_is_missing` | An answer: no live provider is used |
+| Plugins | `plugins::the_window_opens_and_closes` | Installing and running a plugin |
+| CLI, MCP, web |  | No window, so no journey |
+| Workspace: tabs, panes, keys, settings | `register::every_capability_is_accounted_for`<br>`workspace::a_restart_brings_the_tabs_back`<br>`workspace::commands_and_tables_are_found_by_name`<br>`workspace::connecting_does_not_take_the_front`<br>`workspace::nothing_is_cut_off_in_a_small_window`<br>`workspace::settings_are_kept`<br>`workspace::tabs_are_changed_with_keys`<br>`workspace::two_documents_are_seen_at_once` | Several windows, and the menus of the system, belong to the native checks |
+| Tibero 7 |  | No journey. `tests/tibero` operates the app in its window against the real server, by hand |
 
 ## Not available in Thoptera
 

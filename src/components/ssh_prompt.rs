@@ -1,6 +1,7 @@
 //! Questions the engine asks while it connects: whether an SSH server can be trusted, and
 //! secrets that were not saved. Without this, DBX refuses every server it does not know.
 
+use crate::components::toast;
 use std::cell::RefCell;
 use std::rc::Rc;
 

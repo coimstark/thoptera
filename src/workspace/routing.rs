@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use dbx_core::data_compare::DataCompareFromTablesOptions;
@@ -17,18 +17,19 @@ use crate::app::{
     clear_query_history, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
     count_table_rows, delete_connection, delete_query_history, delete_saved_sql, deploy_schema_diff,
     execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page,
-    get_all_columns, get_columns, get_table_ddl, home_schema, list_completion_objects, list_foreign_keys,
-    list_foreign_keys_for_database, list_functions, list_schemas, list_tables, load_builder_catalog, load_connections,
-    load_query_history, load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx,
-    rolled_back_notice, save_connection, save_saved_sql, save_session, start_backup_worker, test_connection,
-    unlock_connection_writes,
+    first_schema, get_all_columns, get_columns, get_table_ddl, list_foreign_keys, list_foreign_keys_for_database,
+    list_functions, list_schemas, list_tables, load_builder_catalog, load_connections, load_query_history,
+    load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice,
+    save_connection, save_saved_sql, save_session, start_backup_worker, test_connection, unlock_connection_writes,
 };
+use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
 use crate::features::connections::ConnectionTestOutcome;
 use crate::features::data_grid::{DataGridViewState, PageTarget, ReferencedRow};
 use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::ExplorerQueryEntry;
-use crate::features::query::{CompletionCatalog, QueryTabState};
+use crate::features::query::QueryTabState;
+use crate::features::query::completion::changes_structure;
 use crate::features::schema::{DataCompareState, SchemaDiffState, TableStructureState};
 use crate::persistence::{SafetyPreferences, SavedTab, WorkspaceSession};
 use crate::tasks::{DbRuntime, TaskKind, TaskStatus};
@@ -147,6 +148,9 @@ impl ThopteraWorkspace {
                                         cx,
                                     )
                                 });
+                                if saved.unsaved {
+                                    q.update(cx, |q, _| q.kept_sql.clear());
+                                }
                                 ws.tabs.push(DocumentTab::Query(q));
                             }
                             "assistant" => ws.open_assistant_tab(window, cx),
@@ -302,13 +306,23 @@ impl ThopteraWorkspace {
     /// its manual transaction so that no locks stay behind on the server.
     pub fn request_close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(ix) else { return };
-        let Some(loss) = Self::pending_work(tab, cx) else {
+        // The session keeps the text of open queries, so only closing one can lose it.
+        let unsaved = match tab {
+            DocumentTab::Query(query) if query.read(cx).has_unsaved_sql(cx) => {
+                Some(format!("{}: SQL that is not saved", query.read(cx).title))
+            }
+            _ => None,
+        };
+        let Some(loss) = Self::pending_work(tab, cx).into_iter().chain(unsaved).reduce(|a, b| format!("{a}\n{b}"))
+        else {
             self.close_tab_at(ix, cx);
+            // The text that had the keyboard may be gone, and shortcuts need somebody who has it.
+            self.focus_document(window, cx);
             return;
         };
         let id = tab.entity_id();
         let this = cx.entity().downgrade();
-        confirm(window, cx, "Discard uncommitted work?", loss, "Discard and Close", true, move |window, cx| {
+        confirm(window, cx, "Close and lose this work?", loss, "Discard and Close", true, move |window, cx| {
             let _ = this.update(cx, |ws, cx| {
                 // Other tabs may have been opened or closed while the dialog was up.
                 let Some(ix) = ws.tabs.iter().position(|tab| tab.entity_id() == id) else { return };
@@ -316,6 +330,8 @@ impl ThopteraWorkspace {
                     ws.rollback_query_tx(query, window, cx);
                 }
                 ws.close_tab_at(ix, cx);
+                // The dialog gives the keyboard back to the text that is gone, so this comes after it.
+                cx.defer_in(window, |ws, window, cx| ws.focus_document(window, cx));
             });
         });
     }
@@ -335,6 +351,7 @@ impl ThopteraWorkspace {
                         schema: Some(st.schema.clone()),
                         table: None,
                         sql: Some(st.editor.read(cx).value().to_string()),
+                        unsaved: st.has_unsaved_sql(cx),
                     })
                 }
                 DocumentTab::DataGrid(g) => {
@@ -347,6 +364,7 @@ impl ThopteraWorkspace {
                         schema: Some(st.schema.clone()),
                         table: Some(st.table.clone()),
                         sql: None,
+                        unsaved: false,
                     })
                 }
                 DocumentTab::Monitoring(_) => {
@@ -451,6 +469,7 @@ impl ThopteraWorkspace {
         let rt = cx.global::<DbRuntime>();
         let cfg_clone = cfg.clone();
         let fut = rt.run(cancel, move |_| connect_connection(state, cfg_clone));
+        let front = self.front_document().map(DocumentTab::entity_id);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -485,7 +504,18 @@ impl ThopteraWorkspace {
                                 ws.reload_grid(grid, window, cx);
                                 ws.fetch_schemas_for_connection(cfg.id.clone(), database, window, cx);
                             }
-                            None => ws.open_default_tab_for_connection(&cfg, &default_db, window, cx),
+                            None => {
+                                // Whoever opened something else meanwhile keeps it in front.
+                                let now = ws
+                                    .front_document()
+                                    .map(DocumentTab::entity_id)
+                                    .filter(|now| Some(now) != front.as_ref());
+                                ws.open_default_tab_for_connection(&cfg, &default_db, window, cx);
+                                if let Some(ix) = now.and_then(|id| ws.tabs.iter().position(|t| t.entity_id() == id)) {
+                                    ws.active_tab = ix;
+                                    ws.objects_tab_active = false;
+                                }
+                            }
                         }
                         ws.refresh_explorer_library(&cfg.id, window, cx);
                         ws.sync_assistant_context(cx);
@@ -680,12 +710,12 @@ impl ThopteraWorkspace {
             let schemas = succeeded(fut.await, "The schemas could not be loaded", cx).unwrap_or_default();
             let _ = in_own_window(&this, cx, |ws, window, cx| {
                 let cfg = ws.connections.iter().find(|c| c.id == conn_id);
-                let home = cfg.and_then(|cfg| home_schema(cfg, &schemas));
-                let first_schema = home.or(schemas.first()).cloned().unwrap_or_default();
+                let first_schema = first_schema(cfg, &schemas).cloned().unwrap_or_default();
                 let exp = ws.explorers_by_conn.get(&conn_id).cloned().unwrap_or_else(|| ws.explorer.clone());
                 exp.update(cx, |exp, cx| {
                     exp.set_schemas(database.clone(), schemas, cx);
                 });
+                ws.reload_completion(&conn_id, window, cx);
                 ws.fetch_tables_for_connection(conn_id, database, first_schema, window, cx);
             });
         })
@@ -761,10 +791,12 @@ impl ThopteraWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus_or_create_table_tab(&conn_id, database, schema, table, window, cx) {
+        let new = self.focus_or_create_table_tab(&conn_id, database, schema, table, window, cx);
+        let Some(DocumentTab::DataGrid(grid)) = self.tabs.get(self.active_tab).cloned() else { return };
+        // A tab of the last session is still empty.
+        if !new && !(grid.read(cx).restored && self.connected_ids.contains(&conn_id)) {
             return;
         }
-        let Some(DocumentTab::DataGrid(grid)) = self.tabs.get(self.active_tab).cloned() else { return };
         self.reload_grid(&grid, window, cx);
         self.sync_assistant_context(cx);
         cx.notify();
@@ -1192,6 +1224,17 @@ impl ThopteraWorkspace {
         }
     }
 
+    /// The keyboard goes with the tab: whoever chooses a query wants to write in it.
+    pub fn focus_document(&self, window: &mut Window, cx: &mut App) {
+        let query = self.tabs.get(self.active_tab).filter(|_| !self.objects_tab_active);
+        match query {
+            Some(DocumentTab::Query(query)) => {
+                query.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
+            }
+            _ => self.focus_handle.focus(window, cx),
+        }
+    }
+
     pub fn open_new_query_tab(
         &mut self,
         initial_sql: Option<String>,
@@ -1234,7 +1277,7 @@ impl ThopteraWorkspace {
             QueryTabState::new(format!("Query {count}.sql"), Some(conn_id), db_type, db, "", sql, window, cx)
         });
         q.read(cx).editor.clone().update(cx, |editor, cx| editor.focus(window, cx));
-        self.refresh_completion_catalog(&q, window, cx);
+        q.update(cx, |q, cx| q.reload_completion(window, cx));
         self.refresh_query_library(&q, window, cx);
         self.tabs.push(DocumentTab::Query(q.clone()));
         self.active_tab = self.tabs.len() - 1;
@@ -1245,39 +1288,15 @@ impl ThopteraWorkspace {
         Some(q)
     }
 
-    pub fn refresh_completion_catalog(
-        &self,
-        q_entity: &Entity<QueryTabState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let st = q_entity.read(cx);
-        let Some(conn_id) = st.connection_id.clone() else { return };
-        let database = st.database.clone();
-        let schema = st.schema.clone();
-        let rt = cx.global::<DbRuntime>();
-        let fut = rt.run(CancellationToken::new(), move |_| async move {
-            let objects = list_completion_objects(state.clone(), conn_id.clone(), database.clone(), schema.clone())
-                .await
-                .unwrap_or_default();
-            let (all_cols, _) = get_all_columns(state, conn_id, database, schema).await.unwrap_or_default();
-            Ok::<_, String>((objects, all_cols))
-        });
-        let q_c = q_entity.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            if let Ok((objects, all_cols)) = fut.await {
-                q_c.update(cx, |q, _| {
-                    let tables = objects.into_iter().map(|o| (o.name, o.object_type)).collect();
-                    let mut columns_by_table = HashMap::new();
-                    for (t, cols) in all_cols {
-                        columns_by_table.insert(t, cols.into_iter().map(|c| (c.name, c.data_type)).collect());
-                    }
-                    q.update_completion_catalog(CompletionCatalog { tables, columns_by_table });
-                });
+    /// What the suggestions know about a database is read again after its structure changed.
+    pub fn reload_completion(&self, conn_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            if let DocumentTab::Query(q) = tab
+                && q.read(cx).connection_id.as_deref() == Some(conn_id)
+            {
+                q.update(cx, |q, cx| q.reload_completion(window, cx));
             }
-        })
-        .detach();
+        }
     }
 
     pub fn load_query_builder(&self, query: &Entity<QueryTabState>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1555,6 +1574,7 @@ impl ThopteraWorkspace {
         let rt = cx.global::<DbRuntime>();
         let history = state.clone();
         let sql_hist = sql.clone();
+        let changes_structure = changes_structure(&sql, q_entity.read(cx).db_type);
         let db_hist = database.clone();
         let cid_hist = conn_id.clone();
         let fut = rt.run(cancel, move |tok| async move {
@@ -1631,6 +1651,9 @@ impl ThopteraWorkspace {
                 }
                 ws.refresh_query_library(&q_entity, window, cx);
                 ws.refresh_explorer_library(&conn_id_for_check, window, cx);
+                if changes_structure {
+                    ws.reload_completion(&conn_id_for_check, window, cx);
+                }
             });
         })
         .detach();
@@ -1809,10 +1832,12 @@ impl ThopteraWorkspace {
             updated_at: now,
         };
         let rt = cx.global::<DbRuntime>();
+        let sql = file.sql.clone();
         let fut = rt.run(CancellationToken::new(), move |_| save_saved_sql(state, file));
         cx.spawn_in(window, async move |this, cx| {
             if succeeded(fut.await, "The query was not saved", cx).is_some() {
                 let _ = in_own_window(&this, cx, |ws, window, cx| {
+                    q_entity.update(cx, |q, _| q.kept_sql = sql);
                     ws.refresh_query_library(&q_entity, window, cx);
                     toast(window, cx, Status::Success, "Saved SQL script", None);
                 });
@@ -2079,6 +2104,7 @@ impl ThopteraWorkspace {
             );
             return;
         }
+        let risky = stmts.iter().filter(|sql| is_dangerous_sql_for_database(sql, tgt_cfg.db_type)).count();
         let db = tgt_cfg.database.unwrap_or_else(|| "main".into());
         let sc = tgt_cfg.default_schema;
         let run_deploy = move |window: &mut Window, cx: &mut App| {
@@ -2116,15 +2142,13 @@ impl ThopteraWorkspace {
                 })
                 .detach();
         };
-        if self.safety_prefs.requires_confirmation(tgt_cfg.is_production, true) {
-            confirm_destructive_sql(
-                window,
-                cx,
-                "Deploy Structure Sync",
-                format!("Deploy schema changes to target \"{}\"?", tgt_cfg.name),
-                "Deploy",
-                run_deploy,
-            );
+        if risky > 0 || self.safety_prefs.requires_confirmation(tgt_cfg.is_production, true) {
+            let mut question = format!("Deploy schema changes to target \"{}\"?", tgt_cfg.name);
+            if risky > 0 {
+                question =
+                    format!("{question} Statements that change or drop what is there: {risky}. This cannot be undone.");
+            }
+            confirm_destructive_sql(window, cx, "Deploy Structure Sync", question, "Deploy", run_deploy);
         } else {
             run_deploy(window, cx);
         }
