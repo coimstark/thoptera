@@ -332,6 +332,7 @@ Writing to Tibero, on the authorized instance: only objects the tests created, w
 |---|---|
 | SDK `tibero` 0.5.1, its writing test | Live verified: 54 of 54 checks, among them locks, a deadlock and connections cut inside transactions. Published on crates.io |
 | Application, `tibero::tibero_writes` | Live verified on macOS ARM64: 13 of 13 checks, 89 s. Grid with and without a key, transactions with a savepoint and a refused statement, editor, read-only connection, designer, objects, CSV, SQL file, transfers there and back with PostgreSQL and MariaDB, statements in other schemas, a connection lost before a commit and while a statement waited for a lock |
+| In the running app, `tibero::tibero_in_the_window` | Live verified on macOS ARM64, in the separate test app built from the commit of the release: connected with the saved password, changed a value and deleted a row in the grid, applied both, and ran an `INSERT` in the editor. A separate connection read back exactly these rows. The table was removed, 0 left |
 | Cleaning up | Live verified: 24 names created, 0 left, and no new object in the catalog. After a run was killed on purpose, a new run was refused, and `tibero_cleans_up_an_interrupted_run` removed the 2 objects of its inventory |
 
 Website and mirror:
@@ -341,6 +342,17 @@ Website and mirror:
 | <https://thoptera.coim.uk> | Live verified: the pages on a wide and a narrow window, no console errors, HTTP leads to HTTPS, Cloudflare accepts the certificate of the server. One new Dokploy application and one volume; every other service there kept its state |
 | Mirror of 0.1.3 | Live verified: 10 of 10 files in place, a full download equal to the release byte for byte, a download continued from 1 MB equal too |
 | Windows installers and Zscaler | The owner reported an "ML Block" for an earlier installer. On 2026-12-28 the installers of 0.1.1 and 0.1.2 were answered with a page that they are still being checked; those of 0.1.0 and 0.1.3 arrived with the right checksums. Only 0.1.3 is mirrored. The older releases are unchanged on GitHub |
+
+Release:
+
+| Check | Result |
+|---|---|
+| CI 52280808236 and candidate 52280807790, on `d32e53b46` | Both passed, after the macOS jobs that got no runner were started again. No package was built twice |
+| [0.1.4](https://github.com/coimstark/thoptera/releases/tag/v0.1.4), published 2026-12-28 | Tag `v0.1.4` is `d32e53b46`. GitHub's digests of all 10 files equal the candidate, `SHA256SUMS` and the attestations agree, and the files of 0.1.0 to 0.1.3 are unchanged |
+| The packages | Every one started on a runner that did not build it. The Apple silicon program was also started on macOS 27 with an empty profile. It was not connected to a database |
+| Installer of 0.1.4 and Zscaler | For about 25 minutes after publication it was held back as "being analyzed", with downloads cut off near their end. Then it arrived complete, with the right checksum, and only after that was it put on the mirror. The installers of 0.1.1 and 0.1.2 were still cut off |
+
+Workflows, for the builds after 0.1.4: reuse of dependencies between candidates, smaller CI caches, a separate chain for each platform, automatic restart of jobs without a runner. Implemented; syntax checked with actionlint, the queries tried against past runs. What a candidate gains is not measured yet: [`packaging.md`](packaging.md).
 
 ## Not verified
 
@@ -373,7 +385,7 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. Watch the first reports about 0.1.4.
+1. Watch the first reports about 0.1.4. With the next two candidates, measure the reuse of dependencies.
 2. Tibero from Windows.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

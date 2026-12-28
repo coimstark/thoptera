@@ -9,6 +9,8 @@ use super::*;
 use serde_json::Value;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use thoptera_desktop::app::save_session;
+use thoptera_desktop::persistence::{SavedTab, WorkspaceSession};
 
 mod checks;
 
@@ -302,9 +304,27 @@ fn tibero_in_the_window() {
                     .await;
             }
             let state = profile_state(&dir.join("profile")).await;
-            save_connection(state, ConnectionConfig { name: "Tibero (live)".into(), ..site.cfg.clone() })
-                .await
-                .expect("save");
+            let cfg = ConnectionConfig { name: "Tibero (live)".into(), ..site.cfg.clone() };
+            save_connection(state.clone(), cfg.clone()).await.expect("save");
+            // Only the test's own table is on the screen, not the objects of the schema.
+            let tab = |kind: &str, sql: Option<String>| SavedTab {
+                kind: kind.into(),
+                title: "Test".into(),
+                connection_id: Some(cfg.id.clone()),
+                database: cfg.database.clone(),
+                schema: Some(site.schema.clone()),
+                table: sql.is_none().then(|| table.clone()),
+                sql,
+            };
+            let insert = format!("INSERT INTO {table} VALUES (9, 'from the editor', 9.5, SYSDATE)");
+            let session = WorkspaceSession {
+                sidebar_collapsed: true,
+                active_connection_id: Some(cfg.id.clone()),
+                active_database: cfg.database.clone(),
+                tabs: vec![tab("grid", None), tab("query", Some(insert))],
+                ..WorkspaceSession::default()
+            };
+            save_session(state, &session).await.expect("session");
             std::fs::write(dir.join("ready"), &table).expect("ready");
             while !dir.join("end").exists() {
                 tokio::time::sleep(Duration::from_millis(500)).await;

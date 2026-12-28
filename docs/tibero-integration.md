@@ -40,6 +40,7 @@ cargo test --test integration -- --ignored --exact tibero::tibero_writes --nocap
 - Every object is named `COIM_TEST_`, the number of the run and a suffix. The name must be free, and is written to the inventory with its object number before anything uses it.
 - At the end, also after a failure, exactly the objects of the inventory are dropped, and the catalog is compared with its state before the run. Nothing is dropped because of how it is called.
 - After a run that was killed, `tibero::tibero_cleans_up_an_interrupted_run` does the same from the inventory. A new run refuses to start before that.
+- `tibero::tibero_in_the_window` is for operating the app by hand. It creates one table and a profile in `THOPTERA_LIVE_DIR`, waits until a file `end` appears there, prints the rows that the server has then, and removes the table. Start the test app with that directory, and stop it before creating `end`.
 - `THOPTERA_TEST_ONLY=transfer` runs only the checks with that word in their name.
 
 The SDK has a writing test of its own for the protocol: [`testing.md`](https://github.com/coimstark/tibero-rs/blob/main/docs/testing.md).
