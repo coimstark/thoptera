@@ -6,7 +6,7 @@ import Segments from './Segments.astro';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const columns = [
-  { title: 'Thoptera', links: [['Download', '#download'], ['Release notes', RELEASE], ['Install guide', doc('docs/public/INSTALL.md')], ['Privacy', doc('docs/public/PRIVACY.md')]] },
+  { title: 'Thoptera', links: [['Download', '/downloads/'], ['Release notes', RELEASE], ['Install guide', doc('docs/public/INSTALL.md')], ['Privacy', doc('docs/public/PRIVACY.md')]] },
   { title: 'Project', links: [['Source', REPO], ['Architecture', doc('docs/architecture.md')], ['Functions and tests', doc('docs/feature-parity.md')], ['Contributing', doc('CONTRIBUTING.md')]] },
   { title: 'Help', links: [['Discussions', `${REPO}/discussions`], ['Report a bug', `${REPO}/issues`], ['Report a security problem', doc('SECURITY.md')]] },
 ];

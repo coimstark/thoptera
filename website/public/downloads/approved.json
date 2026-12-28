@@ -1,0 +1,57 @@
+[
+  {
+    "version": "0.1.3",
+    "files": [
+      {
+        "name": "provenance.sigstore.json",
+        "size": 12349,
+        "sha256": "0d96317b080e1fbc627c48ef8ccb0cff38826abf9b53ec35de6d6bbb89dae676"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 786,
+        "sha256": "9f6566e90ec9758b0d22c08e81d6d23334ed0195f188d2844cab0cf879731fa1"
+      },
+      {
+        "name": "thoptera_0.1.3_amd64.deb",
+        "size": 33202592,
+        "sha256": "c7010256807388e0e95f7ec18d2d4a27c8f0bb7f721ccb41af28ec0be99e954e"
+      },
+      {
+        "name": "thoptera_0.1.3_arm64.deb",
+        "size": 32001610,
+        "sha256": "b50db3d32a12d8f2741fd485ba1b5bd3f70160beeed58e7948b8a8238b98d320"
+      },
+      {
+        "name": "thoptera-0.1.3-linux-aarch64.tar.gz",
+        "size": 48476759,
+        "sha256": "66f9a6bc6bb5ec063addd2acbea72eedbf9acf1aa5dd8af84362d931f35006e8"
+      },
+      {
+        "name": "thoptera-0.1.3-linux-x86_64.tar.gz",
+        "size": 51291974,
+        "sha256": "8ff3b38b99db8887548c8f374d0574bc1f4b0a5b31930e37a5b475e38ebf2282"
+      },
+      {
+        "name": "thoptera-0.1.3-macos-arm64.dmg",
+        "size": 49450179,
+        "sha256": "367358541f87a943fbc8de9647b461aea18cf574a4b6c5a64a6fcdb6951afcd9"
+      },
+      {
+        "name": "thoptera-0.1.3-macos-x86_64.dmg",
+        "size": 54734979,
+        "sha256": "69cc2e2513a2e155f0ff69ac5c1fa977a39e9cb0b19abe66bad7dece53fe59b6"
+      },
+      {
+        "name": "thoptera-0.1.3-windows-x86_64-setup.exe",
+        "size": 25926491,
+        "sha256": "f75ba1ef7cfac20662de73b79dd13fa3f2a0eff9ef7405458e3beec2aa71064a"
+      },
+      {
+        "name": "thoptera-0.1.3-windows-x86_64.zip",
+        "size": 42376715,
+        "sha256": "38f2db06e5bb259fc7d74fed95c37ede00edc348585064d5536a135236d310b4"
+      }
+    ]
+  }
+]

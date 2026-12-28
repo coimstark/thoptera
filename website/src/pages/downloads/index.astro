@@ -1,0 +1,64 @@
+---
+import approved from '../../../public/downloads/approved.json';
+import Footer from '../../components/Footer.astro';
+import Header from '../../components/Header.astro';
+import Page from '../../layouts/Page.astro';
+import { REPO, fileUrl } from '../../site';
+
+const size = (bytes: number) => (bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+const about: Record<string, string> = {
+  'macos-arm64.dmg': 'macOS, Apple silicon',
+  'macos-x86_64.dmg': 'macOS, Intel',
+  'windows-x86_64-setup.exe': 'Windows x64, installer',
+  'windows-x86_64.zip': 'Windows x64, archive',
+  'amd64.deb': 'Linux x86-64, Debian and Ubuntu',
+  'linux-x86_64.tar.gz': 'Linux x86-64, archive',
+  'arm64.deb': 'Linux ARM64, Debian and Ubuntu',
+  'linux-aarch64.tar.gz': 'Linux ARM64, archive',
+  SHA256SUMS: 'Checksums of all files',
+  'provenance.sigstore.json': 'Signed proof of the build',
+};
+const order = Object.keys(about);
+const kind = (name: string) => name.replace(/^thoptera[-_][\d.]+[-_]/, '');
+type Listed = { name: string; size: number; sha256: string; held?: string };
+const releases = (approved as { version: string; files: Listed[] }[]).map((release) => ({
+  ...release,
+  files: release.files.toSorted((a, b) => order.indexOf(kind(a.name)) - order.indexOf(kind(b.name))),
+}));
+---
+
+<Page title="Download Thoptera" description="The release files of Thoptera for macOS, Windows and Linux, with their checksums.">
+  <Header />
+  <main id="main" class="frame">
+    <div class="inset py-14 lg:py-20">
+      <h1 class="title">Downloads</h1>
+      <p class="lead mt-3 max-w-[40rem]">
+        The files of each release, byte for byte as they are <a class="link" href={`${REPO}/releases`}>on GitHub</a>.
+        Older versions are only there.
+      </p>
+    </div>
+    {
+      releases.map((release) => (
+        <section class="inset border-t border-rule py-10" id={`v${release.version}`} aria-labelledby={`title-${release.version}`}>
+          <h2 id={`title-${release.version}`} class="text-xl font-semibold">Thoptera {release.version}</h2>
+          <p class="small mt-1">
+            <a class="link" href={`${REPO}/releases/tag/v${release.version}`}>Release notes</a>
+          </p>
+          <ul class="mt-4">
+            {release.files.map((file) => (
+              <li class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule py-3.5 first:border-t-0">
+                <div class="min-w-0 flex-1 basis-72">
+                  <p class="font-medium">{about[kind(file.name)] ?? file.name}</p>
+                  <p class="small text-soft">{size(file.size)}{file.held && `. Only on GitHub for now: ${file.held}`}</p>
+                  <p class="mt-1 font-mono text-xs break-all text-soft">SHA-256 {file.sha256}</p>
+                </div>
+                <a href={fileUrl(file.name, release.version)} class="button button-plain button-small max-w-full" >{file.name}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))
+    }
+  </main>
+  <Footer />
+</Page>

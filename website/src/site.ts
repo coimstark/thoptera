@@ -1,4 +1,6 @@
-export const VERSION = '0.1.3';
+import approved from '../public/downloads/approved.json';
+
+export const VERSION = approved[0].version;
 export const REPO = 'https://github.com/coimstark/thoptera';
 export const RELEASE = `${REPO}/releases/tag/v${VERSION}`;
 export const doc = (path: string) => `${REPO}/blob/main/${path}`;
@@ -65,4 +67,10 @@ export const systems: System[] = [
   },
 ];
 
-export const fileUrl = (name: string) => `${REPO}/releases/download/v${VERSION}/${name}`;
+/** A file that is not mirrored yet comes from GitHub. */
+export const fileUrl = (name: string, version = VERSION) => {
+  const files: { name: string; held?: string }[] = approved.find((release) => release.version === version)?.files ?? [];
+  const file = files.find((file) => file.name === name);
+  if (!file) throw new Error(`${name} is not a file of the release ${version}`);
+  return file.held ? `${REPO}/releases/download/v${version}/${name}` : `/downloads/v${version}/${name}`;
+};

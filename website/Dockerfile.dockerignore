@@ -1,0 +1,7 @@
+*
+!website
+!brand
+!assets/icons/database
+website/node_modules
+website/dist
+website/.astro
