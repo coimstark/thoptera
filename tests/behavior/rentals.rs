@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use dbx_core::models::connection::{ConnectionConfig, DatabaseType};
-use gpui_kit::{MouseButton, point};
+use gpui_kit::{MouseButton, Pixels, Point, point};
 use prism_ui::prelude::*;
 use thoptera_desktop::app::{AppServices, default_connection_config, save_connection};
 use thoptera_desktop::tasks::DbRuntime;
@@ -78,6 +78,18 @@ const DROP: f32 = 1416.;
 const CONDITION: f32 = 900.;
 const ROW: f32 = 29.;
 
+/// A draft stands below it. Which one it is depends on the server: PostgreSQL 18 also lists NOT NULL.
+fn last_constraint(app: &mut Screen) -> Point<Pixels> {
+    let first = app.wait_for("price_ok");
+    let names: Vec<String> = app.texts().into_iter().filter(|text| text.starts_with("tents_")).collect();
+    names
+        .iter()
+        .map(|name| app.wait_for(name))
+        .chain([first])
+        .max_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y)))
+        .unwrap()
+}
+
 fn checks(folder: &Path) {
     let (server, mut app) = open(folder, RENTALS);
     let app = &mut app;
@@ -91,7 +103,7 @@ fn checks(folder: &Path) {
         )
     };
     let write = |app: &mut Screen, condition: &str| {
-        let last = app.wait_for("tents_price_not_null");
+        let last = last_constraint(app);
         app.click_at(point(px(CONDITION), last.y + px(ROW)));
         app.press("main-a");
         app.type_text(condition);
@@ -122,7 +134,7 @@ fn checks(folder: &Path) {
     assert_eq!(stored(), "chk_tents_1 CHECK ((length(name) > 2)); price_ok CHECK ((price >= (10)::numeric))");
 
     // Undo the draft, then drop the other check.
-    let last = app.wait_for("tents_price_not_null");
+    let last = last_constraint(app);
     app.click_at(point(px(DROP), last.y + px(ROW)));
     let row = app.wait_for("chk_tents_1");
     app.click_at(point(px(DROP), row.y));

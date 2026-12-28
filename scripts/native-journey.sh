@@ -47,6 +47,12 @@ with sqlite3.connect(sys.argv[1]) as shop:
 PYTHON
 "${PROGRAM}" --open-sqlite "${SHOP}" > "${WORK}/log" 2>&1 & APP=$!
 STARTED+=("${APP}")
-# Git's Bash has process numbers of its own.
-[[ "${SYSTEM}" == Linux ]] || APP="$(cat "/proc/${APP}/winpid")"
+if [[ "${SYSTEM}" != Linux ]]; then
+  # Git's Bash has process numbers of its own, and the one of Windows changes when the program takes over.
+  for _ in {1..100}; do
+    [[ "$(cat "/proc/${APP}/exename" 2> /dev/null)" == *thoptera* ]] && break
+    sleep 0.1
+  done
+  APP="$(cat "/proc/${APP}/winpid")"
+fi
 "${PYTHON}" "$(native "${HERE}/native-journey.py")" "${APP}" "${SHOP}" "${REPORT}" || { tail -30 "${WORK}/log"; exit 1; }
