@@ -404,11 +404,12 @@ Later, 2026-12-29:
 | Check | Result |
 |---|---|
 | Behaviour scenarios | Automatically tested on macOS ARM64: 107 of 107 in 36 s, on SQLite, PostgreSQL, MariaDB and Redis. Among them five working days and four sessions of 100 steps in an unplanned order that are compared with a model |
-| The same with MySQL 8.4 and MongoDB 8.0 in containers | 5 of 5 in 20 s, with the engine before `f1e30b7d9` |
+| The same with MySQL 8.4 and MongoDB 8.0 in containers | 5 of 5 in 20 s, on macOS with the engine before `f1e30b7d9`. With the present one: the CI below |
 | `--profile long` | 4 of 4. Measured values in [`performance.md`](performance.md) |
 | Unit tests; pictures | 118 of 118; 136 of 136 |
 | Transfer, in the fork | 683 of 683. The whole `dbx-core`: 4,896 passed; one test of the backup queue failed once (known, see above) and passes alone |
 | CI 52356679461 on `ba46dea05` | Failed on Linux and Windows, where the new days and sessions ran for the first time. One defect: Ctrl+Shift+Z did not redo there, only Ctrl+Y. Corrected. The rest were tests: the title is drawn by the system there, a backup was picked before it was complete, and a PostgreSQL scenario was in the profile for files. The containers and the native journeys were skipped, and macOS got no runner |
+| CI 52360611910 on `747793547` | Passed on all three systems. Behaviour scenarios: Linux 107 of 107 in 147 s, macOS and Windows 52 of 52 each, the part that needs only files. MySQL 8.4 and MongoDB 8.0 in containers, with the engine `f1e30b7d9`: 5 scenarios and 3 integration tests. Native journeys: 4 of 4 on Linux and on Windows. Unit tests 118 on each, integration 10 on Linux |
 | Completion for Tibero | Live verified, read-only: the schemas and the tables of the login are suggested, in 4.3 s with connecting |
 | Tree, Objects list and grid with the keyboard; notices beside Commit and Discard | Automatically tested |
 
