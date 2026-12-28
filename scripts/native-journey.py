@@ -73,7 +73,9 @@ def write(text):
 
 def editor():
     """The text of the query that is open."""
-    areas = [e for e in app.locator("text_area").elements() if e.bounds and e.bounds.height > 60]
+    # Windows has one kind of field, however many lines it has.
+    fields = [*app.locator("text_area").elements(), *app.locator("text_field").elements()]
+    areas = [e for e in fields if e.bounds and e.bounds.height > 60]
     return (areas[0].value or "").rstrip("\n") if areas else None
 
 

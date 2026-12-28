@@ -107,6 +107,15 @@ postgres-protocol = { git = "https://github.com/t8y2/tokio-postgres-gaussdb.git"
 [profile.dev]
 debug = "line-tables-only"
 
+# Every key of a behaviour scenario draws the window. Without this most of that time is GPUI's own.
+[profile.dev.package]
+gpui-base.opt-level = 1
+gpui-component.opt-level = 1
+gpui-pre.opt-level = 1
+gpui-pre-macos.opt-level = 1
+prism-components.opt-level = 1
+taffy.opt-level = 1
+
 [profile.release]
 panic = "abort"
 strip = true
