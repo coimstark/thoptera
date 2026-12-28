@@ -1,0 +1,5 @@
+# Only for tests: https://github.com/xa11y/xa11y, MIT. The wheels for Linux and Windows.
+xa11y==0.17.1 \
+    --hash=sha256:5cfbc390e85f6418da04f8a749020a49e50e4ef83aba3fd2250e77e087d42763 \
+    --hash=sha256:c40c45a399a15bcde15af308547206a83f7c4ffaa6cbab3bca701a806a62a1c2 \
+    --hash=sha256:c288b2503b0349f7f1a2fdda5a43c1c8bf91eb0f92dc67b75fd5f98be1e7db2c

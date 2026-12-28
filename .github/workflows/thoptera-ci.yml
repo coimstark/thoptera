@@ -14,11 +14,13 @@ on:
       - "app-icon/**"
       - "build.rs"
       - ".cargo/**"
+      - ".config/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "clippy.toml"
       - "rustfmt.toml"
       - "scripts/cargo-units.py"
+      - "scripts/native-journey*"
       - "scripts/third-party-licenses.py"
       - ".github/workflows/thoptera-ci.yml"
   pull_request:
@@ -114,7 +116,8 @@ jobs:
           sudo apt-get install -yq --no-install-recommends \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config \
-            mold postgresql redis-server mariadb-server openssh-server gnome-keyring
+            mold postgresql redis-server mariadb-server openssh-server gnome-keyring \
+            xvfb openbox dbus at-spi2-core python3-venv mesa-vulkan-drivers
           sudo mkdir -p /run/sshd
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -134,7 +137,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --timings --lib --test integration \
+          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --timings --lib --test integration --test behavior \
             --message-format=json-render-diagnostics |
             "$(command -v python || command -v python3)" scripts/cargo-units.py record "${{ matrix.name }}" "$RUNNER_TEMP/units.json"
       # Takes seconds here. In a package it would fail after the release build.
@@ -167,6 +170,31 @@ jobs:
         run: |
           mold -run cargo test --locked \
             --test integration -- --include-ignored --skip container_ --skip tibero_ --skip credential_store_
+      # People's journeys through the whole app, each in a process of its own. macOS and Windows have
+      # no database servers: `files` in .config/nextest.toml names the scenarios that need none.
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: nextest@0.9.144
+      - name: Behaviour scenarios
+        shell: bash
+        run: |
+          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo nextest run --locked \
+            --test behavior --profile ${{ matrix.servers && 'default' || 'files' }}
+      # The same program as a person meets it: input, clipboard and window of the system. macOS lets a
+      # program operate others only after a person allowed it, so there is no such run there.
+      - name: Native journey
+        if: runner.os != 'macOS'
+        shell: bash
+        run: bash scripts/native-journey.sh target/debug/thoptera${{ runner.os == 'Windows' && '.exe' || '' }} target/native-journey.json
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: ${{ !cancelled() }}
+        with:
+          name: behaviour-${{ matrix.os }}
+          path: |
+            target/behavior
+            target/native-journey.json
+          retention-days: 7
+          if-no-files-found: ignore
       # MySQL 8 and MongoDB with TLS. The runner has Docker.
       - name: Integration tests against servers in containers
         if: matrix.servers

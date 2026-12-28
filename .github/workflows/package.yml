@@ -192,14 +192,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers ./dist/*.deb
+          sudo apt-get install -yq --no-install-recommends \
+            xvfb openbox dbus at-spi2-core python3-venv mesa-vulkan-drivers xdotool imagemagick ./dist/*.deb
       - name: Start the app from its package
         shell: bash
-        run: bash scripts/start-package.sh dist start.png
+        # macOS lets a program operate others only after a person allowed it: no journey there.
+        run: bash scripts/start-package.sh dist start.png ${{ runner.os != 'macOS' && 'journey.json' || '' }}
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: always()
         with:
           name: start-${{ inputs.target }}
-          path: start.png
+          path: |
+            start.png
+            journey.json
           retention-days: 7
           if-no-files-found: ignore

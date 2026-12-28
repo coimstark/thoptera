@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Starts the packaged app once, with an empty profile of its own, on a machine for tests.
 #
-#   scripts/start-package.sh DIRECTORY-WITH-THE-PACKAGE [SCREENSHOT.png]
+#   scripts/start-package.sh DIRECTORY-WITH-THE-PACKAGE [SCREENSHOT.png [JOURNEY.json]]
 #
 # Passes when the app opened its profile and still runs after 20 seconds. That is a start,
 # not a test of its functions. The screenshot shows what was drawn; a person looks at it.
+# With JOURNEY.json the same program is then operated by native-journey.sh, on Linux and Windows.
 set -euo pipefail
 
 [[ -n "${CI:-}" ]] || { echo "For CI only: it would open a window on this computer" >&2; exit 2; }
-DIST="$1" SHOT="${2:-}"
+DIST="$1" SHOT="${2:-}" JOURNEY="${3:-}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 ICONS="$(cd "$(dirname "$0")/../app-icon" && pwd)"
 WORK="$(mktemp -d)"
 LOG="${WORK}/log"
@@ -33,6 +35,7 @@ case "$(uname -s)" in
     done
     cmp "${ICONS}/thoptera.svg" /usr/share/icons/hicolor/scalable/apps/uk.coim.thoptera.svg
     sleep 1
+    PROGRAM=/usr/bin/thoptera
     thoptera > "${LOG}" 2>&1 &
     ;;
   *)
@@ -52,7 +55,8 @@ for entry in range(struct.unpack_from("<H", ico, 4)[0]):
     for path, program in zip(sys.argv[2:], programs):
         assert ico[offset:offset + length] in program, f"{path} lacks image {entry} of the icon"
 PYTHON
-    "${INSTALLED}/thoptera.exe" > "${LOG}" 2>&1 &
+    PROGRAM="${INSTALLED}/thoptera.exe"
+    "${PROGRAM}" > "${LOG}" 2>&1 &
     ;;
 esac
 APP=$!
@@ -76,3 +80,6 @@ if [[ "$(uname -s)" == Linux ]]; then
 fi
 kill "${APP}"
 echo "Started"
+if [[ -n "${JOURNEY}" ]]; then
+  bash "${HERE}/native-journey.sh" "${PROGRAM:?No native journey on this system}" "${JOURNEY}"
+fi
