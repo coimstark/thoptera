@@ -35,15 +35,6 @@ impl Server {
 
     #[track_caller]
     pub fn wait_for(&self, script: &str, answer: &str) {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            let now = self.ask(script);
-            if now == answer {
-                return;
-            }
-            if Instant::now() > end {
-                crate::screen::fail(script, answer, &now);
-            }
-        }
+        crate::screen::wait_for_answer(script, answer, || self.ask(script));
     }
 }

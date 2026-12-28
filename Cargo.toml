@@ -109,6 +109,9 @@ debug = "line-tables-only"
 
 # Every key of a behaviour scenario draws the window. Without this most of that time is GPUI's own.
 [profile.dev.package]
+# The key of a master password is slow to make on purpose, and takes seconds without this.
+argon2.opt-level = 2
+blake2.opt-level = 2
 gpui-base.opt-level = 1
 gpui-component.opt-level = 1
 gpui-pre.opt-level = 1

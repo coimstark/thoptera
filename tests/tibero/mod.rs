@@ -13,23 +13,10 @@ use thoptera_desktop::app::save_session;
 use thoptera_desktop::persistence::{SavedTab, WorkspaceSession};
 
 mod checks;
+#[path = "../support/tibero.rs"]
+mod connection;
 
-/// The connection of the file that `DBX_TIBERO_ENV_FILE` names.
-pub fn tibero_config(name: &str) -> ConnectionConfig {
-    let path = std::env::var_os("DBX_TIBERO_ENV_FILE").unwrap_or_else(|| panic!("set DBX_TIBERO_ENV_FILE"));
-    let text = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("connection file"));
-    let value = |name: &str| {
-        let line = text.lines().find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='));
-        line.unwrap_or_else(|| panic!("{name} is missing")).trim().trim_matches(['"', '\'']).to_string()
-    };
-    let mut cfg = default_connection_config(DatabaseType::Tibero, name);
-    cfg.host = value("TIBERO_HOST");
-    cfg.port = value("TIBERO_PORT").parse().unwrap_or_else(|_| panic!("port"));
-    cfg.username = value("TIBERO_USER");
-    cfg.password = value("TIBERO_PASSWORD");
-    cfg.database = Some(value("TIBERO_DATABASE"));
-    cfg
-}
+pub use connection::tibero_config;
 
 /// Leads `cfg` through this process. While `cut` says so, there is no network.
 pub async fn through_a_proxy(

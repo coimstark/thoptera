@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
-    Point, Role, ScrollDelta, ScrollEvent, WindowBounds, WindowOptions, point,
+    AnyWindowHandle, BackgroundExecutor, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, Role, ScrollDelta, ScrollEvent, WindowBounds, WindowOptions, point,
 };
 use prism_ui::prelude::*;
 use prism_visual::{Scene, TextFact};
@@ -65,6 +65,30 @@ pub fn fail(what: &str, expected: &str, actual: &str) -> ! {
     panic!("{what}\n  expected: {expected}\n  actual:   {actual}");
 }
 
+thread_local! {
+    static APP: RefCell<Option<BackgroundExecutor>> = const { RefCell::new(None) };
+}
+
+/// Asks somebody else, such as the database, until the answer is right. The app goes on meanwhile:
+/// what it does there can take several steps, and each of them needs this thread.
+#[track_caller]
+pub fn wait_for_answer(question: &str, answer: &str, ask: impl Fn() -> String) {
+    let end = Instant::now() + 2 * patience();
+    loop {
+        let now = ask();
+        if now == answer {
+            return;
+        }
+        if Instant::now() > end {
+            fail(question, answer, &now);
+        }
+        if let Some(app) = APP.with_borrow(Clone::clone) {
+            app.run_until_parked();
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// The key that belongs to the main shortcuts: Command on macOS, Control elsewhere.
 pub const MAIN: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
@@ -101,6 +125,7 @@ impl Screen {
         // A scene's settings have solid surfaces: there is no desktop behind this window.
         let settings = Scene::new(VisualLanguage::Professional, mode).with(|s| s.density = Density::Compact).settings;
         cx.allow_parking();
+        APP.set(Some(cx.background_executor.clone()));
         cx.update(|cx| {
             gpui_kit::init(cx);
             Prism::init(settings, cx);

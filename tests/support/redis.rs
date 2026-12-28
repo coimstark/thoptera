@@ -33,13 +33,7 @@ impl Server {
 
     #[track_caller]
     pub fn wait_for(&self, command: &[&str], answer: &str) {
-        let end = Instant::now() + Duration::from_secs(10);
-        while self.ask(command) != answer {
-            if Instant::now() > end {
-                crate::screen::fail(&command.join(" "), answer, &self.ask(command));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::screen::wait_for_answer(&command.join(" "), answer, || self.ask(command));
     }
 }
 

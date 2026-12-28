@@ -5,12 +5,17 @@ fail-fast = false
 # Nothing waits longer than some seconds for something to appear. This ends what hangs.
 slow-timeout = { period = "60s", terminate-after = 2 }
 # MySQL and MongoDB run in containers: `--profile containers`, with Docker.
-default-filter = 'not test(/^container::/)'
+# `--profile live` reads names from a real Tibero server: see tests/behavior/live.rs.
+default-filter = 'not test(/^(container|live)::/)'
 
 [profile.containers]
 default-filter = 'test(/^container::/)'
 # The first start pulls the image, when it is not there yet.
 slow-timeout = { period = "120s", terminate-after = 3 }
+
+[profile.live]
+default-filter = 'test(/^live::/)'
+slow-timeout = { period = "120s", terminate-after = 2 }
 
 # macOS and Windows runners have no database servers: these scenarios need only a SQLite file.
 [profile.files]

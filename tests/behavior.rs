@@ -18,6 +18,8 @@ mod engines;
 mod files;
 #[path = "behavior/keyboard.rs"]
 mod keyboard;
+#[path = "behavior/live.rs"]
+mod live;
 #[path = "support/mongodb.rs"]
 mod mongodb;
 #[path = "support/mysql.rs"]
@@ -42,6 +44,8 @@ mod sessions;
 mod shop;
 #[path = "behavior/tables.rs"]
 mod tables;
+#[path = "support/tibero.rs"]
+mod tibero;
 #[path = "behavior/tools.rs"]
 mod tools;
 #[path = "behavior/workspace.rs"]
@@ -70,6 +74,7 @@ fn scenarios() -> Vec<Scenario> {
         engines::SCENARIOS,
         files::SCENARIOS,
         keyboard::SCENARIOS,
+        live::SCENARIOS,
         queries::SCENARIOS,
         rentals::SCENARIOS,
         servers::SCENARIOS,
@@ -133,6 +138,13 @@ fn run(scenario: &Scenario, reports: &Path) -> bool {
         std::env::set_var("THOPTERA_DATA_DIR", folder.path().join("profile"));
         std::env::set_var("THOPTERA_BEHAVIOR_REPORTS", &reports);
     }
+    // What such a scenario sees belongs to somebody: no text, no picture, only the place.
+    let private = scenario.name.starts_with("live::");
+    if private {
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("THOPTERA_BEHAVIOR_REPORTS") };
+        std::panic::set_hook(Box::new(|panic| eprintln!("failed at {:?}", panic.location().map(ToString::to_string))));
+    }
     let start = Instant::now();
     let result = std::panic::catch_unwind(|| (scenario.run)(folder.path()));
     let failure = result.err().map(|panic| {
@@ -150,7 +162,7 @@ fn run(scenario: &Scenario, reports: &Path) -> bool {
     if SEEDED.get() {
         report["seed"] = seed().into();
     }
-    if let Some(failure) = &failure {
+    if let Some(failure) = failure.as_ref().filter(|_| !private) {
         TRACE.with_borrow_mut(|trace| {
             report["failed_action"] = trace.events.last().cloned().into();
             report["message"] = failure.as_str().into();

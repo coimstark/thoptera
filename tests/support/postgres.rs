@@ -1,7 +1,6 @@
 //! A PostgreSQL server that lives for one test.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 pub struct Server {
     bin: PathBuf,
@@ -58,16 +57,7 @@ impl Server {
     /// The app writes on its own threads.
     #[track_caller]
     pub fn wait_for(&self, sql: &str, answer: &str) {
-        let end = Instant::now() + Duration::from_secs(10);
-        loop {
-            let now = self.ask(sql);
-            if now == answer {
-                return;
-            }
-            if Instant::now() > end {
-                crate::screen::fail(sql, answer, &now);
-            }
-        }
+        crate::screen::wait_for_answer(sql, answer, || self.ask(sql));
     }
 
     /// The server goes away in the middle of the work.

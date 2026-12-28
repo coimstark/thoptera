@@ -70,7 +70,7 @@ Journeys through the whole app with mouse and keyboard, without a display (`test
 | Plugins | `plugins::the_window_opens_and_closes` | Installing and running a plugin |
 | CLI, MCP, web |  | No window, so no journey |
 | Workspace: tabs, panes, keys, settings | `register::every_capability_is_accounted_for`<br>`session::any_order_1`<br>`session::any_order_2`<br>`session::any_order_3`<br>`session::any_order_4`<br>`workspace::a_restart_brings_the_tabs_back`<br>`workspace::commands_and_tables_are_found_by_name`<br>`workspace::connecting_does_not_take_the_front`<br>`workspace::nothing_is_cut_off_in_a_small_window`<br>`workspace::settings_are_kept`<br>`workspace::tabs_are_changed_with_keys`<br>`workspace::two_documents_are_seen_at_once` | Several windows, and the menus of the system, belong to the native checks |
-| Tibero 7 |  | No journey. `tests/tibero` operates the app in its window against the real server, by hand |
+| Tibero 7 | `live::tibero_names_are_suggested` | Everything but suggestions: `tests/tibero` writes, reads and operates the app in its window against the real server, started by hand |
 
 ## Not available in Thoptera
 
