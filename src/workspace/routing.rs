@@ -36,7 +36,7 @@ use crate::tasks::{DbRuntime, TaskKind, TaskStatus};
 use crate::theme::ThemePreference;
 
 use super::fixtures::empty_query_result;
-use super::routing_multi_model::{CapabilityWorkbench, workbench_kind_for_db};
+use super::routing_multi_model::{CapabilityWorkbench, unsaved_value, workbench_kind_for_db};
 use super::{DocumentTab, RightDockMode, ThopteraWorkspace, WorkspaceSurface, in_own_window, succeeded};
 use crate::features::schema::unread_parts;
 
@@ -310,6 +310,7 @@ impl ThopteraWorkspace {
                 let collection = doc.selected_collection.as_deref().unwrap_or_default();
                 doc.has_unsaved_edit(cx).then(|| format!("{collection}: a changed document"))
             }
+            DocumentTab::Redis(redis) => unsaved_value(redis, cx),
             _ => None,
         }
     }
@@ -1056,7 +1057,7 @@ impl ThopteraWorkspace {
             PageTarget::Page(page) => page,
             PageTarget::Last => return self.go_to_last_grid_page(grid, window, cx),
         };
-        grid.update(cx, |g, _| g.page = page);
+        grid.update(cx, |g, cx| g.enter_page(page, cx));
         self.reload_grid(grid, window, cx);
     }
 
@@ -1088,7 +1089,7 @@ impl ThopteraWorkspace {
             let _ = in_own_window(&this, cx, |ws, window, cx| match res {
                 Ok(rows) => {
                     ws.tracker.finish(&task_id, TaskStatus::Completed, None);
-                    grid.update(cx, |g, _| g.page = (rows as usize).saturating_sub(1) / page_size.max(1));
+                    grid.update(cx, |g, cx| g.enter_page((rows as usize).saturating_sub(1) / page_size.max(1), cx));
                     ws.reload_grid(&grid, window, cx);
                 }
                 Err(error) => {
@@ -1978,6 +1979,10 @@ impl ThopteraWorkspace {
         cx: &mut Context<Self>,
     ) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let was_loading = st_entity.update(cx, |s, cx| {
+            cx.notify();
+            std::mem::replace(&mut s.loading, true)
+        });
         let st = st_entity.read(cx);
         let conn_id = st.connection_id.clone();
         let db = st.database.clone();
@@ -1988,11 +1993,16 @@ impl ThopteraWorkspace {
         let st_c = st_entity.clone();
         cx.spawn_in(window, async move |_, cx| {
             let loaded = succeeded(fut.await, "The table structure could not be loaded", cx);
-            if let Some(structure) = loaded {
-                let _ = cx.update(|window, cx| {
-                    st_c.update(cx, |s, cx| s.load_metadata(structure, window, cx));
+            let _ = cx.update(|window, cx| {
+                st_c.update(cx, |s, cx| match loaded {
+                    Some(structure) => s.load_metadata(structure, window, cx),
+                    // What was read before can still be worked with.
+                    None => {
+                        s.loading = was_loading;
+                        cx.notify();
+                    }
                 });
-            }
+            });
         })
         .detach();
     }

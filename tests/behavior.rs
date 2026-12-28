@@ -20,6 +20,8 @@ mod files;
 mod keyboard;
 #[path = "behavior/live.rs"]
 mod live;
+#[path = "behavior/long.rs"]
+mod long;
 #[path = "support/mongodb.rs"]
 mod mongodb;
 #[path = "support/mysql.rs"]
@@ -48,6 +50,8 @@ mod tables;
 mod tibero;
 #[path = "behavior/tools.rs"]
 mod tools;
+#[path = "behavior/upkeep.rs"]
+mod upkeep;
 #[path = "behavior/workspace.rs"]
 mod workspace;
 
@@ -75,12 +79,14 @@ fn scenarios() -> Vec<Scenario> {
         files::SCENARIOS,
         keyboard::SCENARIOS,
         live::SCENARIOS,
+        long::SCENARIOS,
         queries::SCENARIOS,
         rentals::SCENARIOS,
         servers::SCENARIOS,
         sessions::SCENARIOS,
         tables::SCENARIOS,
         tools::SCENARIOS,
+        upkeep::SCENARIOS,
         workspace::SCENARIOS,
         register::SCENARIOS,
     ]
@@ -161,6 +167,19 @@ fn run(scenario: &Scenario, reports: &Path) -> bool {
     });
     if SEEDED.get() {
         report["seed"] = seed().into();
+    }
+    let measured = TRACE.with_borrow_mut(|trace| std::mem::take(&mut trace.measured));
+    for (what, mut values) in measured {
+        // What grows is told in its order, what is repeated by its spread.
+        let told = if values.len() <= 12 {
+            values.clone()
+        } else {
+            values.sort_by(f64::total_cmp);
+            [0.5, 0.95, 1.].map(|part| values[((values.len() - 1) as f64 * part) as usize]).to_vec()
+        };
+        let told: Vec<f64> = told.iter().map(|value| (value * 10.).round() / 10.).collect();
+        println!("{what}: {told:?}{}", if values.len() <= 12 { "" } else { " (median, 95 %, most)" });
+        report["measured"][what] = serde_json::json!({ "count": values.len(), "values": told });
     }
     if let Some(failure) = failure.as_ref().filter(|_| !private) {
         TRACE.with_borrow_mut(|trace| {

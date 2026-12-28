@@ -134,6 +134,20 @@ The durable state of the takeover. Update it when something is finished, decided
 | The split view could show the same document twice | Useless view |
 | "Run" had no role or name for the system | Not usable with a screen reader or automation |
 | The packaging script for macOS dropped what `hdiutil` said | A failure without a message |
+| A transfer from PostgreSQL to MySQL and MariaDB wrote binary values as text, cut microseconds and decimals, and refused tables with ordinary defaults (DBX, `f1e30b7d9`) | Changed values, or no transfer |
+| A transfer named the rows of its last table as the rows of all | False report |
+| Redis: a command given right after choosing another key went to the key before, while the server was still answering | Another key renamed or deleted |
+| Redis: a second save of the same key was refused as somebody else's change | Lost work |
+| Redis: an edited value was dropped without a question by choosing another key or closing the tab | Lost work |
+| Redis: the open key was kept when the database changed | A command could reach a key of the same name in the other database |
+| Redis: scores of sorted sets, a time that is no number, long values shown in part, and keys that somebody deleted were saved wrongly or brought back | Changed or returned data |
+| The designer dropped a field that was added while the table was still being read, and its refresh dropped unsaved changes without a question | Lost work |
+| A new page of a table kept the scroll position of the one before | The reader began in the middle |
+| A new query ignored the database chosen in the tree; "New Query on Table" named the wrong database, left out quotes and used `LIMIT` everywhere | A statement in the wrong place, or one that cannot run |
+| Restored tables stayed empty after connecting; a click on the open connection folded its tree; Refresh never showed new databases | Nothing to be seen, or old names |
+| MongoDB listed no databases and showed one that does not exist; databases and collections in the tree did not open | Not usable from the tree |
+| A dialog for files that fails said nothing; the export of a documentation replaced files without a question | Hidden failure, lost files |
+| Errors of scripts gave advice about functions of DBX that Thoptera does not have | Misleading |
 
 ## Evidence
 
@@ -385,13 +399,27 @@ Decisions:
 - On macOS no native journey runs (blocked): a person has to allow it for each computer.
 - nextest runs the behaviour scenarios only. For the unit tests it was not faster (5.2 s against 5.0 s).
 
+Later, 2026-12-29:
+
+| Check | Result |
+|---|---|
+| Behaviour scenarios | Automatically tested on macOS ARM64: 107 of 107 in 36 s, on SQLite, PostgreSQL, MariaDB and Redis. Among them five working days and four sessions of 100 steps in an unplanned order that are compared with a model |
+| The same with MySQL 8.4 and MongoDB 8.0 in containers | 5 of 5 in 20 s, with the engine before `f1e30b7d9` |
+| `--profile long` | 4 of 4. Measured values in [`performance.md`](performance.md) |
+| Unit tests; pictures | 118 of 118; 136 of 136 |
+| Transfer, in the fork | 683 of 683. The whole `dbx-core`: 4,896 passed; one test of the backup queue failed once (known, see above) and passes alone |
+| Completion for Tibero | Live verified, read-only: the schemas and the tables of the login are suggested, in 4.3 s with connecting |
+| Tree, Objects list and grid with the keyboard; notices beside Commit and Discard | Automatically tested |
+
+- `timestamptz` of PostgreSQL becomes `DATETIME` in MySQL and MariaDB with the clock time of the session. The zone is lost: the target has no type for it.
+- What runs for whom, on which engine, stands under "Working days" and "Engines" in [`feature-parity.md`](feature-parity.md).
+
 Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts without a runner. Times and cache sizes are in [`packaging.md`](packaging.md).
 
 ## Not verified
 
-- **Behaviour:** what no scenario covers is listed for each feature in [`feature-parity.md`](feature-parity.md). The largest gaps: the dialogs of the system for files, MongoDB, servers other than PostgreSQL, SQLite and Redis, and an answer of a live AI provider.
-- **Keyboard:** the tree and the Objects list cannot be operated with the arrow keys and Enter.
-
+- **Behaviour:** what no scenario covers is listed for each feature in [`feature-parity.md`](feature-parity.md). The largest gaps: choosing in the dialogs of the system for files, SQL Server, Oracle and the other engines without a server, native journeys on macOS, and an answer of a live AI provider.
+- **Memory:** every list of suggestions that opened leaves about 50 KB, a defect of gpui-component 0.13.0. See [`performance.md`](performance.md).
 - **Tibero:** TLS against a real server; databases that are not UTF-8; Tibero 6; transfers with Oracle; the client from Windows and from Intel Macs; writing from Linux.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
 - **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
@@ -421,7 +449,7 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. 0.1.5: arrow keys and Enter in the tree and the Objects list; messages that lie over Commit and Discard for a few seconds; completion on a real Tibero. Then the release notes and the candidate, when the owner asks for it.
+1. 0.1.5: release notes and the candidate, when the owner asks for it.
 2. Watch the first reports about 0.1.4. With the next two candidates, measure the reuse of dependencies.
 3. Tibero from Windows.
 4. Operate in the window what is listed above as tested without it.

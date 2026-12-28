@@ -269,7 +269,7 @@ fn filter_and_follow(folder: &Path) {
 
 /// Where the tree ends, and the builder's list of tables.
 pub const TREE: f32 = 248.;
-const TABLES: f32 = 449.;
+pub const TABLES: f32 = 449.;
 
 /// Joins two tables in the query builder, and runs what it wrote.
 fn build_query(folder: &Path) {

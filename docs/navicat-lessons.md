@@ -18,8 +18,8 @@ The recurring kinds of defects, and where Thoptera stands. Status words are thos
 | Names with quotes, dots or underscores break filters and drops | Automatically tested for drops, accounts and grid SQL. Not tested for explorer filters | |
 | Scheduled backups silently stop | Fixed: see the ledger. The Backup page now says why backups cannot run | `phase3_structure_diff_compare_history_and_completion` |
 | Backups omit triggers or foreign keys | DBX's exporter is used. A MariaDB dump with a view, a trigger and a foreign key is restored under another name in the integration test | |
-| Focus is lost; Escape or Shift+Tab does the wrong thing | New query tabs and dialogs take focus; Escape is scoped to the cell. No systematic keyboard audit | |
-| Memory grows with large results | Results and pages are limited. No long-running soak test | [`performance.md`](performance.md) |
+| Focus is lost; Escape or Shift+Tab does the wrong thing | New query tabs and dialogs take focus; Escape is scoped to the cell. Tree, objects and grid are operated with the keyboard only in a scenario | `keyboard::` |
+| Memory grows with large results | Results and pages are limited. Sessions of 1,500 steps and a table of a million rows are measured | [`performance.md`](performance.md) |
 
 ## Reference values measured in Navicat Premium 18 on macOS
 
@@ -48,3 +48,18 @@ No object or connection name was recorded, and no setting was changed.
 | After `alias.` | The columns of that table, with their types | Same |
 | After `schema.` | The objects of that schema | Same |
 | In `WHERE` | Columns, then keywords, then functions with their parameters | Same |
+
+## Daily work
+
+What people do all day in a database client, from the live Navicat app, its [manual](https://www.navicat.com/en/support/online-manual), and DBeaver's pages on the [data editor](https://github.com/dbeaver/dbeaver/wiki/Data-Editor) and its [shortcuts](https://github.com/dbeaver/dbeaver/wiki/Shortcuts). Neither publishes how often something is done, so the order below follows what is lost when it goes wrong, not a statistic.
+
+| Work | What both make sure of | Thoptera |
+|---|---|---|
+| Look at a table, narrow it down, follow a key | Filter by the value under the pointer; go to the referenced row; nothing is written | `day::an_analyst_follows_a_question` |
+| Write, run and correct SQL | The statement under the cursor runs; a failure names its place; the text before a format comes back | `day::a_developer_writes_and_corrects_sql` |
+| Correct rows | Enter edits, Escape gives up the cell, a save applies all, a second command discards all; `NULL` and empty text are different commands | `day::a_price_list_is_brought_up_to_date`, `keyboard::from_the_connection_to_a_saved_cell` |
+| Work on test and production at once | Each document names its connection and database | `day::two_environments_stay_apart` |
+| Go on after an interruption | Text and documents are there again; nothing is run by itself | `day::work_is_interrupted_and_goes_on` |
+| Many documents for hours | Tabs open, close and come back in any order | `session::any_order_1` to `4`, `long::hours_in_one_window` |
+
+Both also have commands that Thoptera lacks: duplicating a row, undoing one step in the grid, jumping to the next statement, and turning lines into comments. Nobody asked for them yet.

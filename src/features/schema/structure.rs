@@ -562,40 +562,45 @@ pub fn render_table_structure_view(
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .child(disabled_dim(
-                    st.read_only,
-                    div()
-                        .id("struct-add-col")
-                        .when(!st.read_only, |d| d.cursor_pointer().hover(|s| s.bg(pal.hover_bg.hsla())))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .rounded(px(4.0))
-                        .when(!st.read_only, |d| {
-                            d.on_click({
-                                let st_entity = st_entity.clone();
-                                move |_, window, cx| {
-                                    st_entity.update(cx, |s, cx| match s.active_subtab {
-                                        1 => s.add_index(window, cx),
-                                        2 => s.add_foreign_key(window, cx),
-                                        3 if supports_new_triggers(s.db_type) => s.add_trigger(window, cx),
-                                        4 if supports_check_constraint_changes(s.db_type) => s.add_check(window, cx),
-                                        _ => s.add_column(window, cx),
-                                    });
-                                }
+                // What is added before the table is read would be gone when it arrives.
+                .children((!st.loading).then(|| {
+                    disabled_dim(
+                        st.read_only,
+                        div()
+                            .id("struct-add-col")
+                            .when(!st.read_only, |d| d.cursor_pointer().hover(|s| s.bg(pal.hover_bg.hsla())))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(px(4.0))
+                            .when(!st.read_only, |d| {
+                                d.on_click({
+                                    let st_entity = st_entity.clone();
+                                    move |_, window, cx| {
+                                        st_entity.update(cx, |s, cx| match s.active_subtab {
+                                            1 => s.add_index(window, cx),
+                                            2 => s.add_foreign_key(window, cx),
+                                            3 if supports_new_triggers(s.db_type) => s.add_trigger(window, cx),
+                                            4 if supports_check_constraint_changes(s.db_type) => {
+                                                s.add_check(window, cx)
+                                            }
+                                            _ => s.add_column(window, cx),
+                                        });
+                                    }
+                                })
                             })
-                        })
-                        .child(NavIcon::new(NavIconKind::AddRow).size(13.0).dimmed(st.read_only))
-                        .child(Text::caption(match st.active_subtab {
-                            1 => "Add Index",
-                            2 => "Add Foreign Key",
-                            3 if supports_new_triggers(st.db_type) => "Add Trigger",
-                            4 if supports_check_constraint_changes(st.db_type) => "Add Check",
-                            _ => "Add Field",
-                        })),
-                ))
+                            .child(NavIcon::new(NavIconKind::AddRow).size(13.0).dimmed(st.read_only))
+                            .child(Text::caption(match st.active_subtab {
+                                1 => "Add Index",
+                                2 => "Add Foreign Key",
+                                3 if supports_new_triggers(st.db_type) => "Add Trigger",
+                                4 if supports_check_constraint_changes(st.db_type) => "Add Check",
+                                _ => "Add Field",
+                            })),
+                    )
+                }))
                 .child(Button::new("struct-preview", "SQL Preview").ghost().small().on_click({
                     let st_entity = st_entity.clone();
                     move |_, window, cx| {
@@ -610,23 +615,16 @@ pub fn render_table_structure_view(
                     Button::new("struct-apply", format!("Save ({pending_count})"))
                         .primary()
                         .small()
-                        .disabled(st.read_only || pending_count == 0)
+                        .disabled(st.read_only || st.loading || pending_count == 0)
                         .on_click(move |_, window, cx| {
                             on_apply(pending_stmts.clone(), window, cx);
                         }),
                 )
                 .child(
-                    div()
-                        .id("struct-refresh")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(24.0))
-                        .rounded(px(4.0))
-                        .hover(|s| s.bg(pal.hover_bg.hsla()))
-                        .on_click(move |_, window, cx| on_refresh(window, cx))
-                        .child(NavIcon::new(NavIconKind::Refresh).size(13.0)),
+                    IconButton::new("struct-refresh", IconName::RefreshCw, "Refresh Structure")
+                        .small()
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, window, cx| on_refresh(window, cx)),
                 ),
         );
 
@@ -652,7 +650,7 @@ pub fn render_table_structure_view(
                     .child(heading("Default", 130.0))
                     .child(Text::caption("Key and Not Null")),
             );
-            let ro = st.read_only;
+            let ro = st.read_only || st.loading;
             let (can_reorder, last) = (st.can_reorder(), st.columns.len().saturating_sub(1));
             for (ix, row) in st.columns.iter().enumerate() {
                 let is_drop = row.col.marked_for_drop;

@@ -20,8 +20,18 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 - Which features have scenarios, and what is not covered, stands under "Behaviour scenarios" in [`feature-parity.md`](feature-parity.md). A scenario checks that table, so a new one has to be entered there.
 - Each scenario writes `target/behavior/NAME/report.json`: scenario, feature, result, duration, and after a failure the failed action, expected and actual state, all events and the seed. On macOS a failure also leaves `failure.png`.
 - Scenarios that choose at random use seed 1. `THOPTERA_SEED=N` chooses another one, and repeats a reported one.
+- `session::any_order_…` works for 100 steps in an order nobody planned, with two databases. A model says after each step what the tabs, texts, results and both files must hold. When that breaks, the session is run again with fewer steps, and the report names the shortest that still fails: `THOPTERA_STEPS="new0 write3 run0"` repeats it. `THOPTERA_SESSION_STEPS=300` makes them longer.
+- The dialogs of the system for files are answered by the test, which gives a path or cancels. Choosing in the dialog itself is not tested.
 - Run some by name: `cargo nextest run --test behavior completion::`.
 - To add one: write the function in the file of its area, with the helpers of `tests/support/screen.rs`, and enter it in that file's list.
+
+| Profile | What it runs | Needs |
+|---|---|---|
+| default | All but the ones below | PostgreSQL, Redis and MariaDB binaries. `THOPTERA_TEST_MYSQL_BIN` names the folder of `mariadbd` |
+| `--profile files` | What needs only a SQLite file. The CI runs it on macOS and Windows | |
+| `--profile containers` | MySQL 8.4 and MongoDB 8.0. The CI runs it on Linux | Docker |
+| `--profile long` | A million rows, a long result, 1,500 steps in one window. It prints how long things took and how memory grew: [`performance.md`](performance.md) | Some minutes |
+| `--profile live` | Suggestions on a real Tibero server, read-only. It prints counts, never names | `DBX_TIBERO_ENV_FILE` |
 
 nextest is used for these because each scenario gets its own process and they run at the same time. For the unit tests it gains nothing. Install it with `cargo install cargo-nextest --locked`; the CI uses 0.9.144.
 

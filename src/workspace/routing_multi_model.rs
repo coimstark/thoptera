@@ -179,9 +179,23 @@ impl ThopteraWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if rd.read(cx).selected_db != db
+            && let Some(loss) = unsaved_value(rd, cx)
+        {
+            let (this, rd) = (cx.entity().downgrade(), rd.clone());
+            confirm(window, cx, LOSE_VALUE, loss, "Discard and Open", true, move |window, cx| {
+                rd.update(cx, |s, cx| s.set_selected_value(None, window, cx));
+                let _ = this.update(cx, |ws, cx| ws.reload_redis_tab(&rd, db, pattern.clone(), window, cx));
+            });
+            return;
+        }
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
         let conn_id = rd.read(cx).connection_id.clone();
         rd.update(cx, |s, cx| {
+            // The key that was open belongs to the other database.
+            if s.selected_db != db {
+                s.set_selected_value(None, window, cx);
+            }
             s.selected_db = db;
             s.pattern = pattern.clone();
             s.loading = true;
@@ -299,25 +313,14 @@ impl ThopteraWorkspace {
             on_select_key: Rc::new({
                 let rd = rd.clone();
                 move |db, key, window, cx| {
-                    let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-                    let conn_id = rd.read(cx).connection_id.clone();
-                    let rt = cx.global::<DbRuntime>();
-                    let fut = rt.run(CancellationToken::new(), move |_| redis_get(state, conn_id, db, key));
-                    let rd_u = rd.clone();
-                    window
-                        .spawn(cx, async move |cx| {
-                            let res = fut.await;
-                            let _ = cx.update(|window, cx| {
-                                rd_u.update(cx, |s, cx| match res {
-                                    Ok(val) => s.set_selected_value(Some(val), window, cx),
-                                    Err(err) => {
-                                        s.error = Some(err);
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        })
-                        .detach();
+                    let open = {
+                        let (rd, key) = (rd.clone(), key.clone());
+                        move |window: &mut Window, cx: &mut App| open_redis_key(&rd, db, key.clone(), window, cx)
+                    };
+                    match unsaved_value(&rd, cx) {
+                        Some(loss) => confirm(window, cx, LOSE_VALUE, loss, "Discard and Open", true, open),
+                        None => open(window, cx),
+                    }
                 }
             }),
             on_save_string: Rc::new({
@@ -337,13 +340,16 @@ impl ThopteraWorkspace {
                                 let Ok(state) = cx.global::<AppServices>().app_state() else { return };
                                 let conn_id = rd_c.read(cx).connection_id.clone();
                                 let pat = rd_c.read(cx).pattern.clone();
+                                let (saved, text) = (key.clone(), val.clone());
                                 let key_s = key.clone();
                                 let val_s = val.clone();
                                 let read = read.clone();
                                 let rt = cx.global::<DbRuntime>();
                                 let fut = rt.run(CancellationToken::new(), move |_| async move {
                                     redis_unchanged(state.clone(), conn_id.clone(), db, key_s.clone(), read).await?;
-                                    redis_set_string(state, conn_id, db, key_s, val_s, None).await
+                                    redis_set_string(state.clone(), conn_id.clone(), db, key_s.clone(), val_s, None)
+                                        .await?;
+                                    Ok::<_, String>(redis_get(state, conn_id, db, key_s).await.ok())
                                 });
                                 let this_in = this_c.clone();
                                 let rd_in = rd_c.clone();
@@ -351,7 +357,13 @@ impl ThopteraWorkspace {
                                     .spawn(cx, async move |cx| {
                                         let res = fut.await;
                                         let _ = cx.update(|window, cx| match res {
-                                            Ok(()) => {
+                                            Ok(value) => {
+                                                rd_in.update(cx, |s, cx| match value {
+                                                    _ if !s.shows(db, &saved) => {}
+                                                    Some(value) => s.keep_saved_value(value, text, cx),
+                                                    // Saved, and gone since or not readable.
+                                                    None => s.set_selected_value(None, window, cx),
+                                                });
                                                 toast(window, cx, Status::Success, "Redis key saved", None);
                                                 let _ = this_in.update(cx, |ws, cx| {
                                                     ws.reload_redis_tab(&rd_in, db, pat, window, cx)
@@ -385,13 +397,16 @@ impl ThopteraWorkspace {
                                 let Ok(state) = cx.global::<AppServices>().app_state() else { return };
                                 let conn_id = rd_c.read(cx).connection_id.clone();
                                 let pat = rd_c.read(cx).pattern.clone();
+                                let (saved, text) = (key.clone(), val.clone());
                                 let key_s = key.clone();
                                 let val_s = val.clone();
                                 let read = read.clone();
                                 let rt = cx.global::<DbRuntime>();
                                 let fut = rt.run(CancellationToken::new(), move |_| async move {
                                     redis_unchanged(state.clone(), conn_id.clone(), db, key_s.clone(), read).await?;
-                                    redis_json_set(state, conn_id, db, key_s, val_s, None).await
+                                    redis_json_set(state.clone(), conn_id.clone(), db, key_s.clone(), val_s, None)
+                                        .await?;
+                                    Ok::<_, String>(redis_get(state, conn_id, db, key_s).await.ok())
                                 });
                                 let this_in = this_c.clone();
                                 let rd_in = rd_c.clone();
@@ -399,7 +414,13 @@ impl ThopteraWorkspace {
                                     .spawn(cx, async move |cx| {
                                         let res = fut.await;
                                         let _ = cx.update(|window, cx| match res {
-                                            Ok(()) => {
+                                            Ok(value) => {
+                                                rd_in.update(cx, |s, cx| match value {
+                                                    _ if !s.shows(db, &saved) => {}
+                                                    Some(value) => s.keep_saved_value(value, text, cx),
+                                                    // Saved, and gone since or not readable.
+                                                    None => s.set_selected_value(None, window, cx),
+                                                });
                                                 toast(window, cx, Status::Success, "Redis JSON updated", None);
                                                 let _ = this_in.update(cx, |ws, cx| {
                                                     ws.reload_redis_tab(&rd_in, db, pat, window, cx)
@@ -443,7 +464,8 @@ impl ThopteraWorkspace {
                                         let _ = cx.update(|window, cx| match res {
                                             Ok(()) => {
                                                 rd_u.update(cx, |s, cx| {
-                                                    if let Some(v) = s.selected_value.as_mut() {
+                                                    let open = s.selected_value.as_mut();
+                                                    if let Some(v) = open.filter(|v| v.key_raw == key_ref) {
                                                         v.ttl = ttl;
                                                     }
                                                     if let Some(k) = s.keys.iter_mut().find(|k| k.key_raw == key_ref) {
@@ -481,6 +503,7 @@ impl ThopteraWorkspace {
                                 let conn_id = rd_c.read(cx).connection_id.clone();
                                 let pat = rd_c.read(cx).pattern.clone();
                                 let k1 = key.clone();
+                                let old = key.clone();
                                 let k2 = new_key.clone();
                                 let rt = cx.global::<DbRuntime>();
                                 let fut = rt.run(CancellationToken::new(), move |_| async move {
@@ -495,7 +518,11 @@ impl ThopteraWorkspace {
                                         let res = fut.await;
                                         let _ = cx.update(|window, cx| match res {
                                             Ok(value) => {
-                                                rd_in.update(cx, |s, cx| s.set_selected_value(value, window, cx));
+                                                rd_in.update(cx, |s, cx| {
+                                                    if s.shows(db, &old) {
+                                                        s.set_selected_value(value, window, cx);
+                                                    }
+                                                });
                                                 toast(window, cx, Status::Success, "Key renamed", None);
                                                 let _ = this_in.update(cx, |ws, cx| {
                                                     ws.reload_redis_tab(&rd_in, db, pat, window, cx)
@@ -529,6 +556,7 @@ impl ThopteraWorkspace {
                                 let conn_id = rd_c.read(cx).connection_id.clone();
                                 let pat = rd_c.read(cx).pattern.clone();
                                 let key_s = key.clone();
+                                let gone = key.clone();
                                 let rt = cx.global::<DbRuntime>();
                                 let fut = rt.run(CancellationToken::new(), move |_| {
                                     redis_delete_key(state, conn_id, db, key_s)
@@ -541,7 +569,11 @@ impl ThopteraWorkspace {
                                         let _ = cx.update(|window, cx| match res {
                                             Ok(()) => {
                                                 toast(window, cx, Status::Success, "Redis key deleted", None);
-                                                rd_in.update(cx, |s, cx| s.set_selected_value(None, window, cx));
+                                                rd_in.update(cx, |s, cx| {
+                                                    if s.shows(db, &gone) {
+                                                        s.set_selected_value(None, window, cx);
+                                                    }
+                                                });
                                                 let _ = this_in.update(cx, |ws, cx| {
                                                     ws.reload_redis_tab(&rd_in, db, pat, window, cx)
                                                 });
@@ -1563,6 +1595,39 @@ impl ThopteraWorkspace {
     }
 }
 
+const LOSE_VALUE: &str = "Lose the changed value?";
+
+pub(super) fn unsaved_value(rd: &Entity<RedisWorkbenchState>, cx: &App) -> Option<String> {
+    let rd = rd.read(cx);
+    let key = rd.selected_value.as_ref().map(|value| value.key_display.clone()).unwrap_or_default();
+    rd.has_unsaved_value(cx).then(|| format!("{key}: a changed value that is not saved"))
+}
+
+fn open_redis_key(rd: &Entity<RedisWorkbenchState>, db: u32, key: String, window: &mut Window, cx: &mut App) {
+    let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+    let conn_id = rd.read(cx).connection_id.clone();
+    rd.update(cx, |s, cx| s.choose_key(key.clone(), cx));
+    let rt = cx.global::<DbRuntime>();
+    let read = key.clone();
+    let fut = rt.run(CancellationToken::new(), move |_| redis_get(state, conn_id, db, read));
+    let rd_u = rd.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let res = fut.await;
+            let _ = cx.update(|window, cx| {
+                rd_u.update(cx, |s, cx| match res {
+                    _ if !s.shows(db, &key) => {}
+                    Ok(val) => s.set_selected_value(Some(val), window, cx),
+                    Err(err) => {
+                        (s.selected_key, s.error) = (None, Some(err));
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+}
+
 fn redis_reload_after_mutation<F>(
     rd: &Entity<RedisWorkbenchState>,
     db: u32,
@@ -1581,9 +1646,10 @@ fn redis_reload_after_mutation<F>(
     let cid = rd.read(cx).connection_id.clone();
     let rt = cx.global::<DbRuntime>();
     let fut_op = make_fut(state.clone(), cid.clone());
+    let read = key.clone();
     let fut = rt.run(CancellationToken::new(), move |_| async move {
         fut_op.await?;
-        redis_get(state, cid, db, key).await
+        redis_get(state, cid, db, read).await
     });
     let rd_u = rd.clone();
     window
@@ -1591,7 +1657,11 @@ fn redis_reload_after_mutation<F>(
             let res = fut.await;
             let _ = cx.update(|window, cx| match res {
                 Ok(val) => {
-                    rd_u.update(cx, |s, cx| s.set_selected_value(Some(val), window, cx));
+                    rd_u.update(cx, |s, cx| {
+                        if s.shows(db, &key) {
+                            s.set_selected_value(Some(val), window, cx);
+                        }
+                    });
                     toast(window, cx, Status::Success, "Redis collection updated", None);
                 }
                 Err(err) => toast(window, cx, Status::Danger, "Redis mutation failed", Some(err.into())),

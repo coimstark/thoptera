@@ -7,6 +7,7 @@
 #![allow(dead_code)] // Two test programs use this file, each a part of it.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,6 +39,8 @@ pub struct Trace {
     pub actual: Option<String>,
     /// The picture of a failure.
     pub picture: Option<PathBuf>,
+    /// How long things took, in milliseconds, and how much memory was in use, in megabytes.
+    pub measured: BTreeMap<String, Vec<f64>>,
 }
 
 thread_local! {
@@ -46,6 +49,28 @@ thread_local! {
 
 pub fn note(event: impl Into<String>) {
     TRACE.with_borrow_mut(|trace| trace.events.push(event.into()));
+}
+
+pub fn measure(what: &str, value: f64) {
+    TRACE.with_borrow_mut(|trace| trace.measured.entry(what.into()).or_default().push(value));
+}
+
+/// How long `act` takes until it is done and drawn.
+pub fn timed<T>(what: &str, act: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let done = act();
+    measure(&format!("{what}, ms"), start.elapsed().as_secs_f64() * 1000.);
+    done
+}
+
+/// The memory of this process that is in use, as the system counts it.
+pub fn measure_memory(what: &str) {
+    if cfg!(unix) {
+        let process = std::process::id().to_string();
+        let output = std::process::Command::new("ps").args(["-o", "rss=", "-p", &process]).output().expect("ps");
+        let kilobytes: f64 = String::from_utf8_lossy(&output.stdout).trim().parse().expect("a number");
+        measure(&format!("{what}, MB"), kilobytes / 1024.);
+    }
 }
 
 /// `assert_eq!` that puts both sides into the report.

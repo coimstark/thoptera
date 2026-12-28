@@ -1567,6 +1567,12 @@ impl DataGridViewState {
         self.inspect(0, 0, window, cx);
     }
 
+    /// The page to load next. It is read from its first row, wherever the one before was left.
+    pub fn enter_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.page = page;
+        self.table_state.update(cx, |table, cx| table.scroll_to_row(0, cx));
+    }
+
     pub fn show_page_number(&self, window: &mut Window, cx: &mut Context<Self>) {
         let text = (self.page + 1).to_string();
         self.page_input.update(cx, |input, cx| input.set_value(text, window, cx));

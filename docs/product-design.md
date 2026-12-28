@@ -44,3 +44,14 @@ Thoptera keeps the Navicat Main Window toolbar pinned and opens `Connection Mana
 | `⌘J` / `Ctrl+J` | Toggle Docked AI Assistant |
 | `⇧⌘L` / `Ctrl+Shift+L` | Format SQL Document |
 | `⌘,` / `Ctrl+,` | Open Settings |
+
+## Rules found by working with it
+
+- One click chooses, a double-click opens. A click never folds the connection that is open.
+- A new query belongs to the database and schema chosen in the tree.
+- Refresh reads databases and schemas again too, and shows what others created.
+- What is on the screen belongs to what is chosen. While another key, page or table is read, the one before is gone, so that no command reaches it. An answer that comes late is thrown away.
+- Text or changes that are not saved are never dropped without a question: closing, quitting, refreshing a structure, or choosing another key.
+- A value of Redis is saved only if it is still what was read. What another program changed is reported and not replaced.
+- A new page of a table begins at its first row.
+- A saved query has one name and one text. A name that exists is refused, whatever its capital letters.

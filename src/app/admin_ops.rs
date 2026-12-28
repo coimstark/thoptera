@@ -397,12 +397,19 @@ pub async fn run_database_transfer(
     // The last report only counts the tables that failed. The reason comes with the table's own report.
     let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
     let collected = reasons.clone();
+    // Every report counts the rows of its own table only, the last one too. Grants and the like are
+    // reported after the tables and are not rows.
+    let rows = Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let counted = rows.clone();
     let on_progress = move |progress: TransferProgress| {
+        if progress.table_index < total {
+            counted.lock().unwrap().insert(progress.table_index, progress.rows_transferred);
+        }
         if let (TransferStatus::Error, false, Some(reason)) = (&progress.status, progress.terminal, &progress.error) {
             collected.lock().unwrap().push(format!("{}: {reason}", progress.table));
         }
     };
-    let prog = Box::pin(run_transfer(
+    let mut prog = Box::pin(run_transfer(
         state,
         req,
         src_type,
@@ -414,6 +421,7 @@ pub async fn run_database_transfer(
         on_progress,
     ))
     .await;
+    prog.rows_transferred = rows.lock().unwrap().values().sum();
     match (&prog.status, &prog.error) {
         (TransferStatus::Done, None) => Ok(prog),
         (TransferStatus::Cancelled, _) => Err(format!("Cancelled after {} rows.", prog.rows_transferred)),

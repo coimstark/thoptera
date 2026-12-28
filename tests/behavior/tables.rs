@@ -116,6 +116,10 @@ fn design(folder: &Path) {
     app.click("Add Field");
     app.click_control(Role::Tab, "SQL Preview");
     app.until("the statement", |app| app.sql().contains("ADD COLUMN").then_some(()));
+    app.click_control(Role::Button, "Refresh Structure");
+    app.wait_for("customers: changes that are not saved");
+    app.click("Cancel");
+    app.settle();
     app.click("Save (1)");
     let columns = "select count(*) from pragma_table_info('customers')";
     shop.wait_for(columns, "5");

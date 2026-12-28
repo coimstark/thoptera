@@ -54,6 +54,22 @@ fn value(_: &Path) {
     expect("before it is saved", server.ask(&["get", "visitors"]), "41");
     app.click("Save Value");
     server.wait_for(&["get", "visitors"], "42 ☂");
+    app.wait_for_message("Redis key saved");
+    // What the app itself wrote is not somebody else's change.
+    app.wait_for_no_messages();
+    app.click_control(Role::MultilineTextInput, "");
+    app.replace_text("43 ☂");
+    app.click("Save Value");
+    server.wait_for(&["get", "visitors"], "43 ☂");
+    app.wait_for_message("Redis key saved");
+    app.click_control(Role::MultilineTextInput, "");
+    app.replace_text("not yet");
+    app.click("tent");
+    app.wait_for("visitors: a changed value that is not saved");
+    app.click("Cancel");
+    app.settle();
+    expect("the text in work", app.sql(), "not yet");
+    app.replace_text("43 ☂"); // As it was, so nothing is lost.
     app.click_control(Role::TextInput, "TTL sec (-1 persist)");
     app.replace_text("600");
     app.click("Set TTL");
@@ -157,6 +173,7 @@ fn others(_: &Path) {
     server.ask(&["eval", "return redis.call('set', 'long', string.rep('a', 70000))", "0"]);
     app.press("main-r");
     app.click("long");
+    app.click("Discard and Open");
     app.wait_for_part("It cannot be saved from here");
     app.click("Save Value");
     app.settle();
@@ -182,6 +199,8 @@ fn key(_: &Path) {
     }
     server.wait_for(&["get", "guest123"], "7");
     expect("a key that was there", server.ask(&["get", "visitors"]), "41");
+    // The server takes its time. Until it answers there is nothing to do, least of all to the key before.
+    server.ask(&["client", "pause", "700"]);
     app.click("visitors");
     app.click_control(Role::Button, "Key actions");
     app.choose("Rename Key…");

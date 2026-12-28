@@ -35,6 +35,37 @@ Measured via `cargo test --release -p thoptera-desktop --test integration --offl
 | Filtered `DESC` query (`WHERE category = 'billing' LIMIT 50`) | **262.42 µs** |
 | Combined suite (`1M SQLite` + `PG 18.1` + `Redis` + `Multi-Schema Wide Correctness`) | **1.63 s** |
 
+## Working for hours, 2026-12-29
+
+`cargo nextest run --test behavior --profile long` on an Apple M4 Max with SQLite files. A development build that draws without a display: the numbers show what grows and what is slower than the rest, not the speed of the released app. Every time includes the simulated input, drawing, and waiting until the result is on the screen.
+
+| What | Median | 95 % | Most |
+|---|---:|---:|---:|
+| A table of 1,000,000 rows opens (1,000 rows a page) | 52 ms | | |
+| Its last page, which counts the rows | 97 ms | | |
+| Sorted by a column without an index | 192 ms | | |
+| Scrolling by ten rows | 21 ms | 22 ms | 22 ms |
+| 2,000 rows of a query over a million | 27 ms | | |
+| One letter typed above a result of 2,000 rows | 13 ms | 16 ms | 20 ms |
+| A table opens beside others | 46 ms | 55 ms | 57 ms |
+| A query tab opens, runs and closes | 237 ms | 252 ms | 258 ms |
+| In a session of 1,500 steps: writing | 16 ms | 140 ms | 148 ms |
+| running | 13 ms | 17 ms | 19 ms |
+| changing the tab | 33 ms | 42 ms | 53 ms |
+
+Memory of the process:
+
+| What | Megabytes |
+|---|---|
+| Empty, then with a page of 1,000 rows, then after sorting | 115, 120, 125 |
+| The same query of 2,000 rows five times | 152 before, then 156, 159, 159, 159, 159 |
+| A session of 1,500 steps, at every tenth | 112, 165, 169, 170, 170, 171, 171, 171, 171, 171 |
+| Four tables opened 40 times | 121 to 122 |
+| 240 empty query tabs opened and closed | Levels off at 157 |
+| 240 query tabs with typing | 219 and still growing |
+
+**What is not given back:** each time the list of suggestions opens, about 50 KB stay. The menu and its list hold each other in gpui-component 0.13.0; `heap` showed 1,200 of them after 1,200 openings. It is corrected in later versions ([pull request 4877](https://github.com/longbridge/gpui-kit/pull/4877)). PRISM UI 0.4 requires exactly 0.13.0, so the correction comes with a PRISM that uses a newer one.
+
 ## Key Architectural Choices
 
 1. **Bounded Streaming / Keyset-Friendly Pagination**: Data Grid (`features/data_grid/mod.rs`) and `fetch_table_page` request strictly `LIMIT <page_size> OFFSET <offset>` pages (`100`/`200`/`500`/`1000`), never materializing full multi-million-row tables in memory.

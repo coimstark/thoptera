@@ -67,6 +67,8 @@ pub struct RedisWorkbenchState {
     pub selected_key: Option<String>,
     pub selected_value: Option<RedisValue>,
     pub value_editor: Entity<EditorState>,
+    /// The text of the editor as it was read or saved last.
+    saved_text: String,
     pub value_is_json: bool,
     pub binary_preview: Option<(usize, String)>,
     pub ttl_input: Entity<InputState>,
@@ -133,6 +135,7 @@ impl RedisWorkbenchState {
             selected_key: None,
             selected_value: None,
             value_editor,
+            saved_text: String::new(),
             value_is_json: false,
             binary_preview: None,
             ttl_input,
@@ -155,6 +158,20 @@ impl RedisWorkbenchState {
             error: None,
             _subs: vec![s1],
         }
+    }
+
+    /// The key is chosen from here on, though its value is still being read. What the one before
+    /// showed is gone, so that nothing can be done to it by mistake.
+    pub fn choose_key(&mut self, key: String, cx: &mut Context<Self>) {
+        self.selected_key = Some(key);
+        self.selected_value = None;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Whether this is what the user looks at. An answer that comes later is for nobody.
+    pub fn shows(&self, db: u32, key: &str) -> bool {
+        self.selected_db == db && self.selected_key.as_deref() == Some(key)
     }
 
     /// Populates typed editors/controls cleanly when a key is loaded or updated in fixtures.
@@ -199,8 +216,25 @@ impl RedisWorkbenchState {
             self.value_editor = crate::theme::code_editor_no_fold("text", "", window, cx);
         }
 
+        self.saved_text = self.value_editor.read(cx).value().to_string();
         self.selected_value = val;
         cx.notify();
+    }
+
+    /// `text` arrived at the server, which now holds `value`. The editor and its cursor stay as they are.
+    pub fn keep_saved_value(&mut self, value: RedisValue, text: String, cx: &mut Context<Self>) {
+        self.selected_value = Some(value);
+        self.saved_text = text;
+        cx.notify();
+    }
+
+    /// Whether the editor holds something that the server does not. The layout of JSON is no change.
+    pub fn has_unsaved_value(&self, cx: &App) -> bool {
+        let text = self.value_editor.read(cx).value();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
+        self.selected_value.is_some()
+            && text.as_ref() != self.saved_text
+            && json(&text).is_none_or(|now| json(&self.saved_text) != Some(now))
     }
 }
 
@@ -429,7 +463,7 @@ pub fn render_redis_workbench(
         _ => render_slowlog_tab(&st.slowlog, cx),
     };
 
-    let can_del_key = !st.read_only && st.selected_key.is_some();
+    let can_del_key = !st.read_only && st.selected_value.is_some();
     let sel_key_del = st.selected_key.clone();
     let sel_disp_del = st.selected_value.as_ref().map(|v| v.key_display.clone()).unwrap_or_default();
     let rd_add_btn = rd.clone();
@@ -845,6 +879,7 @@ fn render_key_browser(
 
     let detail: AnyElement = match (&st.selected_key, &st.selected_value) {
         (Some(key), Some(val)) => render_redis_value_detail(rd, key, val, callbacks, mono, mono_size, cx),
+        (Some(_), None) => div().flex_1().h_full().into_any_element(),
         _ => div()
             .flex_1()
             .h_full()

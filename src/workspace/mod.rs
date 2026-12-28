@@ -932,7 +932,16 @@ impl ThopteraWorkspace {
                     on_refresh: Rc::new({
                         let this = this.clone();
                         move |window, cx| {
-                            let _ = this.update(cx, |ws, cx| ws.reload_structure_tab(&s_ref, window, cx));
+                            let (this, table) = (this.clone(), s_ref.clone());
+                            let reload = move |window: &mut Window, cx: &mut App| {
+                                let _ = this.update(cx, |ws, cx| ws.reload_structure_tab(&table, window, cx));
+                            };
+                            let st = s_ref.read(cx);
+                            if st.pending_statements.is_empty() {
+                                return reload(window, cx);
+                            }
+                            let loss = format!("{}: changes that are not saved", st.table);
+                            confirm(window, cx, "Read the table again?", loss, "Discard and Reload", true, reload);
                         }
                     }),
                     on_apply: Rc::new({

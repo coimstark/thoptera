@@ -11,7 +11,7 @@ A change to a driver, SQL generation, a transfer or anything else in the engine 
 
 ## Working on both
 
-Put this in your own Cargo configuration (`~/.cargo/config.toml` or a folder above both checkouts), never in this repository:
+Put this in your own Cargo configuration (`~/.cargo/config.toml` or a folder above both checkouts), never in this repository. To use it once, keep it in a file and pass `--config FILE` to `cargo`, and to `cargo nextest run` after `run`: what stands before `nextest` does not reach the build.
 
 ```toml
 [patch."https://github.com/coimstark/dbx"]

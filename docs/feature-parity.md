@@ -46,30 +46,30 @@ Journeys through the whole app with mouse and keyboard, without a display (`test
 | SSH, TLS, proxies |  | No journey. The transports are tested against real servers by `tests/integration.rs`, without the window |
 | Credential storage | `secrets::a_master_password_is_asked_after_a_restart` | Showing and copying a saved password |
 | Object tree | `keyboard::from_the_connection_to_a_saved_cell`<br>`objects::the_tree_is_searched`<br>`objects::what_others_changed_is_read_again`<br>`query::a_schema_decides_which_table_is_meant` | Dragging, which `tests/visual.rs` and unit tests cover |
-| Objects list and actions | `keyboard::objects_are_chosen_and_opened`<br>`objects::a_table_is_copied_emptied_and_deleted`<br>`objects::a_table_is_renamed` | Views, functions and procedures |
-| SQL editor, run, cancel, snippets | `completion::a_new_table_is_known_at_once`<br>`completion::a_shortcut_opens_the_list`<br>`completion::a_statement_is_written_and_run`<br>`completion::a_word_is_replaced_from_its_middle`<br>`completion::any_accepted_word_replaces_only_itself`<br>`completion::arrows_and_mouse_choose`<br>`completion::deleting_goes_on_with_the_word`<br>`completion::enter_replaces_the_typed_letters`<br>`completion::escape_keeps_what_was_typed`<br>`completion::fast_typing_loses_nothing`<br>`completion::names_appear_when_they_arrive`<br>`completion::nothing_disturbs_text_comments_and_pasting`<br>`completion::other_scripts_stay_whole`<br>`completion::schemas_of_a_server_are_told_apart`<br>`completion::tab_accepts_or_indents`<br>`completion::tables_columns_and_aliases_come_from_the_database`<br>`completion::undo_brings_back_the_typed_letters`<br>`container::mysql_sql_is_written_and_run`<br>`day::a_developer_writes_and_corrects_sql`<br>`day::work_is_interrupted_and_goes_on`<br>`mariadb::sql_is_written_and_run`<br>`query::a_batch_stops_at_its_mistake`<br>`query::a_long_statement_is_stopped`<br>`query::a_mistake_is_shown_and_corrected`<br>`query::a_result_is_copied`<br>`query::a_saved_query_has_one_name_and_one_text`<br>`query::a_saved_query_is_opened_again`<br>`query::a_snippet_is_kept_and_used`<br>`query::a_statement_is_formatted_and_that_undone`<br>`query::only_the_statement_at_the_cursor_runs`<br>`query::stopping_one_leaves_the_others`<br>`query::the_history_brings_a_statement_back`<br>`query::unsaved_text_is_not_closed_by_accident` | Suggestions for Tibero are tested as a unit only |
-| Visual query builder | `builder::a_join_is_built_and_run`<br>`builder::a_union_is_built_and_run` | Subqueries |
+| Objects list and actions | `keyboard::objects_are_chosen_and_opened`<br>`objects::a_table_is_copied_emptied_and_deleted`<br>`objects::a_table_is_renamed`<br>`objects::a_view_and_a_function_are_opened_and_deleted` | Procedures; creating a view or function with the form |
+| SQL editor, run, cancel, snippets | `completion::a_new_table_is_known_at_once`<br>`completion::a_shortcut_opens_the_list`<br>`completion::a_statement_is_written_and_run`<br>`completion::a_word_is_replaced_from_its_middle`<br>`completion::any_accepted_word_replaces_only_itself`<br>`completion::arrows_and_mouse_choose`<br>`completion::deleting_goes_on_with_the_word`<br>`completion::enter_replaces_the_typed_letters`<br>`completion::escape_keeps_what_was_typed`<br>`completion::fast_typing_loses_nothing`<br>`completion::names_appear_when_they_arrive`<br>`completion::nothing_disturbs_text_comments_and_pasting`<br>`completion::other_scripts_stay_whole`<br>`completion::schemas_of_a_server_are_told_apart`<br>`completion::tab_accepts_or_indents`<br>`completion::tables_columns_and_aliases_come_from_the_database`<br>`completion::undo_brings_back_the_typed_letters`<br>`container::mysql_sql_is_written_and_run`<br>`day::a_developer_writes_and_corrects_sql`<br>`day::work_is_interrupted_and_goes_on`<br>`long::a_long_result`<br>`mariadb::sql_is_written_and_run`<br>`query::a_batch_stops_at_its_mistake`<br>`query::a_long_statement_is_stopped`<br>`query::a_mistake_is_shown_and_corrected`<br>`query::a_result_is_copied`<br>`query::a_saved_query_has_one_name_and_one_text`<br>`query::a_saved_query_is_opened_again`<br>`query::a_snippet_is_kept_and_used`<br>`query::a_statement_is_formatted_and_that_undone`<br>`query::only_the_statement_at_the_cursor_runs`<br>`query::stopping_one_leaves_the_others`<br>`query::the_history_brings_a_statement_back`<br>`query::unsaved_text_is_not_closed_by_accident` | Servers other than PostgreSQL, MySQL and MariaDB; Tibero beyond suggestions |
+| Visual query builder | `builder::a_join_is_built_and_run`<br>`builder::a_subquery_limits_the_rows`<br>`builder::a_union_is_built_and_run` | Servers other than PostgreSQL |
 | Explain | `query::a_plan_is_shown` | Servers other than PostgreSQL |
 | Manual transactions | `query::a_transaction_is_taken_back_and_kept` | Servers other than PostgreSQL |
-| Data grid: paging, sort, filter | `day::an_analyst_follows_a_question`<br>`grid::a_value_filters_and_a_key_is_followed`<br>`grid::rows_are_sorted_and_paged`<br>`grid::tables_opened_in_a_hurry_stay_apart` | Views, frozen columns and very large tables |
+| Data grid: paging, sort, filter | `day::an_analyst_follows_a_question`<br>`grid::a_value_filters_and_a_key_is_followed`<br>`grid::rows_are_sorted_and_paged`<br>`grid::tables_opened_in_a_hurry_stay_apart`<br>`long::a_million_rows` | Views and frozen columns |
 | Data grid: edit, insert, delete, paste | `container::mysql_rows_are_edited`<br>`day::a_price_list_is_brought_up_to_date`<br>`grid::a_draft_is_kept_until_it_is_decided`<br>`grid::any_text_arrives_as_it_was_typed`<br>`grid::cells_are_copied_and_pasted_with_keys`<br>`grid::rows_are_edited_refused_added_and_deleted`<br>`mariadb::rows_are_edited` | Binary values |
-| Table designer | `container::mysql_a_table_is_changed`<br>`designer::a_column_and_an_index_are_added`<br>`designer::a_refused_foreign_key_is_corrected`<br>`designer::checks_are_added_changed_refused_and_dropped`<br>`designer::triggers_are_added_refused_and_dropped`<br>`mariadb::a_table_is_changed` | Moving columns (MySQL) |
+| Table designer | `container::mysql_a_table_is_changed`<br>`designer::a_column_and_an_index_are_added`<br>`designer::a_refused_foreign_key_is_corrected`<br>`designer::checks_are_added_changed_refused_and_dropped`<br>`designer::triggers_are_added_refused_and_dropped`<br>`mariadb::a_table_is_changed` | Moving columns (MySQL); sequences |
 | Schema and data compare | `compare::the_rows_of_two_tables_are_made_equal`<br>`compare::two_schemas_are_made_equal` | Two different kinds of server |
 | ER diagram, docs export | `diagram::the_tables_are_drawn`<br>`files::the_model_is_written_down` |  |
-| Transfer | `transfer::a_table_goes_into_another_database` | Two different kinds of server |
+| Transfer | `transfer::a_table_goes_into_another_database`<br>`transfer::rows_go_to_another_kind_of_server` | PostgreSQL to MariaDB only; other pairs in `tests/integration.rs` |
 | CSV, JSON, XLSX import; CSV export | `files::a_file_that_does_not_fit_changes_nothing`<br>`files::a_script_is_run_after_a_question`<br>`files::a_table_goes_out_and_comes_back` | JSON and XLSX files that fit, which `tests/integration.rs` imports without the window; choosing in the dialog itself, which belongs to the system |
-| Backup, restore, schedules | `backup::a_schedule_is_kept_and_deleted`<br>`files::a_backup_brings_the_rows_back` | Making and restoring a backup of a server by hand |
-| Users and privileges | `users::an_account_is_created_and_deleted`<br>`users::one_column_is_granted` | Roles; servers other than PostgreSQL |
+| Backup, restore, schedules | `backup::a_schedule_is_kept_and_deleted`<br>`backup::a_server_is_saved_and_restored`<br>`files::a_backup_brings_the_rows_back` | Engines other than PostgreSQL and SQLite; the schedule of the system itself |
+| Users and privileges | `users::a_role_is_given_and_taken_back`<br>`users::an_account_is_created_and_deleted`<br>`users::one_column_is_granted` | Servers other than PostgreSQL |
 | Server sessions, locks, settings | `sessions::a_lock_names_who_holds_it`<br>`sessions::another_session_is_ended` | Changing a setting of the server |
 | Monitoring | `monitor::it_is_paused_and_goes_on` |  |
-| Redis | `redis::a_key_is_renamed_and_deleted`<br>`redis::a_value_is_changed_and_gets_a_time`<br>`redis::every_kind_of_key_is_changed`<br>`redis::others_change_and_remove_keys`<br>`redis::the_fields_of_a_hash_are_changed` | JSON, the command line and the slow log |
+| Redis | `redis::a_key_is_renamed_and_deleted`<br>`redis::a_value_is_changed_and_gets_a_time`<br>`redis::every_kind_of_key_is_changed`<br>`redis::others_change_and_remove_keys`<br>`redis::the_fields_of_a_hash_are_changed` | JSON, the command line and the slow log. An edited value that was not saved is lost without a question when another key is chosen |
 | MongoDB documents | `container::mongodb_documents_are_changed` | Elasticsearch and other document stores |
 | MongoDB aggregation and indexes | `container::mongodb_is_summed_up_and_indexed` | A stopped aggregation; indexes with a time or a filter |
 | Other document stores, vector, KV, messaging |  | No journey, and no server was ever used |
 | AI assistant | `assistant::it_takes_the_question_and_says_what_is_missing` | An answer: no live provider is used |
 | Plugins | `plugins::the_window_opens_and_closes` | Installing and running a plugin |
 | CLI, MCP, web |  | No window, so no journey |
-| Workspace: tabs, panes, keys, settings | `register::every_capability_is_accounted_for`<br>`session::any_order_1`<br>`session::any_order_2`<br>`session::any_order_3`<br>`session::any_order_4`<br>`workspace::a_restart_brings_the_tabs_back`<br>`workspace::commands_and_tables_are_found_by_name`<br>`workspace::connecting_does_not_take_the_front`<br>`workspace::nothing_is_cut_off_in_a_small_window`<br>`workspace::settings_are_kept`<br>`workspace::tabs_are_changed_with_keys`<br>`workspace::two_documents_are_seen_at_once` | Several windows, and the menus of the system, belong to the native checks |
+| Workspace: tabs, panes, keys, settings | `long::hours_in_one_window`<br>`long::tabs_come_and_go`<br>`register::every_capability_is_accounted_for`<br>`session::any_order_1`<br>`session::any_order_2`<br>`session::any_order_3`<br>`session::any_order_4`<br>`workspace::a_restart_brings_the_tabs_back`<br>`workspace::commands_and_tables_are_found_by_name`<br>`workspace::connecting_does_not_take_the_front`<br>`workspace::nothing_is_cut_off_in_a_small_window`<br>`workspace::settings_are_kept`<br>`workspace::tabs_are_changed_with_keys`<br>`workspace::two_documents_are_seen_at_once` | Several windows, and the menus of the system, belong to the native checks |
 | Tibero 7 | `live::tibero_names_are_suggested` | Everything but suggestions: `tests/tibero` writes, reads and operates the app in its window against the real server, started by hand |
 
 ## Not available in Thoptera
@@ -77,3 +77,38 @@ Journeys through the whole app with mouse and keyboard, without a display (`test
 These DBX commands have no native screen: cloud sync, PL/SQL debugger, Oracle Data Pump, Dameng dump, MongoDB dump, Redis pub/sub, Salesforce OAuth, shortcut recording.
 
 The provider list comes from DBX's manifest. A provider being listed does not mean it was tested here. Only the engines named above were.
+
+## Working days
+
+Who does what, and what shows that it works. Every row is automatically tested in the headless whole app with simulated mouse and keyboard, on macOS ARM64. The CI repeats it on Linux, and the part that needs only files on macOS and Windows.
+
+| Person and work | Goes well | Goes wrong | Goes on | Engine | Scenarios |
+|---|---|---|---|---|---|
+| Analyst: follow a question through tables | Filter by value, sort, follow a key, copy | A misspelt column | Paste the corrected statement | PostgreSQL, SQLite | `day::an_analyst_follows_a_question`, `grid::`, `long::a_million_rows` |
+| Developer: write SQL | Suggestions, run, plan, format, snippets | Misspelt names, a batch that stops in the middle, `Run` pressed twice | Undo, cancel, correct and run again | PostgreSQL, SQLite, MariaDB, MySQL | `day::a_developer_writes_and_corrects_sql`, `completion::`, `query::` |
+| Power user: several environments | Same names on two servers stay apart | Read-only refuses to write | A change on one side is taken back, the other stays | PostgreSQL | `day::two_environments_stay_apart`, `connections::read_only_means_read_only` |
+| Office: keep a list up to date | Edit, add, delete, paste from a sheet | Wrong type, duplicate key, broken foreign key | Correct the cell; the rest stays staged | PostgreSQL, SQLite, MariaDB, MySQL | `day::a_price_list_is_brought_up_to_date`, `grid::`, `mariadb::rows_are_edited` |
+| Anyone: interrupted work | Text and tabs are there after a restart | The server is gone, the app is closed, a dialog is left | Connects again, repeats nothing by itself | PostgreSQL, SQLite | `day::work_is_interrupted_and_goes_on`, `connections::a_lost_server_comes_back`, `workspace::a_restart_brings_the_tabs_back` |
+| Anyone: hours in one window | 1,500 steps in any order, compared with a model | Undo, discard, close in between | Failing orders are shortened to the steps that matter | SQLite, two files | `session::`, `long::` |
+| Without a mouse | From the connection to a saved cell | | | PostgreSQL, SQLite | `keyboard::` |
+| Administrator: structure | Columns, indexes, keys, checks, triggers, views, functions | A foreign key the data contradicts, a refused trigger | Corrected and saved again | PostgreSQL, SQLite, MariaDB, MySQL | `designer::`, `objects::` |
+| Administrator: accounts and sessions | Accounts, roles, column rights, who blocks whom | A member that does not exist, another session that holds a lock | | PostgreSQL | `users::`, `sessions::` |
+| Administrator: backup | Save, restore into an empty database, schedules | A file that is no backup, a script with a mistake: it says how far it came | Restored again from a good one | PostgreSQL, SQLite | `backup::`, `files::` |
+| Data engineer: move and compare | CSV out and in, transfer, making schemas and rows equal after a review | A file that does not fit, a target that exists | | PostgreSQL to PostgreSQL and MariaDB | `transfer::`, `compare::`, `files::` |
+| Support: keys and documents | Every kind of key; documents, pipelines, indexes | Somebody else changed or deleted it; a slow server | Copy the text, read again | Redis, MongoDB | `redis::`, `container::mongodb_` |
+
+## Engines
+
+| Engine | Whole app, simulated | Engine and services, without the window | Real server by hand |
+|---|---|---|---|
+| SQLite | Tested | Tested | Tested |
+| PostgreSQL | Tested | Tested | Tested |
+| MariaDB | Tested | Tested | |
+| MySQL 8.4 | Tested, in a container | Tested, in a container | |
+| Redis | Tested | Tested | |
+| MongoDB 8.0 | Tested, in a container | Tested, in a container | |
+| Tibero 7 | Suggestions on the owner's server, started by hand | Reading and writing on the owner's server, started by hand | Live verified |
+| SQL Server, Oracle | Unavailable: their container images need the owner's consent to a licence | Generated statements only | Never |
+| DuckDB, ClickHouse and every other provider of the manifest | No scenario, no server | Inherited from DBX | Never |
+
+A result for one engine says nothing about another, also where they share a dialect.

@@ -16,7 +16,7 @@ use thoptera_desktop::app::default_connection_config;
 
 use crate::queries::below;
 use crate::rentals::{TREE, save_as};
-use crate::screen::{Screen, expect, fail, note};
+use crate::screen::{Screen, expect, fail, measure, measure_memory, note};
 use crate::shop::Shop;
 use crate::{Random, Scenario};
 
@@ -228,6 +228,18 @@ fn grid(at: Point<Pixels>) -> bool {
     at.x > px(TREE) && at.y > px(112.) && at.y < px(860.)
 }
 
+/// Many hours of work in one window. What it costs is measured, not judged.
+pub fn long(folder: &Path) {
+    let mut random = Random::branch(9);
+    let count = std::env::var("THOPTERA_SESSION_STEPS").map_or(1500, |n| n.parse().expect("a number"));
+    let choices: Vec<&'static str> = ACTIONS
+        .iter()
+        .filter(|(name, _)| *name != "restart") // It would hide what piles up.
+        .flat_map(|(name, often)| std::iter::repeat_n(*name, *often))
+        .collect();
+    work(folder, &(0..count).map(|_| (*random.pick(&choices), random.below(60))).collect::<Vec<_>>());
+}
+
 fn work(folder: &Path, steps: &[Step]) {
     let files = PLACES.map(|place| {
         let folder = folder.join(place);
@@ -259,9 +271,14 @@ fn work(folder: &Path, steps: &[Step]) {
                 world.connect(&mut app);
             }
         } else {
+            let start = Instant::now();
             world.step(&mut app, name, *n);
+            measure(&format!("{name}, ms"), start.elapsed().as_secs_f64() * 1000.);
         }
         world.check(&mut app);
+        if steps.len() >= 1000 && ix % (steps.len() / 10) == 0 {
+            measure_memory("memory while working");
+        }
     }
 }
 
