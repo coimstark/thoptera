@@ -80,14 +80,10 @@ const ROW: f32 = 29.;
 
 /// A draft stands below it. Which one it is depends on the server: PostgreSQL 18 also lists NOT NULL.
 fn last_constraint(app: &mut Screen) -> Point<Pixels> {
-    let first = app.wait_for("price_ok");
+    app.wait_for("tents_pkey");
     let names: Vec<String> = app.texts().into_iter().filter(|text| text.starts_with("tents_")).collect();
-    names
-        .iter()
-        .map(|name| app.wait_for(name))
-        .chain([first])
-        .max_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y)))
-        .unwrap()
+    let places = names.iter().map(|name| app.wait_for(name));
+    places.max_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y))).unwrap()
 }
 
 fn checks(folder: &Path) {
