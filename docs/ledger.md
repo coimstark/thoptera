@@ -23,7 +23,7 @@ The durable state of the takeover. Update it when something is finished, decided
   - MySQL and MariaDB commit each statement. The table is write-locked, the trigger is compared with what was loaded, the new one is created under a trial name first, and the old one is restored if the last step fails. Definer, SQL mode, character set, collation and order are kept and read back. A lost connection is reported as an unknown outcome with the old definition.
   - SQL Server, Oracle and Dameng: no change of a definition, because no server was available to prove a safe way.
 - `tibero-rs` is an independent public SDK on crates.io, and an ordinary dependency of this repository. The driver is part of every build. Earlier notes that called the SDK private were wrong.
-- Tibero never uses JDBC. The SDK speaks the server's protocol itself (owner, 2026-12-27), so nothing has to be installed. The vendor's library and the external driver stay as options until writing is proven too.
+- Tibero never uses JDBC. The SDK speaks the server's protocol itself (owner, 2026-12-27), so nothing has to be installed, and since 0.1.4 this is the only way (owner, 2026-12-28). Writing was proven, the vendor's library gave the same results, and the external driver ignored the schema of a query. Its one extra, a client on another computer, is an SSH tunnel. A saved connection with a driver host is refused with that advice. The SDK keeps its vendor backend.
 - Saved secrets have one store (owner, 2026-12-27): encrypted in the profile, with a random key of the profile in `.dbx/secret.key`. A master password is an optional layer that seals that key; it is not another store and off by default. The credential store of the system is only read once, to move a profile of 0.1.0 or 0.1.1. This replaces the choice between keychain and master password of 0.1.1. The key beside the data does not protect from programs of the same account; the documents say so. Secrets are still read when they are first used, never at startup. Thoptera is a preview without a user base to protect: no further support for old formats, no fallback, no support for going back to an older version. The one move from 0.1.0 and 0.1.1 stays.
 - Commits carry no AI attribution.
 - Three public projects, on the owner's instruction of 2026-12-26: this application, a GitHub fork of DBX with our engine changes, and `tibero-rs`. The application uses the fork as a Git dependency pinned to one commit. No vendored engine and no synchronization scripts.
@@ -31,6 +31,7 @@ The durable state of the takeover. Update it when something is finished, decided
 - The mark and wordmark follow the brand board the owner approved on 2026-12-26. The board itself stays on the owner's Mac and is ignored by Git. `app-icon/*.svg` and `brand/*.svg` are the sources; `scripts/build-app-icons.py` renders the rest. The interface keeps its own colours and icons.
 - Releases are built once (owner, 2026-12-27). The candidate that was built, started and attested is what gets published; a tag compiles nothing. Files of different runs are never mixed.
 - The website leads with workflows, databases and usability; the technology stands under "Under the hood" (owner, 2026-12-27). It is a separate Astro project in `website/` with its own workflow.
+- The site and a mirror of the release files run at <https://thoptera.coim.uk>, as one more application of the existing Dokploy server (owner, 2026-12-28). GitHub Releases stays the source. A file that a security product blocked or is still checking is not mirrored before it was cleared.
 - `main` cannot be deleted or force-pushed, and a tag `v*` cannot be moved or deleted once it exists, here and in `tibero-rs` (GitHub rulesets, owner, 2026-12-27). Nobody can bypass them; only an administrator can change the rules. No status check is required: the CI has path filters, so a change of documents alone would wait for checks that never run. The promotion job demands a passed CI for the exact commit instead.
 - Distribution costs nothing: ad-hoc or no signatures, public runners, attestations. See [`packaging.md`](packaging.md).
 
@@ -111,6 +112,15 @@ The durable state of the takeover. Update it when something is finished, decided
 | The list of Tibero schemas was always empty (DBX) | The comparison and the query builder found no schema |
 | Statements on Tibero ignored the schema they belong to (DBX) | Names without a schema belonged to the login, also in manual transactions and plans |
 | Table definitions on Tibero used the reserved word `DDL` as a column name, and the list of triggers read a column that Tibero does not have (DBX) | Definitions, triggers and the comparison of schemas ended in an error |
+| Tibero was missing wherever DBX asks for Oracle: saves in the grid, the designer, dropping an index, copying a table, import, transfer, comparison, export (DBX) | Dates and large objects were refused or stored wrongly, and generated statements failed. Found by the first live writing test |
+| The last semicolon of a procedure, function or trigger was cut off on Tibero (DBX) | **A saved object became invalid without a message** |
+| Text went into a `CLOB` on Tibero (DBX) | Characters outside the basic plane were replaced without an error |
+| `FLOAT`, `NUMBER` and `TIMESTAMP(n)` of Oracle and Tibero became smaller types in MySQL (DBX) | Rounded numbers and lost fractions of a second, without a message |
+| The numbering of an identity column started at 1 after a transfer into Tibero (DBX) | The next insert met a copied number |
+| The definition of a Tibero table left out its indexes (DBX) | A restored backup had none |
+| Text exported from Tibero doubled every backslash (DBX) | Changed text after a restore |
+| A failed transfer reported only how many tables failed | The reason was missing |
+| The packaging script for macOS dropped what `hdiutil` said | A failure without a message |
 
 ## Evidence
 
@@ -314,9 +324,27 @@ Tibero: database and schemas. All live checks were read-only, on the authorized 
 | The Apple silicon package on a separate profile | Live verified: connects with the saved password and without a question; shows the configured database with its schemas; opens two schemas, a table with its structure, indexes and definition; runs a query; reconnects after a cut; loads a restored table tab after a restart |
 | [0.1.3](https://github.com/coimstark/thoptera/releases/tag/v0.1.3) | Published by the promotion job, run 52239664266, in 67 s and without compiling. The digests of all 10 files equal those that were tested |
 
+### 0.1.4, 2026-12-28
+
+Writing to Tibero, on the authorized instance: only objects the tests created, with synthetic data.
+
+| Check | Result |
+|---|---|
+| SDK `tibero` 0.5.1, its writing test | Live verified: 54 of 54 checks, among them locks, a deadlock and connections cut inside transactions. Published on crates.io |
+| Application, `tibero::tibero_writes` | Live verified on macOS ARM64: 13 of 13 checks, 89 s. Grid with and without a key, transactions with a savepoint and a refused statement, editor, read-only connection, designer, objects, CSV, SQL file, transfers there and back with PostgreSQL and MariaDB, statements in other schemas, a connection lost before a commit and while a statement waited for a lock |
+| Cleaning up | Live verified: 24 names created, 0 left, and no new object in the catalog. After a run was killed on purpose, a new run was refused, and `tibero_cleans_up_an_interrupted_run` removed the 2 objects of its inventory |
+
+Website and mirror:
+
+| Check | Result |
+|---|---|
+| <https://thoptera.coim.uk> | Live verified: the pages on a wide and a narrow window, no console errors, HTTP leads to HTTPS, Cloudflare accepts the certificate of the server. One new Dokploy application and one volume; every other service there kept its state |
+| Mirror of 0.1.3 | Live verified: 10 of 10 files in place, a full download equal to the release byte for byte, a download continued from 1 MB equal too |
+| Windows installers and Zscaler | The owner reported an "ML Block" for an earlier installer. On 2026-12-28 the installers of 0.1.1 and 0.1.2 were answered with a page that they are still being checked; those of 0.1.0 and 0.1.3 arrived with the right checksums. Only 0.1.3 is mirrored. The older releases are unchanged on GitHub |
+
 ## Not verified
 
-- **Tibero:** writes, commits and grid edits; a transfer from or into it; the external driver since 0.1.3, which still uses the schema of the login; TLS against a real server; databases that are not UTF-8; Tibero 6; the built-in client from Windows and from Intel Macs. The external driver was started over SSH on the same Mac, never on a second computer.
+- **Tibero:** TLS against a real server; databases that are not UTF-8; Tibero 6; transfers with Oracle; the client from Windows and from Intel Macs; writing from Linux.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
 - **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
 - **Linux and Windows:** compiled and automatically tested on the public runners. The app was not operated there since the changes made on macOS, and never on Windows.
@@ -331,21 +359,21 @@ Tibero: database and schemas. All live checks were read-only, on the authorized 
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of 0.1.3
+## State of 0.1.4
 
 What is open, sorted on 2026-12-28.
 
 | Class | Items |
 |---|---|
-| Defects that block a release | None known. 0.1.3 is published |
+| Defects that block a release | None known |
 | Required, not finished | None since 2026-12-27. Decided limits: column privileges on SQL Server have no screen; subqueries of the builder do not refer to the row outside |
 | Implemented, not verified enough | The list under "Not verified" |
-| Blocked from outside | SQL Server and Oracle against a server (licence terms); writing to Tibero (needs a database that may be written to) |
+| Blocked from outside | SQL Server and Oracle against a server (licence terms) |
 | Later, not required | The DBX commands without a screen, listed at the end of [`feature-parity.md`](feature-parity.md); automatic updates; a paid signature |
 
 ## Next work
 
-1. Watch the first reports about 0.1.3.
-2. Tibero: writes and manual transactions in an authorized disposable database; a run on Windows. The vendor's library and the external driver can go once writing is proven.
+1. Watch the first reports about 0.1.4.
+2. Tibero from Windows.
 3. Operate in the window what is listed above as tested without it.
 4. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

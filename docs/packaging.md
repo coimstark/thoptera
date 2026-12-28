@@ -10,7 +10,7 @@ The strategy costs nothing: standard GitHub runners, no Apple Developer membersh
 | Linux | `scripts/package-thoptera-linux.sh` | `thoptera-VERSION-linux-ARCH.tar.gz`, and with `dpkg-deb` `thoptera_VERSION_ARCH.deb` |
 | Windows | `scripts/package-thoptera-windows.ps1` | `thoptera-VERSION-windows-x86_64.zip`, and with Inno Setup 6 `…-setup.exe` |
 
-Each script builds the release program unless told to use the existing one (`--skip-build`, `-SkipBuild`), and adds `LICENSE`, `NOTICE` and the licences of all linked crates (`scripts/third-party-licenses.py`). The Tibero client library is never included; the app loads the one that is installed.
+Each script builds the release program unless told to use the existing one (`--skip-build`, `-SkipBuild`), and adds `LICENSE`, `NOTICE` and the licences of all linked crates (`scripts/third-party-licenses.py`).
 
 ## Workflows
 
@@ -19,7 +19,7 @@ Each script builds the release program unless told to use the existing one (`--s
 | [`thoptera-ci.yml`](../.github/workflows/thoptera-ci.yml) | Push and pull request, only for paths the app is built from | Format, then clippy and tests in parallel on Linux, macOS and Windows; real servers on Linux. A newer push cancels the older run |
 | [`thoptera-release.yml`](../.github/workflows/thoptera-release.yml), by hand | On one commit | Builds the five packages in parallel, starts each on another computer, writes `SHA256SUMS`, attests everything. The result stays an artifact of the run for 30 days: a release candidate |
 | The same workflow, version tag | A push of `v*` | Compiles nothing. Refuses a tag that does not match the version, and a commit without a passed CI run or a successful candidate. Takes all files from that one run, verifies checksums and attestations against the commit, and puts them in a **draft** with [`public/RELEASE_NOTES.md`](public/RELEASE_NOTES.md) |
-| [`website.yml`](../.github/workflows/website.yml) | Changes in `website/` or `brand/`, or by hand | Builds the site with Astro and publishes it on GitHub Pages. Builds nothing of the app |
+| [`website.yml`](../.github/workflows/website.yml) | Changes in `website/` or `brand/`, or by hand | Checks that the site builds, tests its server, and checks a new entry on the list of approved files. The old address on GitHub Pages only leads to the new one. Builds nothing of the app |
 
 To release: let the CI pass on the commit, start the candidate, look at its start pictures, push the tag, publish the draft. If GitHub has no macOS runner for a job, "Re-run failed jobs" builds only what is missing.
 
@@ -28,6 +28,21 @@ gh workflow run thoptera-release.yml --ref main
 git push origin COMMIT:refs/tags/vX.Y.Z
 gh release edit vX.Y.Z --draft=false
 ```
+
+## Website and download mirror
+
+<https://thoptera.coim.uk> is one container on the COIM server, built by Dokploy from [`website/Dockerfile`](../website/Dockerfile) after a push to `main` that touches `website/`, `brand/` or the database icons. It serves the site and, under `/downloads/`, the same files as the GitHub release. GitHub Releases stays the source: nothing is compiled on the server.
+
+- [`approved.json`](../website/public/downloads/approved.json) lists the files with size and SHA-256, for the two newest releases that were approved. The server fetches exactly those from GitHub into a volume, checks both, and only then puts them in place with one rename. Until then, or if they never match, it answers 503. Versions that leave the list are removed. `/downloads/status.json` says which files are there.
+- Interrupted downloads continue (`Range`), and Cloudflare caches the files.
+- After a release was published, approve it. The script checks the digests on GitHub, `SHA256SUMS` and the attestations:
+
+```bash
+gh release download vX.Y.Z --dir DIR
+node website/scripts/approve.mjs X.Y.Z DIR
+```
+
+- A file that a security product blocked or is still checking gets `"held": "reason"` in the list. It is not offered from the mirror until it was cleared, and the page says so. The mirror is not a way around such a verdict.
 
 - What was tested is what is published: nothing is built twice.
 - Only dependencies are cached, and only by the default branch. Every build writes its duration, cache use and target size to the run summary.

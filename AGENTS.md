@@ -28,7 +28,7 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 
 - Never print, log, commit or pass as an argument any credential, connection detail, institutional data or internal schema metadata, and never send them to an external service.
 - Live Tibero credentials are read only inside the test process, from the file named by `DBX_TIBERO_ENV_FILE`. Do not open that file or anything else in its directory.
-- The authorized Tibero instance is for non-destructive checks only: no DDL, no DML, no reads of business records. Mutation tests need an explicitly authorized disposable target. Never clean up by name prefix.
+- On the authorized Tibero instance, never read business records and never change anything that exists. Writing is allowed only to `tibero::tibero_writes` and the SDK's writing test (owner, 2026-12-28): new objects named `COIM_TEST_…`, kept in an inventory and removed from it, never by name prefix. Other mutation tests need an explicitly authorized disposable target.
 - A client timeout or cancellation does not prove that the server stopped or rolled back. Report an unknown write outcome as unknown and never replay the write.
 - Operate only the test app from `scripts/test-app-macos.sh` with automation tools, and check it with `pid` first. The owner's own Thoptera has the same window title and real connections. If the target is not certain, stop.
 - Do not publish, push, deploy or release without the owner's authorization. The Navicat screenshots are proprietary and must not reach public source control. Neither may internal host, registry or schema names.
@@ -45,7 +45,7 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - Keep DBX crate names, `LICENSE`, `NOTICE` and attribution.
 - Tibero always runs on the owner's native Rust SDK, [`tibero-rs`](https://github.com/coimstark/tibero-rs), through `dbx-driver-tibero` in the fork. Owner's decision, not open to reinterpretation:
   - The default connection uses the SDK's own implementation of the Tibero protocol (owner, 2026-12-27). A user needs ordinary connection parameters and nothing else: no vendor library, container, driver host or setting of the environment.
-  - The vendor's library and the external driver stay as options until the built-in client has shown the same correctness, writing included. Do not remove them earlier.
+  - It is the only way to connect. The vendor's library and the external driver were retired in 0.1.4, after the built-in client had shown the same correctness, writing included (owner, 2026-12-28). Do not bring them back. The SDK keeps its vendor backend.
   - No Java, JDBC, JVM, Gradle, JAR or ODBC for Tibero, not even as a fallback, an option or a test aid. Protocol code belongs in the SDK, never here or in the fork. DBX's JDBC providers for other databases stay as they are.
   - `tibero-rs` is an independent public SDK, published on crates.io as `tibero` and `tibero-sys`. It is not restricted material: the driver is public, and there is no separate public and private variant of either.
   - The SDK is an ordinary Cargo dependency from crates.io. To work on several repositories at once, use a `[patch]` in your own Cargo configuration, not in a repository. Fix its limits in the SDK, not with workarounds here. Do not copy it into this repository.
@@ -56,6 +56,7 @@ No AI attribution anywhere: no `Co-Authored-By` for an AI model, no "Generated w
 - Saved secrets have one store: encrypted in the profile, with a key of the profile, and an optional master password over that key. Normal use must not touch Keychain or any other store of the system, or ask a question. The old key there is read once, to move a profile of 0.1.0 or 0.1.1, and never changed. A missing key is an error, never a reason for a new one.
 - The identifiers of that old key (`com.dbx.app…`) belong to DBX. Renaming them would orphan the passwords that were not moved yet.
 - Do not upgrade dependencies without a concrete reason.
+- The website and the download mirror run at <https://thoptera.coim.uk>, as the one application `thoptera` of the existing Dokploy project (owner, 2026-12-28). GitHub Releases stays the source of every file; the mirror offers only what `website/public/downloads/approved.json` lists. See [`packaging.md`](docs/packaging.md).
 
 ## Interface
 

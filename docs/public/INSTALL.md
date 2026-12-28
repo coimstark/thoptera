@@ -1,6 +1,6 @@
 # Install
 
-Download from the [Releases page](https://github.com/coimstark/thoptera/releases) of this repository only. The newest version is [0.1.3](https://github.com/coimstark/thoptera/releases/tag/v0.1.3).
+Download from [thoptera.coim.uk/downloads](https://thoptera.coim.uk/downloads/) or the [Releases page](https://github.com/coimstark/thoptera/releases) of this repository, and nowhere else. Both have the same files.
 
 | System | File |
 |---|---|

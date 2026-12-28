@@ -2,31 +2,17 @@
 
 The driver, `crates/dbx-driver-tibero` in [our fork of DBX](https://github.com/coimstark/dbx/tree/thoptera), uses [`tibero-rs`](https://github.com/coimstark/tibero-rs), our own Rust SDK (`tibero`). Since 0.5 the SDK speaks Tibero's network protocol itself, so host, port, database, user and password are enough on every platform. There is no JDBC, JVM or ODBC. The protocol is described in the SDK's [`protocol.md`](https://github.com/coimstark/tibero-rs/blob/main/docs/protocol.md).
 
-## Three ways to connect
+## The connection
 
-| | Built-in client | Vendor's library | External driver |
-|---|---|---|---|
-| Used when | Always, unless one of the others is set | Native Lib Dir is set in the connection | Driver Host is set in the connection |
-| Needs | Nothing | A Tibero client for this computer | `dbx-tibero-driver` in the `PATH` of the other computer |
-| Runs | In the process, up to 4 connections | In the process, one worker thread for each of up to 4 connections | The same driver code in that program, over SSH |
+The client runs in the process and opens up to 4 connections. There is one way to connect. The vendor's library and the external driver over SSH were options until 0.1.3 and are gone since 0.1.4: the built-in client gives the same values and errors, writes included, and the external driver could run a statement in the wrong schema. A Tibero server that only another computer can reach is reached through an SSH tunnel, as with every other database. An old connection that names a driver host is refused with that advice instead of connecting some other way. The SDK itself keeps its backend for the vendor's library.
 
-The last two are options from before the built-in client. They stay until it has shown the same correctness for writing too, and are on the Advanced tab of the connection.
+The Advanced tab can name an alias in a DSN file (`tbdsn.tbr`) instead of host and port.
 
-TLS follows the SSL tab. The certificate is checked, with a CA file if one is given, unless "Encrypt only" is chosen. The vendor's library takes TLS from a DSN file with `PROTOCOL=TCPS` instead, and an external driver refuses the setting, so that no connection is unencrypted by mistake.
+TLS follows the SSL tab. The certificate is checked, with a CA file if one is given, unless "Encrypt only" is chosen.
 
 ### Database and schemas
 
-The server accepts only its own `DB_NAME`, so a connection reaches the one database it was set up with. A schema is a user of that database. The tree shows the configured database with its schemas, all of them share one pool, and the name of a schema never replaces the database, as with Oracle. A statement that belongs to a schema runs after `ALTER SESSION SET CURRENT_SCHEMA`, and a connection that was changed this way is set back before it serves another schema. An external driver has no such step: names without a schema belong to the login there.
-
-### External driver
-
-`dbx-tibero-driver` speaks DBX's external-driver protocol, version 2, on standard input and output (`src/driver.rs`; the other side is `src/external.rs`). Install it with `cargo install --git https://github.com/coimstark/dbx --branch thoptera --locked dbx-driver-tibero`.
-
-- SSH runs without questions (`BatchMode`): the host key must be known and the login must use a key or agent. The password of the database goes through the encrypted channel, never into an argument.
-- The database is reached from the driver host. A tunnel or proxy on the same connection is refused.
-- Native Lib Dir is then a folder on the driver host.
-- `DBX_TIBERO_DRIVER` holds a command that starts the driver another way, such as `docker run -i …`. It is read only from the environment, never from a connection, so an imported connection cannot start a program.
-- A lost driver ends its transactions. The next statement starts a new one; nothing is sent again.
+The server accepts only its own `DB_NAME`, so a connection reaches the one database it was set up with. A schema is a user of that database. The tree shows the configured database with its schemas, all of them share one pool, and the name of a schema never replaces the database, as with Oracle. A statement that belongs to a schema runs after `ALTER SESSION SET CURRENT_SCHEMA`, and a connection that was changed this way is set back before it serves another schema.
 
 ## Platforms
 
@@ -41,27 +27,44 @@ export DBX_TIBERO_ENV_FILE=/path/to/file.env     # TIBERO_HOST, _PORT, _DATABASE
 cargo test -p dbx-driver-tibero --test native_tibero_read_only -- --ignored --nocapture
 ```
 
-The same checks run with the vendor's library when `TIBERO_NATIVE_LIB_DIR` names its folder, and through an external driver when `DBX_TIBERO_DRIVER_HOST=user@host` or `DBX_TIBERO_DRIVER` is set.
+The recovery checks put a proxy on 127.0.0.1 of the computer that runs the test.
 
-The recovery checks put a proxy on 127.0.0.1 of the computer that runs the test, so the driver must be able to reach it there.
+The writing check runs in this repository, through the functions the app itself uses: the grid, the editor, transactions, the designer, objects, import and export, and transfers with a PostgreSQL and a MariaDB server started for it. It needs a server that may be written to.
 
-`tests/native_tibero.rs` creates and drops one table. It needs `TIBERO_INTEGRATION_ALLOW_DDL=1` and an authorized disposable database.
+```bash
+export DBX_TIBERO_ENV_FILE=/path/to/file.env TIBERO_TEST_WRITES=1
+export THOPTERA_TEST_INVENTORY=/path/to/an/inventory THOPTERA_TEST_MYSQL_BIN=/path/to/mariadb/bin
+cargo test --test integration -- --ignored --exact tibero::tibero_writes --nocapture
+```
+
+- Every object is named `COIM_TEST_`, the number of the run and a suffix. The name must be free, and is written to the inventory with its object number before anything uses it.
+- At the end, also after a failure, exactly the objects of the inventory are dropped, and the catalog is compared with its state before the run. Nothing is dropped because of how it is called.
+- After a run that was killed, `tibero::tibero_cleans_up_an_interrupted_run` does the same from the inventory. A new run refuses to start before that.
+- `THOPTERA_TEST_ONLY=transfer` runs only the checks with that word in their name.
+
+The SDK has a writing test of its own for the protocol: [`testing.md`](https://github.com/coimstark/tibero-rs/blob/main/docs/testing.md).
 
 ## Behaviour
 
 - A read-only connection refuses writes in the driver as well as in DBX core.
 - A cancelled or timed-out write is reported as "outcome unknown" and is never repeated. Client cancellation does not prove that the server stopped.
 - Grid saves run in one transaction on one connection and roll back on the first error.
-- With the vendor's library, all servers of the process share one `tbdsn.tbr`. The file is unlinked and reachable only through the process itself.
 - CLOB, BLOB and long columns are read in pieces. The grid reads a limited result and says when it was cut. An export has no limit.
 - Repeated column names are shown as the server returns them. An empty result has its columns.
 - A lost connection is an error for the query that met it. The next query gets a new connection. An open transaction ends and is never moved.
 
-## Unverified assumptions and limits
+- A row with a CLOB or BLOB is saved in a block that checks that exactly one row changed. Such a save reports no row count.
+- A failed statement inside a manual transaction ends the whole transaction, as on the other engines.
+- New text columns without a length become `NCLOB`. A `CLOB` of the tested server keeps no characters outside the basic plane, such as emoji: it replaces them without an error.
+- A transfer into Tibero moves the numbering of an identity column behind the largest copied number.
 
-- Columns that hold a cursor are not supported by the built-in client.
+## Limits
+
+- Empty text is `NULL`, as in Oracle.
+- Columns that hold a cursor are not supported.
+- A transfer between two Tibero servers copies tables with their keys, but not their other indexes. A `RAW` column becomes text (`0x…`) in other databases.
+- Transfers between Oracle and Tibero were not tried.
 - TLS was tested against a server of our own only; the Tibero server at hand offers none.
 - `PLAN_TABLE` exists and is writable for Explain.
 - `ALL_*` dictionary views behave as the SQL in `sql_catalog.rs` expects.
-- Commit of a change has never run against a server. Begin, read and rollback have.
 - Server administration selects from `V$SESSION`, `ALL_USERS` and `V$PARAMETERS`. The view names are assumptions. Sessions cannot be ended from the app.

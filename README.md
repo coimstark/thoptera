@@ -52,7 +52,7 @@ Browse and edit data, write queries or draw them, design tables, compare schemas
 |---|---|
 | PostgreSQL, MariaDB, SQLite | Reading, editing, structure, transfer, backup, on real servers |
 | MySQL 8.4, Redis, MongoDB 8 | The main functions, on real servers |
-| Tibero 7 | Reading, on a real server. Nothing to install |
+| Tibero 7 | Reading, editing, structure, transfer, import and export, on a real server. Nothing to install |
 | Others in the list | Offered by DBX, not tried in this app |
 
 [`docs/feature-parity.md`](docs/feature-parity.md) says for each function how it was checked and what is missing.
@@ -97,7 +97,7 @@ The [website](https://thoptera.coim.uk/) is in [`website/`](website), built with
 
 ## Tibero
 
-Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https://github.com/coimstark/tibero-rs), our Rust client. It speaks Tibero's network protocol itself, so you enter host, port, database, user and password, and install nothing. Reading was checked on a Tibero 7 server. Writing was not, so use a test database first. See [`docs/tibero-integration.md`](docs/tibero-integration.md).
+Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https://github.com/coimstark/tibero-rs), our Rust client. It speaks Tibero's network protocol itself, so you enter host, port, database, user and password, and install nothing. Reading and writing were checked on one Tibero 7 server. See [`docs/tibero-integration.md`](docs/tibero-integration.md).
 
 ## How it fits together
 
@@ -112,7 +112,6 @@ Thoptera reaches [Tibero](https://www.tmaxtibero.com) through [tibero-rs](https:
 
 ## What is next
 
-- Tibero: writes, once there is a database to test them on.
 - SQL Server and Oracle: checks against real servers.
 - Column privileges on SQL Server. The definition of an existing SQL Server or Oracle trigger is changed in a query; the table designer only drops, enables and disables it.
 - The query builder: subqueries that refer to the row outside, `INTERSECT` and `EXCEPT`.
