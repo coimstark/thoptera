@@ -16,7 +16,8 @@ RUN npm ci --no-audit --no-fund
 COPY website/ ./
 COPY brand/ /app/brand/
 COPY assets/icons/database/ /app/assets/icons/database/
-RUN npm run build
+# The converted screenshots are kept between builds; the server has other work to do.
+RUN --mount=type=cache,target=/app/website/node_modules/.astro npm run build
 
 FROM gcr.io/distroless/static-debian13:nonroot
 LABEL org.opencontainers.image.source="https://github.com/coimstark/thoptera"

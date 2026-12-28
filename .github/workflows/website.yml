@@ -1,7 +1,8 @@
 name: Website
 
-# Builds website/ and publishes it on GitHub Pages. The application is not built here, and
-# a change to the website alone starts nothing else.
+# Checks website/. The application is not built here, and a change to the website alone starts
+# nothing else. The server at https://thoptera.coim.uk builds website/Dockerfile itself after a
+# push to main; the old address on GitHub Pages only leads there.
 
 on:
   workflow_dispatch:
@@ -33,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
           sparse-checkout: |
             website
             brand
@@ -44,10 +46,27 @@ jobs:
           cache-dependency-path: website/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: go vet ./... && go test ./...
+        working-directory: website/server
+      # The mirror offers only what this confirms: the files of the release on GitHub, their
+      # checksums, and the proof that they were built from this repository.
+      - name: Check the newest release on the list of approved files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet HEAD^ -- public/downloads/approved.json; then
+            echo "The list did not change."
+            exit 0
+          fi
+          version=$(node -p "require('./public/downloads/approved.json')[0].version")
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release"
+          node scripts/approve.mjs --check "$RUNNER_TEMP/release"
+      - if: github.event_name != 'pull_request'
+        run: cp moved/index.html moved/404.html
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: website/dist
+          path: website/moved
 
   deploy:
     name: Deploy

@@ -6,7 +6,7 @@
 </p>
 <p align="center"><b>Your databases. One workspace.</b><br>
 An open-source database manager for macOS, Windows and Linux.<br>
-<a href="https://github.com/coimstark/thoptera/releases/tag/v0.1.3">Download</a> · <a href="https://coimstark.github.io/thoptera/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
+<a href="https://thoptera.coim.uk/downloads/">Download</a> · <a href="https://thoptera.coim.uk/">Website</a> · <a href="https://github.com/coimstark/thoptera/discussions">Discussions</a> · <a href="docs/public/INSTALL.md">Install</a> · <a href="docs/architecture.md">Architecture</a></p>
 <p align="center">
   <a href="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml"><img src="https://github.com/coimstark/thoptera/actions/workflows/thoptera-ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
@@ -91,7 +91,7 @@ To look around without a server, open an SQLite file:
 cargo run --release --locked -- --open-sqlite FILE
 ```
 
-The [website](https://coimstark.github.io/thoptera/) is in [`website/`](website), built with Astro: `npm ci && npm run dev` there. It has its own workflow and never builds the app.
+The [website](https://thoptera.coim.uk/) is in [`website/`](website), built with Astro: `npm ci && npm run dev` there. It has its own workflow and never builds the app.
 
 [Installing a package and checking where it comes from](docs/public/INSTALL.md) · [Privacy](docs/public/PRIVACY.md) · [Signing](docs/public/CODE_SIGNING.md)
 
