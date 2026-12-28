@@ -59,13 +59,13 @@ Browse and edit data, write queries or draw them, design tables, compare schemas
 
 ## Download
 
-Version 0.1.3, a public preview. [Release notes and checksums](https://github.com/coimstark/thoptera/releases/tag/v0.1.3).
+Version 0.1.4, a public preview, from [thoptera.coim.uk/downloads](https://thoptera.coim.uk/downloads/) or [GitHub](https://github.com/coimstark/thoptera/releases/tag/v0.1.4), with release notes and checksums. The files are the same.
 
 | System | Versions | Packages |
 |---|---|---|
-| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-macos-arm64.dmg), [Intel](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-macos-x86_64.dmg) |
-| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera_0.1.3_amd64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera_0.1.3_arm64.deb), [.tar.gz](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-linux-aarch64.tar.gz) |
-| Windows | 10 or newer, x64 | [Installer](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-windows-x86_64-setup.exe), [.zip](https://github.com/coimstark/thoptera/releases/download/v0.1.3/thoptera-0.1.3-windows-x86_64.zip) |
+| macOS | 14 or newer, Apple silicon and Intel | [Apple silicon](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-macos-arm64.dmg), [Intel](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-macos-x86_64.dmg) |
+| Linux | glibc 2.35 or newer, X11 or Wayland, Vulkan | x86-64: [.deb](https://thoptera.coim.uk/downloads/v0.1.4/thoptera_0.1.4_amd64.deb), [.tar.gz](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-linux-x86_64.tar.gz)<br>ARM64: [.deb](https://thoptera.coim.uk/downloads/v0.1.4/thoptera_0.1.4_arm64.deb), [.tar.gz](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-linux-aarch64.tar.gz) |
+| Windows | 10 or newer, x64 | [Installer](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-windows-x86_64-setup.exe), [.zip](https://thoptera.coim.uk/downloads/v0.1.4/thoptera-0.1.4-windows-x86_64.zip) |
 
 GitHub's runners build the five packages and start each one. The app was used by hand on macOS only. Nothing is signed with a paid certificate, so macOS and Windows ask before the first start: [what they say and why](docs/public/INSTALL.md).
 
