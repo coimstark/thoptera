@@ -1130,7 +1130,9 @@ impl ThopteraWorkspace {
             let cid_r = conn_id.clone();
             let db_r = database.clone();
             let save_r = save.clone();
-            let expected = save.statements.len() as u64;
+            // A block of Oracle or Tibero, which large values need, checks its row itself and reports none.
+            let counted = |sql: &&String| !dbx_sql::sql::starts_with_oracle_plsql_block(sql);
+            let expected = save.statements.iter().filter(counted).count() as u64;
             let fut = rt.run(CancellationToken::new(), move |_| apply_grid_save(st_r, cid_r, db_r, save_r));
             let grid_in = grid_c.clone();
             let this_in = this.clone();

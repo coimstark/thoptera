@@ -98,8 +98,6 @@ pub struct ConnectionEditorState {
     pub params_input: Entity<InputState>,
     pub tibero_dsn_alias_input: Entity<InputState>,
     pub tibero_dsn_file_input: Entity<InputState>,
-    pub tibero_lib_dir_input: Entity<InputState>,
-    pub tibero_driver_host_input: Entity<InputState>,
     pub save_password: bool,
     pub ssl: bool,
     pub certificate_check: CertificateCheck,
@@ -228,16 +226,6 @@ impl ConnectionEditorState {
                 .placeholder("/path/to/tbdsn.tbr (optional)")
                 .default_value(tibero_cfg.dsn_file.unwrap_or_default())
         });
-        let tibero_lib_dir_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Folder with the vendor's client library (optional)")
-                .default_value(tibero_cfg.native_lib_dir.unwrap_or_default())
-        });
-        let tibero_driver_host_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("user@host (optional)")
-                .default_value(tibero_cfg.driver_host.unwrap_or_default())
-        });
 
         cx.new(|cx| {
             let type_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
@@ -304,8 +292,6 @@ impl ConnectionEditorState {
                 params_input,
                 tibero_dsn_alias_input,
                 tibero_dsn_file_input,
-                tibero_lib_dir_input,
-                tibero_driver_host_input,
                 save_password: config.save_password,
                 ssl: config.ssl,
                 certificate_check: CertificateCheck::from_params(config.db_type, config.url_params.as_deref()),
@@ -558,13 +544,9 @@ impl ConnectionEditorState {
         if self.db_type == DatabaseType::Tibero {
             let alias = self.tibero_dsn_alias_input.read(cx).value().trim().to_string();
             let dsn_file = self.tibero_dsn_file_input.read(cx).value().trim().to_string();
-            let native_lib_dir = self.tibero_lib_dir_input.read(cx).value().trim().to_string();
-            let driver_host = self.tibero_driver_host_input.read(cx).value().trim().to_string();
             cfg.set_tibero_settings(&TiberoConnectionSettings {
                 dsn_alias: (!alias.is_empty()).then_some(alias),
                 dsn_file: (!dsn_file.is_empty()).then_some(dsn_file),
-                native_lib_dir: (!native_lib_dir.is_empty()).then_some(native_lib_dir),
-                driver_host: (!driver_host.is_empty()).then_some(driver_host),
             });
         }
         cfg.save_password = self.save_password;
@@ -2042,24 +2024,8 @@ pub fn connection_subtitle(cfg: &ConnectionConfig) -> String {
     }
 }
 
-/// Ways to connect to Tibero that an ordinary connection does not need.
+/// Another way to name the server, which an ordinary connection does not need.
 fn render_tibero_options(ed: &ConnectionEditorState, cx: &App) -> impl IntoElement {
-    let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-    let status = dbx_core::db::tibero::detect_runtime_status(
-        Some(&text(&ed.tibero_lib_dir_input)),
-        Some(&text(&ed.tibero_dsn_file_input)),
-    );
-    // With a driver host, both are paths on that computer and cannot be checked here.
-    let notice = if !text(&ed.tibero_driver_host_input).is_empty() {
-        Some((
-            Status::Info,
-            "Runs dbx-tibero-driver on the driver host over SSH, with your SSH keys or agent. The client library \
-             folder is a folder on that host."
-                .to_string(),
-        ))
-    } else {
-        (!status.is_ready()).then(|| (Status::Warning, format!("{} {}", status.summary, status.guidance)))
-    };
     div()
         .flex()
         .flex_col()
@@ -2077,15 +2043,6 @@ fn render_tibero_options(ed: &ConnectionEditorState, cx: &App) -> impl IntoEleme
             "Select tbdsn.tbr file",
             cx,
         ))
-        .child(editor_row(
-            "Native Lib Dir",
-            control_sized(Input::new(&ed.tibero_lib_dir_input), ControlSize::Small, cx),
-        ))
-        .child(editor_row(
-            "Driver Host (SSH)",
-            control_sized(Input::new(&ed.tibero_driver_host_input), ControlSize::Small, cx),
-        ))
-        .children(notice.map(|(kind, text)| Banner::new(kind, text)))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "$0: line ${LINENO} failed with status $?: ${BASH_COMMAND}" >&2' ERR
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Thoptera"
@@ -110,8 +111,14 @@ if [[ "${DMG}" -eq 1 ]]; then
   STAGE="$(mktemp -d)"
   ditto "${APP_DIR}" "${STAGE}/${APP_NAME}.app"
   ln -s /Applications "${STAGE}/Applications"
-  hdiutil create -quiet -ov -format UDZO -volname "${APP_NAME}" -srcfolder "${STAGE}" \
-    "${DIST_DIR}/thoptera-${VERSION}-macos-${ARCH}.dmg"
+  # Not -quiet: that also hides why hdiutil failed.
+  if ! hdiutil create -ov -format UDZO -volname "${APP_NAME}" -srcfolder "${STAGE}" \
+    "${DIST_DIR}/thoptera-${VERSION}-macos-${ARCH}.dmg"; then
+    echo "hdiutil could not create the image. Its message is above; free space and attached images:" >&2
+    df -h "${DIST_DIR}" "${STAGE}" >&2
+    hdiutil info >&2
+    exit 1
+  fi
   rm -rf "${STAGE}"
 fi
 

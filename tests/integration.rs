@@ -49,6 +49,8 @@ use thoptera_desktop::features::schema::{
 use thoptera_desktop::tasks::DbRuntime;
 use tokio_util::sync::CancellationToken;
 
+mod tibero;
+
 fn reserve_free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     listener.local_addr().expect("local addr").port()
@@ -3367,6 +3369,14 @@ async fn browse_tibero_schemas(state: Arc<AppState>, cfg: &ConnectionConfig) {
     assert!(with_tables > 1 && opened > 2);
 }
 
+/// The state of a profile that the running application opens too.
+async fn profile_state(profile: &Path) -> Arc<AppState> {
+    let storage = Storage::open_unmigrated(&profile.join("dbx.db")).await.expect("open storage");
+    let storage = storage.with_secret_key_policy(SecretKeyPolicy::ProfileStore);
+    let (plugins, agents) = (profile.join("plugins"), profile.join("agents"));
+    Arc::new(AppState::new_with_plugin_and_agent_dir_and_app_version(storage, plugins, agents, "0"))
+}
+
 /// A read-only live check that also prepares a profile for the running application.
 ///
 /// `DBX_TIBERO_ENV_FILE` names the connection file, `THOPTERA_LIVE_DIR` a directory made by
@@ -3380,58 +3390,16 @@ fn tibero_from_a_saved_connection() {
     let variable = |name: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| panic!("set {name}"));
     let dir = variable("THOPTERA_LIVE_DIR");
     assert!(dir.join(".thoptera-test").exists());
-    let text = std::fs::read_to_string(variable("DBX_TIBERO_ENV_FILE")).unwrap_or_else(|_| panic!("connection file"));
-    let value = move |name: &str| {
-        let line = text.lines().find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='));
-        line.unwrap_or_else(|| panic!("{name} is missing")).trim().trim_matches(['"', '\'']).to_string()
-    };
-    let server = (value("TIBERO_HOST"), value("TIBERO_PORT").parse::<u16>().unwrap_or_else(|_| panic!("port")));
-
     ensure_dialects_registered();
     let rt = DbRuntime::new().expect("DbRuntime");
     let task = rt.handle().spawn(async move {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("proxy");
-        let mut cfg = default_connection_config(DatabaseType::Tibero, "Tibero (live)");
-        cfg.host = "127.0.0.1".into();
-        cfg.port = listener.local_addr().expect("address").port();
-        cfg.username = value("TIBERO_USER");
-        cfg.password = value("TIBERO_PASSWORD");
-        cfg.database = Some(value("TIBERO_DATABASE"));
+        let mut cfg = tibero::tibero_config("Tibero (live)");
         cfg.read_only = true;
-
-        let ends = dir.clone();
-        let proxy = tokio::spawn(async move {
-            let mut passing = tokio::task::JoinSet::new();
-            loop {
-                tokio::select! {
-                    accepted = listener.accept() => {
-                        let Ok((mut client, _)) = accepted else { continue };
-                        let server = server.clone();
-                        passing.spawn(async move {
-                            if let Ok(mut server) = tokio::net::TcpStream::connect(server).await {
-                                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
-                            }
-                        });
-                    }
-                    () = tokio::time::sleep(Duration::from_millis(200)) => {}
-                }
-                if ends.join("cut").exists() {
-                    passing.abort_all();
-                }
-            }
-        });
+        let cut = dir.join("cut");
+        let proxy = tibero::through_a_proxy(&mut cfg, move || cut.exists()).await;
 
         let profile = dir.join("profile");
-        let open = async || {
-            let storage = Storage::open_unmigrated(&profile.join("dbx.db")).await.expect("open storage");
-            let storage = storage.with_secret_key_policy(SecretKeyPolicy::ProfileStore);
-            Arc::new(AppState::new_with_plugin_and_agent_dir_and_app_version(
-                storage,
-                profile.join("plugins"),
-                profile.join("agents"),
-                "0",
-            ))
-        };
+        let open = async || profile_state(&profile).await;
         save_connection(open().await, cfg.clone()).await.expect("save");
 
         // As after a restart: the password comes from the profile.

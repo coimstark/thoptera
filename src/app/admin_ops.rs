@@ -394,9 +394,26 @@ pub async fn run_database_transfer(
         drop_target_confirmed: false,
         oracle_packages: None,
     };
-    let prog =
-        Box::pin(run_transfer(state, req, src_type, tgt_type, source_pool_key, target_pool_key, None, None, |_| {}))
-            .await;
+    // The last report only counts the tables that failed. The reason comes with the table's own report.
+    let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let collected = reasons.clone();
+    let on_progress = move |progress: TransferProgress| {
+        if let (TransferStatus::Error, false, Some(reason)) = (&progress.status, progress.terminal, &progress.error) {
+            collected.lock().unwrap().push(format!("{}: {reason}", progress.table));
+        }
+    };
+    let prog = Box::pin(run_transfer(
+        state,
+        req,
+        src_type,
+        tgt_type,
+        source_pool_key,
+        target_pool_key,
+        None,
+        None,
+        on_progress,
+    ))
+    .await;
     match (&prog.status, &prog.error) {
         (TransferStatus::Done, None) => Ok(prog),
         (TransferStatus::Cancelled, _) => Err(format!("Cancelled after {} rows.", prog.rows_transferred)),
@@ -404,7 +421,11 @@ pub async fn run_database_transfer(
             "Stopped at table {} of {total} after {} rows: {}",
             prog.table_index,
             prog.rows_transferred,
-            reason.as_deref().unwrap_or("the transfer did not report completion")
+            [reason.clone().unwrap_or("the transfer did not report completion".into())]
+                .into_iter()
+                .chain(reasons.lock().unwrap().drain(..))
+                .collect::<Vec<_>>()
+                .join("\n")
         )),
     }
 }
