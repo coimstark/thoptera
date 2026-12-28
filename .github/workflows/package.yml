@@ -1,0 +1,205 @@
+name: Package
+
+# One platform of a release candidate: builds its package, then starts it on a computer that did not
+# build it. Called by thoptera-release.yml.
+
+on:
+  workflow_call:
+    inputs:
+      target: { type: string, required: true }
+      build-on: { type: string, required: true }
+      start-on: { type: string, required: true }
+      clean: { type: boolean, required: true }
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.100.0"
+  # The repository's release profile uses fat LTO on one unit, which needs more memory than
+  # the 7 GB of the arm64 macOS runners is sure to give.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  # Windows only: the C runtime goes into the program, so that it starts on a computer without
+  # the Visual C++ redistributable. The stack size repeats .cargo/config.toml.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/STACK:8388608
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ inputs.build-on }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install the libraries GPUI links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ inputs.target }}
+      # The caches of GitHub hold 10 GB for the repository, which CI needs. The dependencies are an
+      # artifact of an earlier candidate instead: the newest one from the default branch, compiled by
+      # the same tools with the same settings. Cargo compiles again what changed since.
+      - name: Find the dependencies of an earlier candidate
+        id: earlier
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key=$({
+            rustc -vV
+            case $RUNNER_OS in
+              macOS) xcodebuild -version; xcrun --show-sdk-version ;;
+              Linux) cc --version; ldd --version ;;
+              Windows) ls "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC" "C:/Program Files (x86)/Windows Kits/10/Lib" ;;
+            esac
+            cat .cargo/config.toml
+            sed -n '/^\[profile.release\]/,/^$/p' Cargo.toml
+            env | grep '^CARGO_PROFILE\|^CARGO_TARGET' | sort
+          } | git hash-object --stdin | cut -c1-12)
+          echo "name=deps-${{ inputs.target }}-$key" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.clean }}" = true ]; then exit 0; fi
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=deps-${{ inputs.target }}-$key" --jq '
+            [.artifacts[] | select(.expired | not)
+              | select(.workflow_run.head_branch == "${{ github.event.repository.default_branch }}"
+                  and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | last // empty | "\(.id) \(.workflow_run.id)"')
+          read -r id run <<< "$found" || true
+          if [ -z "$id" ]; then echo "None yet"; exit 0; fi
+          path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path)
+          if [ "$path" != .github/workflows/thoptera-release.yml ]; then echo "::warning::Artifact $id is of $path"; exit 0; fi
+          { echo "id=$id"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
+          echo "Dependencies compiled by run $run are used where they still fit." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        if: steps.earlier.outputs.id
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ steps.earlier.outputs.id }}
+          run-id: ${{ steps.earlier.outputs.run }}
+          github-token: ${{ github.token }}
+          path: deps
+          merge-multiple: true
+      - name: Unpack them
+        if: steps.earlier.outputs.id
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.cargo"
+          if ! { zstd -dc deps/target.tar.zst | tar -xf - && zstd -dc deps/cargo.tar.zst | tar -xf - -C "$HOME/.cargo"; }; then
+            rm -rf target "$HOME/.cargo/registry" "$HOME/.cargo/git"
+            echo "::warning::The dependencies could not be unpacked, so everything is compiled"
+          fi
+          rm -rf deps
+      # Git's Bash puts its own Perl first, which lacks modules that OpenSSL's build needs.
+      - name: Build OpenSSL with the full Perl
+        if: runner.os == 'Windows'
+        run: Add-Content $env:GITHUB_ENV "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe"
+      - name: Download the sources
+        run: cargo fetch --locked --target ${{ inputs.target }}
+      - name: Build
+        id: build
+        shell: bash
+        run: |
+          cargo build --release --locked --target ${{ inputs.target }} --timings --message-format=json-render-diagnostics |
+            "$(command -v python || command -v python3)" scripts/cargo-units.py record "${{ inputs.target }}" "$RUNNER_TEMP/units.json"
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        run: bash scripts/package-thoptera-macos.sh --skip-build --dmg --target ${{ inputs.target }}
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: bash scripts/package-thoptera-linux.sh --skip-build --target ${{ inputs.target }}
+      # A signing step for Windows belongs here; see CODE_SIGNING.md.
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        run: ./scripts/package-thoptera-windows.ps1 -SkipBuild -Target ${{ inputs.target }}
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: package-${{ inputs.target }}
+          path: |
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.zip
+            dist/*.exe
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        continue-on-error: true
+        with:
+          name: timings-${{ inputs.target }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: ignore
+      # For the next candidate. At most 2 GB, and upkeep.yml keeps only the newest of each platform.
+      - name: Pack the dependencies
+        id: pack
+        if: >-
+          github.ref_name == github.event.repository.default_branch && steps.earlier.outputs.name
+          && (steps.build.outputs.compiled != '0' || !steps.earlier.outputs.id)
+        continue-on-error: true
+        shell: bash
+        run: |
+          "$(command -v python || command -v python3)" scripts/cargo-units.py prune "$RUNNER_TEMP/units.json"
+          rm -rf deps && mkdir deps
+          tar -cf - target/release/build target/${{ inputs.target }}/release/build | zstd -T0 -q > deps/target.tar.zst
+          tar -cf - -C "$HOME/.cargo" registry/index registry/cache git | zstd -T0 -q > deps/cargo.tar.zst
+          size=$(du -sm deps | cut -f1)
+          echo "Dependencies for the next candidate: $size MB" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt 2048 ]; then echo "::warning::$size MB of dependencies are too many to keep"; exit 0; fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: steps.pack.outputs.ready
+        continue-on-error: true
+        with:
+          name: ${{ steps.earlier.outputs.name }}
+          path: deps
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+
+  start:
+    name: Start
+    needs: build
+    runs-on: ${{ inputs.start-on }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            app-icon
+            scripts
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: package-${{ inputs.target }}
+          path: dist
+      - name: Install a display and a software graphics driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers ./dist/*.deb
+      - name: Start the app from its package
+        shell: bash
+        run: bash scripts/start-package.sh dist start.png
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: start-${{ inputs.target }}
+          path: start.png
+          retention-days: 7
+          if-no-files-found: ignore

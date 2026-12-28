@@ -8,6 +8,11 @@ name: Thoptera Release
 
 on:
   workflow_dispatch:
+    inputs:
+      clean:
+        description: Compile everything, without the dependencies that an earlier candidate compiled
+        type: boolean
+        default: false
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 
@@ -18,19 +23,9 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: "0"
-  RUST_TOOLCHAIN: "1.100.0"
-  # The repository's release profile uses fat LTO on one unit, which needs more memory than
-  # the 7 GB of the arm64 macOS runners is sure to give.
-  CARGO_PROFILE_RELEASE_LTO: thin
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-  # Windows only: the C runtime goes into the program, so that it starts on a computer without
-  # the Visual C++ redistributable. The stack size repeats .cargo/config.toml.
-  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/STACK:8388608
-
 jobs:
+  # Each platform on its own: its package is started as soon as it is built, and running the failed
+  # jobs again leaves the other platforms alone.
   package:
     name: Package (${{ matrix.target }})
     if: github.event_name == 'workflow_dispatch'
@@ -38,112 +33,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: aarch64-apple-darwin }
+          - { target: aarch64-apple-darwin, build: macos-15, start: macos-15 }
           # Apple's tools compile for both. The Intel runners need twice as long.
-          - { os: macos-15, target: x86_64-apple-darwin }
+          - { target: x86_64-apple-darwin, build: macos-15, start: macos-15-intel }
           # The oldest runners, so that the binaries also start on older distributions.
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: windows-2022, target: x86_64-pc-windows-msvc }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - name: Install the libraries GPUI links to
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends \
-            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: ${{ matrix.target }}
-      # No cache: releases are rare, a cache would push out those of the CI runs, and what is
-      # released should come from its sources alone.
-      # Git's Bash puts its own Perl first, which lacks modules that OpenSSL's build needs.
-      - name: Build OpenSSL with the full Perl
-        if: runner.os == 'Windows'
-        run: Add-Content $env:GITHUB_ENV "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe"
-      - name: Build
-        shell: bash
-        run: |
-          start=$SECONDS
-          cargo build --release --locked --target ${{ matrix.target }}
-          echo "${{ matrix.target }}: built in $((SECONDS - start)) s, no cache" >> "$GITHUB_STEP_SUMMARY"
-      - name: Package for macOS
-        if: runner.os == 'macOS'
-        run: bash scripts/package-thoptera-macos.sh --skip-build --dmg --target ${{ matrix.target }}
-      - name: Package for Linux
-        if: runner.os == 'Linux'
-        run: bash scripts/package-thoptera-linux.sh --skip-build --target ${{ matrix.target }}
-      # A signing step for Windows belongs here; see CODE_SIGNING.md.
-      - name: Package for Windows
-        if: runner.os == 'Windows'
-        run: ./scripts/package-thoptera-windows.ps1 -SkipBuild -Target ${{ matrix.target }}
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: package-${{ matrix.target }}
-          path: |
-            dist/*.dmg
-            dist/*.tar.gz
-            dist/*.deb
-            dist/*.zip
-            dist/*.exe
-          retention-days: 30
-          compression-level: 0
-          if-no-files-found: error
-
-  # The packages themselves, on a computer that did not build them.
-  start:
-    name: Start (${{ matrix.package }})
-    needs: package
-    # Also when one package is missing: the others are worth starting.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15, package: aarch64-apple-darwin }
-          - { os: macos-15-intel, package: x86_64-apple-darwin }
-          - { os: ubuntu-24.04, package: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, package: aarch64-unknown-linux-gnu }
-          - { os: windows-2025, package: x86_64-pc-windows-msvc }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            app-icon
-            scripts
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        with:
-          name: package-${{ matrix.package }}
-          path: dist
-      - name: Install a display and a software graphics driver
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends xvfb xdotool imagemagick mesa-vulkan-drivers ./dist/*.deb
-      - name: Start the app from its package
-        shell: bash
-        run: bash scripts/start-package.sh dist start.png
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        if: always()
-        with:
-          name: start-${{ matrix.package }}
-          path: start.png
-          retention-days: 7
-          if-no-files-found: ignore
+          - { target: x86_64-unknown-linux-gnu, build: ubuntu-22.04, start: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, build: ubuntu-22.04-arm, start: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, build: windows-2022, start: windows-2025 }
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/package.yml
+    with:
+      target: ${{ matrix.target }}
+      build-on: ${{ matrix.build }}
+      start-on: ${{ matrix.start }}
+      clean: ${{ inputs.clean }}
 
   collect:
     name: Collect
-    needs: [package, start]
+    needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

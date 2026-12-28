@@ -1,0 +1,67 @@
+name: Upkeep
+
+# After every run of the two workflows below: reports how long each job waited and ran, starts jobs
+# again that never got a runner, and deletes caches that a newer one replaces. It checks nothing out.
+
+on:
+  workflow_run:
+    workflows: [Thoptera CI, Thoptera Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  RUN: ${{ github.event.workflow_run.id }}
+  ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+
+jobs:
+  upkeep:
+    name: Upkeep
+    if: github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Times
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]' | jq -s . > jobs.json
+          {
+            echo "${{ github.event.workflow_run.name }}, [run $RUN](https://github.com/$GH_REPO/actions/runs/$RUN), attempt $ATTEMPT"
+            echo
+            echo "| Job | Result | Waited | Ran |"
+            echo "|---|---|--:|--:|"
+            # Jobs that an earlier attempt finished keep its times, so they seem to start before they were created.
+            jq -r 'def minutes(a; b): ((b | fromdate) - (a | fromdate)) / 60 * 10 | round / 10;
+              .[] | select(.conclusion != "skipped" and .started_at >= .created_at)
+              | if .runner_id == 0 then "| \(.name) | no runner | \(minutes(.created_at; .completed_at)) min | |"
+                else "| \(.name) | \(.conclusion) | \(minutes(.created_at; .started_at)) min | \(minutes(.started_at; .completed_at)) min |" end' jobs.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      # GitHub cancels a job that got no runner in 15 minutes, which happens to macOS. Such a job has
+      # no runner and no steps. If anything else failed, a person has to look first.
+      - name: Start again what never got a runner
+        if: github.event.workflow_run.conclusion == 'failure'
+        run: |
+          waited=$(jq '[.[] | select(.conclusion | IN("success", "skipped") | not)]
+            | length > 0 and all(.conclusion == "cancelled" and .runner_id == 0 and (.steps | length) == 0)' jobs.json)
+          if [ "$waited" = true ] && [ "$ATTEMPT" -lt 6 ]; then
+            gh run rerun "$RUN" --failed
+            echo "Only jobs without a runner failed. Started again." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # One generation of the CI caches fills most of the 10 GB. An old one would push out a useful one.
+      - name: Delete replaced caches
+        if: github.event.workflow_run.head_branch == github.event.repository.default_branch
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/caches?ref=refs/heads/${{ github.event.repository.default_branch }}&per_page=100" --jq '.actions_caches[]' |
+            jq -sr 'map(select(.key | startswith("v0-rust-"))) | group_by(.key | sub("(-[0-9a-f]{8}){2}$"; ""))[]
+              | sort_by(.created_at)[:-1][] | "caches/\(.id) \(.key)"' > replaced
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" --jq '.artifacts[]' |
+            jq -sr 'map(select((.name | startswith("deps-")) and (.expired | not))) | group_by(.name | sub("-[0-9a-f]{12}$"; ""))[]
+              | sort_by(.created_at)[:-1][] | "artifacts/\(.id) \(.name)"' >> replaced
+          while read -r path name; do
+            gh api --method DELETE "repos/$GH_REPO/actions/$path" && echo "Deleted $name"
+          done < replaced

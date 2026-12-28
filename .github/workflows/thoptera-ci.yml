@@ -18,6 +18,7 @@ on:
       - "Cargo.lock"
       - "clippy.toml"
       - "rustfmt.toml"
+      - "scripts/cargo-units.py"
       - "scripts/third-party-licenses.py"
       - ".github/workflows/thoptera-ci.yml"
   pull_request:
@@ -82,7 +83,13 @@ jobs:
           # The dependencies are good even when a test is not.
           cache-on-failure: true
           save-if: ${{ github.ref_name == github.event.repository.default_branch }}
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy
+        shell: bash
+        run: |
+          cargo clippy --locked --all-targets --message-format=json-render-diagnostics -- -D warnings |
+            python3 scripts/cargo-units.py record Clippy "$RUNNER_TEMP/units.json"
+      - name: Keep only what this build used in the cache
+        run: python3 scripts/cargo-units.py prune "$RUNNER_TEMP/units.json"
 
   test:
     name: Test (${{ matrix.name }})
@@ -114,7 +121,6 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       # The engine is a dependency like any other, so it is in this cache too.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        id: cache
         with:
           shared-key: test
           # The dependencies are good even when a test is not.
@@ -128,14 +134,9 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          start=$SECONDS
-          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --timings --lib --test integration
-          {
-            echo "| ${{ matrix.name }} | cache hit: ${{ steps.cache.outputs.cache-hit || 'false' }} |"
-            echo "|---|---|"
-            echo "| Build | $((SECONDS - start)) s |"
-            echo "| Target directory | $(du -sh target | cut -f1) |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --timings --lib --test integration \
+            --message-format=json-render-diagnostics |
+            "$(command -v python || command -v python3)" scripts/cargo-units.py record "${{ matrix.name }}" "$RUNNER_TEMP/units.json"
       # Takes seconds here. In a package it would fail after the release build.
       - name: Licences of the linked crates
         shell: bash
@@ -173,6 +174,13 @@ jobs:
           docker pull --quiet mysql:8.4 & docker pull --quiet mongo:8.0 & wait
           mold -run cargo test --locked \
             --test integration -- --ignored container_
+      - name: Keep only what this build used in the cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          "$(command -v python || command -v python3)" scripts/cargo-units.py prune "$RUNNER_TEMP/units.json"
+          echo "Target directory for the cache: $(du -sh target | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: always()
         with:
