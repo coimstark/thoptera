@@ -22,6 +22,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "grid::rows_are_sorted_and_paged", feature: PAGES, run: sort_and_page },
     Scenario { name: "grid::a_draft_is_kept_until_it_is_decided", feature: EDITS, run: draft },
     Scenario { name: "grid::cells_are_copied_and_pasted_with_keys", feature: EDITS, run: copy_and_paste },
+    Scenario { name: "grid::a_range_is_added_up_copied_and_turned", feature: EDITS, run: ranges },
     Scenario { name: "grid::tables_opened_in_a_hurry_stay_apart", feature: PAGES, run: hurry },
     Scenario { name: "grid::text_and_bytes_are_told_apart", feature: EDITS, run: text_and_bytes },
     Scenario { name: "grid::any_text_arrives_as_it_was_typed", feature: EDITS, run: any_text },
@@ -219,6 +220,49 @@ fn copy_and_paste(folder: &Path) {
     app.wait_for("1 staged change(s)");
     app.press("main-s");
     shop.wait_for("select name from products where id = 4", "Foam mat");
+}
+
+fn ranges(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.open();
+    app.click("132");
+    app.press("shift-down");
+    app.press("shift-down");
+    app.wait_for_part("3 cells · Sum 518 · Average 172.666667 · Min 76 · Max 310");
+    app.click_control(Role::Button, "Copy the selection or the page as…");
+    app.choose("List of Values for SQL");
+    app.wait_for_message("Copied as List of Values for SQL");
+    expect("the list", app.clipboard().unwrap_or_default(), "(132, 76, 310)");
+
+    // Both columns, with a value that is NULL and one that is not saved yet.
+    app.double_click("Wool socks");
+    app.replace_text("Wool | socks");
+    app.press("enter");
+    app.click("Wool | socks");
+    app.press("shift-down");
+    app.click_control(Role::Button, "Copy the selection or the page as…");
+    app.choose("Markdown");
+    app.wait_for_message("Copied as Markdown");
+    let markdown = app.clipboard().unwrap_or_default();
+    expect("the pending value", markdown.contains("Wool \\| socks") && markdown.contains("Trekking poles"), true);
+
+    app.click_control(Role::Button, "Show Rows as Columns");
+    app.wait_for("Row 1");
+    app.click_control(Role::Button, "Show Rows as Columns");
+    app.wait_until_gone("Row 1");
+
+    // The arrangement of the columns stays when the table is opened again.
+    app.click("Discard");
+    app.right_click("Shelter");
+    app.choose("Hide category");
+    app.wait_until_gone("Shelter");
+    app.press("main-w");
+    app.wait_until_gone("Two-person tent");
+    let table = app.wait_for_at("products", |at| at.x < px(TREE));
+    app.double_click_at(table);
+    app.wait_for("Two-person tent");
+    expect("the hidden column", app.sees("Shelter"), false);
+    expect("the file", shop.ask("select name from products where id = 8"), "Wool socks");
 }
 
 /// Three tables before the first has arrived: every tab shows its own rows.

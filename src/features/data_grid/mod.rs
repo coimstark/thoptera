@@ -1,3 +1,4 @@
+pub mod binary;
 mod cell_menu;
 pub mod selection;
 
@@ -3113,7 +3114,7 @@ pub fn render_details_panel_body(
                         )
                         .into_any_element(),
                     CellValueKind::LongText => {
-                        div().child(Textarea::new(&text_editor).h(px(120.0)).readonly(read_only)).into_any_element()
+                        div().child(Textarea::new(&text_editor).h(px(240.0)).readonly(read_only)).into_any_element()
                     }
                     CellValueKind::Boolean if read_only => {
                         let (lbl, st_badge) = match shown_boolean {
@@ -3162,7 +3163,15 @@ pub fn render_details_panel_body(
                         .bg(c.code_background.hsla())
                         .font_family(mono.clone())
                         .text_size(px(ty_mono.size))
-                        .child(audited_text(div().text_color(c.text.hsla()), pretty.clone()))
+                        .overflow_x_scrollbar()
+                        .children(
+                            binary::bytes_of(shown)
+                                .map_or_else(|| pretty.clone(), |bytes| binary::dump(&bytes))
+                                .lines()
+                                .map(|line| {
+                                    audited_text(div().whitespace_nowrap().text_color(c.text.hsla()), line.to_string())
+                                }),
+                        )
                         .into_any_element(),
                     CellValueKind::Scalar | CellValueKind::Null => div()
                         .child(control_sized(Input::new(&edit_input).disabled(read_only), ControlSize::Small, cx))
@@ -3200,6 +3209,43 @@ pub fn render_details_panel_body(
                                         toast(w, cx, Status::Info, "Copied value", None);
                                     },
                                 ))
+                                .when(binary::bytes_of(shown).is_some(), |d| {
+                                    let (value, column) = (shown.clone(), col_name.clone());
+                                    d.child(Button::new("det-save-file", "Save to File…").ghost().small().on_click(
+                                        move |_, window, cx| binary::save_to_file(&value, &column, window, cx),
+                                    ))
+                                })
+                                .when(!read_only && is_binary_type(col_ty), |d| {
+                                    let grid = grid_entity.clone();
+                                    let cell = CellCoord { row: row_ix, col: col_idx };
+                                    d.child(
+                                        Button::new("det-load-file", "Load from File…").ghost().small().on_click(
+                                            move |_, window, cx| binary::load_from_file(&grid, cell, window, cx),
+                                        ),
+                                    )
+                                })
+                                .when(
+                                    edit_kind == CellValueKind::LongText && display.trim_start().starts_with('<'),
+                                    |d| {
+                                        let editor = text_editor.clone();
+                                        d.child(Button::new("det-format-xml", "Format XML").ghost().small().on_click(
+                                            move |_, window, cx| match binary::indented_xml(&editor.read(cx).value()) {
+                                                Ok(text) => {
+                                                    editor.update(cx, |editor, cx| editor.set_value(text, window, cx))
+                                                }
+                                                Err(problem) => {
+                                                    toast(
+                                                        window,
+                                                        cx,
+                                                        Status::Warning,
+                                                        "Not formatted",
+                                                        Some(problem.into()),
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                    },
+                                )
                                 .when(!read_only, |d| {
                                     d.child(
                                         div()
@@ -3223,35 +3269,40 @@ pub fn render_details_panel_body(
                                                     });
                                                 },
                                             ))
-                                            .when(!matches!(kind_stage, CellValueKind::Boolean), |r| {
-                                                r.child(Button::new("det-stage", "Stage").tonal().small().on_click(
-                                                    move |_, _, cx| {
-                                                        let new_val = {
-                                                            let gr = ge_stage.read(cx);
-                                                            match kind_stage {
-                                                                CellValueKind::Json => {
-                                                                    gr.cell_json_editor.read(cx).value().to_string()
+                                            .when(
+                                                !matches!(kind_stage, CellValueKind::Boolean | CellValueKind::Binary),
+                                                |r| {
+                                                    r.child(Button::new("det-stage", "Stage").tonal().small().on_click(
+                                                        move |_, _, cx| {
+                                                            let new_val = {
+                                                                let gr = ge_stage.read(cx);
+                                                                match kind_stage {
+                                                                    CellValueKind::Json => {
+                                                                        gr.cell_json_editor.read(cx).value().to_string()
+                                                                    }
+                                                                    CellValueKind::LongText => {
+                                                                        gr.cell_text_editor.read(cx).value().to_string()
+                                                                    }
+                                                                    _ => {
+                                                                        gr.cell_edit_input.read(cx).value().to_string()
+                                                                    }
                                                                 }
-                                                                CellValueKind::LongText => {
-                                                                    gr.cell_text_editor.read(cx).value().to_string()
-                                                                }
-                                                                _ => gr.cell_edit_input.read(cx).value().to_string(),
-                                                            }
-                                                        };
-                                                        ge_stage.update(cx, |s, cx| {
-                                                            s.table_state.update(cx, |tbl, cx| {
-                                                                tbl.delegate_mut().stage_cell(
-                                                                    row_ix,
-                                                                    col_idx,
-                                                                    staged_text_value(&ty_stage, new_val),
-                                                                );
-                                                                tbl.refresh(cx);
+                                                            };
+                                                            ge_stage.update(cx, |s, cx| {
+                                                                s.table_state.update(cx, |tbl, cx| {
+                                                                    tbl.delegate_mut().stage_cell(
+                                                                        row_ix,
+                                                                        col_idx,
+                                                                        staged_text_value(&ty_stage, new_val),
+                                                                    );
+                                                                    tbl.refresh(cx);
+                                                                });
+                                                                cx.notify();
                                                             });
-                                                            cx.notify();
-                                                        });
-                                                    },
-                                                ))
-                                            }),
+                                                        },
+                                                    ))
+                                                },
+                                            ),
                                     )
                                 }),
                         ),
@@ -3513,6 +3564,12 @@ fn sync_inspector_editors(
     kind
 }
 
+fn is_binary_type(col_type: &str) -> bool {
+    let lower = col_type.to_ascii_lowercase();
+    ["bytea", "blob", "binary"].iter().any(|name| lower.contains(name))
+        || ["raw", "long raw", "image"].contains(&lower.split('(').next().unwrap_or_default().trim())
+}
+
 pub fn classify_cell_value(col_type: &str, raw: &serde_json::Value) -> CellValueKind {
     if raw.is_null() {
         return CellValueKind::Null;
@@ -3523,12 +3580,14 @@ pub fn classify_cell_value(col_type: &str, raw: &serde_json::Value) -> CellValue
     if is_json_sql_type(col_type) || looks_like_json_value(raw) {
         return CellValueKind::Json;
     }
-    let lower = col_type.to_ascii_lowercase();
-    if lower.contains("bytea") || lower.contains("blob") || lower.contains("binary") {
+    if is_binary_type(col_type) {
         return CellValueKind::Binary;
     }
     if let serde_json::Value::String(s) = raw
-        && (s.contains('\n') || s.chars().count() > 80)
+        && (col_type.to_ascii_lowercase().contains("xml")
+            || s.starts_with("<?xml")
+            || s.contains('\n')
+            || s.chars().count() > 80)
     {
         return CellValueKind::LongText;
     }

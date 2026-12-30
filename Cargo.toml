@@ -65,6 +65,7 @@ serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_ord
 chrono = { version = "0.4", features = ["serde"] }
 # Exact sums and comparisons of what the servers send. In the tree anyway.
 num-bigint = "0.4"
+quick-xml = "0.41"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "6"
 iana-time-zone = "0.1"

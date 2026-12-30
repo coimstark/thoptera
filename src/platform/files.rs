@@ -24,6 +24,26 @@ pub fn choose_folder(prompt: &str, window: &mut Window, cx: &mut App) -> Task<Op
     choose(true, prompt, window, cx)
 }
 
+/// Where a new file goes. The dialog of the system asks before it replaces one.
+pub fn choose_new_file(name: &str, window: &mut Window, cx: &mut App) -> Task<Option<PathBuf>> {
+    if cx.has_global::<FileAnswers>() {
+        return Task::ready(cx.global_mut::<FileAnswers>().0.pop_front().expect("an answer for the dialog"));
+    }
+    let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+    let name = name.replace(['/', '\\', ':'], "_");
+    let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+    window.spawn(cx, async move |cx| match chosen.await {
+        Ok(Ok(path)) => path,
+        Ok(Err(error)) => {
+            let detail = Some(format!("{error:#}").into());
+            let _ = cx
+                .update(|window, cx| toast(window, cx, Status::Danger, "The file dialog could not be opened", detail));
+            None
+        }
+        Err(_) => None,
+    })
+}
+
 /// `None` when the user closed the dialog. That it cannot be opened is said here.
 fn choose(folder: bool, prompt: &str, window: &mut Window, cx: &mut App) -> Task<Option<PathBuf>> {
     if cx.has_global::<FileAnswers>() {

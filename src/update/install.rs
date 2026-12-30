@@ -43,7 +43,7 @@ impl Installation {
         Self::of(program, owned_by_dpkg)
     }
 
-    fn of(program: &Path, packaged: impl Fn(&Path) -> bool) -> Result<Self, NotUpdatable> {
+    pub(super) fn of(program: &Path, packaged: impl Fn(&Path) -> bool) -> Result<Self, NotUpdatable> {
         const UNKNOWN: NotUpdatable = "This copy was not installed from a package of Thoptera.";
         let folder = program.parent().ok_or(UNKNOWN)?;
         let new = |kind, root: &Path| Ok(Self { kind, root: root.into(), program: program.into() });

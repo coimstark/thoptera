@@ -5,7 +5,7 @@ use dbx_core::db::QueryResult;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::table::{TableState};
+use gpui_kit::component::table::TableState;
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 

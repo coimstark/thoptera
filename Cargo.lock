@@ -11683,6 +11683,7 @@ dependencies = [
  "prism-components",
  "prism-ui",
  "prism-visual",
+ "quick-xml 0.41.0",
  "reqwest",
  "rust-embed",
  "rustix",
