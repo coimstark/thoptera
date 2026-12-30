@@ -42,7 +42,7 @@ impl QueryTabState {
 
     fn read_for_completion(&mut self, need: Need, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
-        let Some(connection) = self.connection_id.clone() else { return };
+        let Some(connection) = self.connection_id.clone().filter(|_| !self.closed) else { return };
         if !self.completion_catalog.borrow_mut().asked.insert(need.clone()) {
             return;
         }

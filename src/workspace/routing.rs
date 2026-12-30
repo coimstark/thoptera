@@ -505,12 +505,20 @@ impl ThopteraWorkspace {
             .collect();
         for query in &queries {
             self.cancel_query(query.entity_id());
+            query.update(cx, |query, _| query.closed = true);
         }
         let connection = id.clone();
         let fut =
             cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| disconnect_connection(state, connection));
         cx.spawn_in(window, async move |this, cx| {
-            let Some(()) = succeeded(fut.await, "The connection was not closed", cx) else { return };
+            let Some(()) = succeeded(fut.await, "The connection was not closed", cx) else {
+                let _ = in_own_window(&this, cx, |_, _, cx| {
+                    for query in queries {
+                        query.update(cx, |query, _| query.closed = false);
+                    }
+                });
+                return;
+            };
             let _ = in_own_window(&this, cx, |ws, window, cx| {
                 // The server has rolled back what was open.
                 for query in queries {
@@ -570,6 +578,12 @@ impl ThopteraWorkspace {
                     Ok(dbs) => {
                         ws.tracker.finish(&task_id, TaskStatus::Completed, None);
                         ws.connected_ids.insert(cfg.id.clone());
+                        for tab in &ws.tabs {
+                            let DocumentTab::Query(query) = tab else { continue };
+                            query.update(cx, |query, _| {
+                                query.closed &= query.connection_id.as_ref() != Some(&cfg.id);
+                            });
+                        }
                         ws.active_connection_id = Some(cfg.id.clone());
                         ws.recents.retain(|id| id != &cfg.id);
                         ws.recents.insert(0, cfg.id.clone());

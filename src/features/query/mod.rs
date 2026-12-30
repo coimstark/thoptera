@@ -45,6 +45,8 @@ pub struct QueryTabState {
     pub completion_catalog: Rc<RefCell<completion::Catalog>>,
     /// Counts how often the catalog was started anew: what was read for an earlier one is dropped.
     completion_epoch: u64,
+    /// The user closed the connection. Typing must not open it again, running does.
+    pub closed: bool,
     /// The template that is being filled in.
     fields: Option<completion::Fields>,
     guide: completion::Guide,
@@ -126,6 +128,7 @@ impl QueryTabState {
             completion,
             completion_catalog,
             completion_epoch: 0,
+            closed: false,
             fields: None,
             guide,
             seen: (initial_sql.len(), 0),
@@ -172,6 +175,7 @@ impl QueryTabState {
     pub fn begin_execution(&mut self, conn_id: String, sql: String) -> u64 {
         self.execution_seq = self.execution_seq.wrapping_add(1);
         self.running = true;
+        self.closed = false;
         self.error = None;
         self.executed_connection_id = Some(conn_id);
         self.executed_sql = Some(sql);

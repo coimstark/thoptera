@@ -158,6 +158,16 @@ fn one_is_closed_and_opened_again(folder: &Path) {
     app.choose("Close Connection");
     app.until("no session on the server", |_| (sessions() == "0").then_some(()));
     expect("the text", app.sql(), "insert into harbours values (7)");
+    // Suggestions read names, and for that the connection must not come back by itself.
+    app.replace_text("select * from pg_class c where c.rel");
+    app.settle();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.settle();
+    expect("sessions while typing", sessions(), "0");
+    app.press("escape");
+    app.replace_text("select id from harbours");
+    app.press("main-enter");
+    app.wait_for_part("Result (1)");
 }
 
 fn one_is_renamed_copied_and_deleted(folder: &Path) {
