@@ -381,7 +381,7 @@ Release:
 
 Workflows, for the builds after 0.1.4: reuse of dependencies between candidates, smaller CI caches, a separate chain for each platform, automatic restart of jobs without a runner. Implemented; syntax checked with actionlint, the queries tried against past runs. What a candidate gains is not measured yet: [`packaging.md`](packaging.md).
 
-### Towards 0.1.5, 2026-12-28
+### 0.1.5, 2026-12-28 to 30
 
 Completion in the editor was rewritten: it replaces the word under the cursor, knows schemas, tables, views, columns, aliases and functions with their place in the statement, and loads names in the background. No release candidate was built.
 
@@ -415,7 +415,7 @@ Later, 2026-12-29:
 
 Later, 2026-12-30. The work was taken up again from the repositories, the pull requests and the CI: `96f4bf56a` was the last commit, everything was pushed, nothing was published after 0.1.4.
 
-A prospective user asked for more completion "so that SQL beginners like me can use it". The rewritten completion is in no release yet, so most likely they saw 0.1.4 with its doubled letters; nobody asked them. What was really missing: explanations, key marks, joins from foreign keys, templates, parameters. All of it is implemented, in the ordinary editor and without a separate mode.
+A prospective user asked for more completion "so that SQL beginners like me can use it". The rewritten completion was in no release then, so most likely they saw 0.1.4 with its doubled letters; nobody asked them. What was really missing: explanations, key marks, joins from foreign keys, templates, parameters. All of it is implemented, in the ordinary editor and without a separate mode.
 
 | Check | Result |
 |---|---|
@@ -440,6 +440,19 @@ Later on 2026-12-30, after the owner's yes to a corrected copy of gpui-component
 | Compared with DBeaver, DataGrip and DBX | [`navicat-lessons.md`](navicat-lessons.md). Taken over: scopes of subqueries and `WITH`, columns instead of `*`, everything not aggregated for `GROUP BY`, the columns of an `INSERT` |
 | Two corrections of DBX that concerned us too | Typing in the editor opened a connection that the user had closed. In SQLite a row whose key is text and one whose key is the same bytes were taken for each other. Both corrected and automatically tested |
 | The review of 18361 | A robot found three cases, all real, and the same code was in our engine: bytes of PostgreSQL arrived in Kingbase as text; Doris, StarRocks, GoldenDB and SUNDB lost their defaults; a constant default of `timestamp(3)` was left out. Corrected in the pull request (`38d9e3cb9`: 761 tests of transfers, and PostgreSQL to MariaDB live verified) and with the same commit in our engine, `ba037be8f` |
+
+Release:
+
+| Check | Result |
+|---|---|
+| CI 52768600627 on `f2231d7ec` | Passed on all three systems, macOS in the second attempt: the first got no runner |
+| Long runs 52768592438 on the same commit | Passed: the memory of long sessions, and the build that counts what is still held |
+| `tibero::tibero_writes` on the same commit, built in the CI and run here | Live verified on macOS ARM64: 14 of 14, now with the suggestions; 26 names created, 0 left, no new object in the catalog |
+| Candidate 52768600052 on the same commit | Passed in the sixth attempt; only macOS jobs without a runner were started again. All five packages started on a runner that did not build them, and their pictures were looked at. The native journeys passed 4 of 4 on Windows, Linux x64 and Linux ARM64 |
+| [0.1.5](https://github.com/coimstark/thoptera/releases/tag/v0.1.5), published 2026-12-30 | Tag `v0.1.5` is `f2231d7ec`. Promoted by run 52804435550 without compiling. GitHub's digests of all 10 files equal the candidate. Downloaded again, all 10 agree with them and with `SHA256SUMS`, and the attestations hold |
+| Installer of 0.1.5 and Zscaler | Cut off near its end for about 14 minutes after publication, then complete with the right checksum. Only after that was it approved for the mirror |
+
+- On the Windows runner, whose screen is 1024 by 768, the window is taller than the screen: its title bar and status bar are cut. Seen in the start picture, not corrected.
 
 - **Decided:** while the server does not tell all keys at once, they are read only for schemas of up to 40 tables.
 - **Disk:** a build of the engine's tests needs 4 to 5 GB. Two builds at a time left 237 MB on the owner's Mac on 2026-12-30; one build failed, no container was harmed. Build one thing at a time there.
@@ -467,9 +480,9 @@ Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts with
 |---|---|
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
-## State of 0.1.4
+## State of 0.1.5
 
-What is open, sorted on 2026-12-28.
+What is open, sorted on 2026-12-30.
 
 | Class | Items |
 |---|---|
@@ -485,4 +498,5 @@ What is open, sorted on 2026-12-28.
 2. Remove `vendor/gpui-component` when PRISM accepts gpui-kit 1.1.0 or newer.
 3. Tibero from Windows.
 4. Operate in the window what is listed above as tested without it.
-5. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
+5. Fit the first window to a small screen, as on the Windows runner.
+6. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.
