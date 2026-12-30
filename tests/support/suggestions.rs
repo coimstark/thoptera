@@ -201,6 +201,20 @@ async fn assert_functions_are_known(state: &Arc<AppState>, cfg: &ConnectionConfi
                 continue;
             }
         }
+        // Conditions, which Tibero does not know as values.
+        let condition = match name {
+            "JSON_EQUAL" => "JSON_EQUAL('{}', '{}')",
+            "JSON_EXISTS" => r#"JSON_EXISTS('{"a": 1}', '$.a')"#,
+            "LNNVL" => "LNNVL(1 = 2)",
+            "REGEXP_LIKE" => "REGEXP_LIKE('a', 'a')",
+            _ => "",
+        };
+        if cfg.db_type == DatabaseType::Tibero && !condition.is_empty() {
+            let sql = format!("SELECT 1 FROM DUAL WHERE {condition}");
+            if refusal(state, cfg, database, &sql).await.is_none() {
+                continue;
+            }
+        }
         missing.push(name);
     }
     assert!(missing.is_empty(), "this server does not know {missing:?}");

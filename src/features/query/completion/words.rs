@@ -53,6 +53,22 @@ fn families(db_type: DatabaseType) -> &'static [&'static str] {
 /// Words of the common list that these databases do not know.
 fn unknown(db_type: DatabaseType) -> &'static [&'static str] {
     match families(db_type).first() {
+        // The functions at the end were asked for on a Tibero 7 server.
+        Some(&"oracle") if db_type == DatabaseType::Tibero => &[
+            "LIMIT",
+            "TEXT",
+            "TIME",
+            "BIGINT",
+            "BIT",
+            "BINARY",
+            "RECURSIVE",
+            "DEALLOCATE",
+            "APPROX_COUNT_DISTINCT",
+            "CEILING",
+            "NTH_VALUE",
+            "STANDARD_HASH",
+            "WIDTH_BUCKET",
+        ],
         Some(&"oracle") => &["LIMIT", "TEXT", "TIME", "BIGINT", "BIT", "BINARY", "RECURSIVE", "DEALLOCATE"],
         Some(&"sqlserver") => &["LIMIT", "RECURSIVE", "NULLS"],
         Some(&"sqlite") => &[

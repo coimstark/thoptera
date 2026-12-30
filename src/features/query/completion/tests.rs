@@ -738,5 +738,6 @@ fn functions_of_another_server_are_left_out() {
     };
     assert!(on(false) && !on(true));
     assert!(!functions_of(Sqlite, false).contains(&"GREATEST") && functions_of(Postgres, false).contains(&"GREATEST"));
+    assert!(!functions_of(Tibero, false).contains(&"CEILING") && functions_of(Tibero, false).contains(&"CEIL"));
     assert!(!labels_on(Sqlite, "trun|").iter().any(|l| l == "TRUNCATE"));
 }
