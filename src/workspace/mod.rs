@@ -1668,17 +1668,14 @@ impl ThopteraWorkspace {
             }),
             on_disconnect_connection: Rc::new({
                 let this = this.clone();
-                move |cid, _window, cx| {
-                    let _ = this.update(cx, |ws, cx| {
-                        ws.connected_ids.remove(&cid);
-                        if ws.active_connection_id.as_deref() == Some(cid.as_str()) {
-                            ws.active_connection_id = None;
-                            ws.active_database = None;
-                        }
-                        ws.sync_assistant_context(cx);
-                        ws.persist_session(cx);
-                        cx.notify();
-                    });
+                move |cid, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.request_close_connection(cid, false, window, cx));
+                }
+            }),
+            on_reconnect_connection: Rc::new({
+                let this = this.clone();
+                move |cid, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.request_close_connection(cid, true, window, cx));
                 }
             }),
             on_duplicate_connection: Rc::new({

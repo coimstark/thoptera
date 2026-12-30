@@ -4,7 +4,7 @@
 
 | Component | Repository / Crate | Exact Version / Tag | Exact Commit / Artifact | License |
 |---|---|---|---|---|
-| **DBX Engine** | `https://github.com/t8y2/dbx`, through the branch `thoptera` of `https://github.com/coimstark/dbx` | `v0.6.85` | `98d85d34`, and our commit named in `Cargo.toml` | Apache-2.0 |
+| **DBX Engine** | `https://github.com/t8y2/dbx`, through the branch `thoptera` of `https://github.com/coimstark/dbx` | `main` of 2026-12-30, 279 commits after `v0.6.85` | `a5bc68c07`, and our commit named in `Cargo.toml` | Apache-2.0 |
 | **PRISM UI** | `https://github.com/luisfarfan/prism-ui` / crates.io `prism-ui` | `0.4.0` (`v0.4.0`) | crates.io `0.4.0` | MIT OR Apache-2.0 |
 | **GPUI Kit** | `gpui-kit` / `gpui-component` / `gpui-base` | `0.13.0` (`=0.13.0`) | crates.io `0.13.0` (`gpui-pre` `0.3.16`) | Apache-2.0 |
 | **PRISM Visual** | `prism-visual` | `0.4.0` | crates.io `0.4.0` | MIT OR Apache-2.0 |
@@ -12,7 +12,7 @@
 
 Upstream's `src-tauri/Cargo.toml` is always one release behind its tag: `v0.6.85` still says 0.6.84.
 
-No newer stable release existed on 2026-12-26.
+No newer stable release existed on 2026-12-30. `main` was taken because it holds corrections of transfers, backups and data types that the assignment asked for.
 
 ## Upstream History, Licensing & Attribution
 

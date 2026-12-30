@@ -413,6 +413,26 @@ Later, 2026-12-29:
 | Completion for Tibero | Live verified, read-only: the schemas and the tables of the login are suggested, in 4.3 s with connecting |
 | Tree, Objects list and grid with the keyboard; notices beside Commit and Discard | Automatically tested |
 
+Later, 2026-12-30. The work was taken up again from the repositories, the pull requests and the CI: `96f4bf56a` was the last commit, everything was pushed, nothing was published after 0.1.4.
+
+A prospective user asked for more completion "so that SQL beginners like me can use it". The rewritten completion is in no release yet, so most likely they saw 0.1.4 with its doubled letters; nobody asked them. What was really missing: explanations, key marks, joins from foreign keys, templates, parameters. All of it is implemented, in the ordinary editor and without a separate mode.
+
+| Check | Result |
+|---|---|
+| Completion | Automatically tested: 27 scenarios and the unit tests. The regressions `selSELECT frFROM` and alias to `BY` stay |
+| DBX `main` of 2026-12-30 (`a5bc68c07`, 279 commits), merged into the fork as `b7a1b7cff` | `dbx-core` 5,205 of 5,205; the smaller crates passed; `dbx-cli`, `dbx-mcp`, `dbx-web` and the desktop app compile. What each of our commits was worth: [`upstream-sync.md`](upstream-sync.md) |
+| Thoptera on that engine | Automatically tested on macOS ARM64: unit 129 of 129, integration 7 passed and 11 ignored, behaviour 117 of 117 with PostgreSQL, MariaDB, Redis and SQLite, 136 pictures without a difference |
+| Foreign keys of a schema in one query, Tibero and PostgreSQL | PostgreSQL automatically tested. Tibero: **not verified**. Before, one query for each table took 48.8 s for 153 tables (live, measured) |
+| Tibero on 2026-12-30 | Live verified in the morning, read-only, with the engine before the merge: names in 0.01 to 0.8 s, the template for a page of rows runs. Since the afternoon **blocked**: the server closes every connection at once, also those of the unchanged SDK |
+| Views of MySQL, restored into another database after the source was dropped | Live verified on MySQL 8.4.13 and MariaDB 10.11.6: five views give the same rows |
+| PostgreSQL to MariaDB with bytes, decimals, microseconds and defaults | Live verified. DBX's own `main` refuses the same table |
+| *Close Connection* | Defect: it only folded the tree, and no caller of `disconnect_connection` existed. Corrected, with *Reconnect* as in t8y2/dbx#17855; `connections::one_is_closed_and_opened_again` counts the sessions on the server |
+
+Offered to DBX: [17976](https://github.com/t8y2/dbx/pull/17976), [17977](https://github.com/t8y2/dbx/pull/17977) and [17978](https://github.com/t8y2/dbx/pull/17978) are merged. The review of [17975](https://github.com/t8y2/dbx/pull/17975) found three real cases; answered on 2026-12-30 with a correction, and waiting. New: [18361](https://github.com/t8y2/dbx/pull/18361), PostgreSQL's bytes, digits and defaults in MySQL; 761 tests of transfers passed there.
+
+- **Decided:** while the server does not tell all keys at once, they are read only for schemas of up to 40 tables.
+- **Disk:** a build of the engine's tests needs 4 to 5 GB. Two builds at a time left 237 MB on the owner's Mac on 2026-12-30; one build failed, no container was harmed. Build one thing at a time there.
+
 - `timestamptz` of PostgreSQL becomes `DATETIME` in MySQL and MariaDB with the clock time of the session. The zone is lost: the target has no type for it.
 - What runs for whom, on which engine, stands under "Working days" and "Engines" in [`feature-parity.md`](feature-parity.md).
 
@@ -421,7 +441,7 @@ Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts with
 ## Not verified
 
 - **Behaviour:** what no scenario covers is listed for each feature in [`feature-parity.md`](feature-parity.md). The largest gaps: choosing in the dialogs of the system for files, SQL Server, Oracle and the other engines without a server, native journeys on macOS, and an answer of a live AI provider.
-- **Memory:** every list of suggestions that opened leaves about 50 KB, a defect of gpui-component 0.13.0. See [`performance.md`](performance.md).
+- **Memory:** every list of suggestions that opened leaves about 50 KB, a defect of gpui-component 0.13.0. The correction exists upstream ([4877](https://github.com/longbridge/gpui-kit/pull/4877)), PRISM 0.5.0 still requires 0.13.0. Carrying the corrected crate in this repository needs the owner's yes. See [`performance.md`](performance.md).
 - **Tibero:** TLS against a real server; databases that are not UTF-8; Tibero 6; transfers with Oracle; the client from Windows and from Intel Macs; writing from Linux.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
 - **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
@@ -435,6 +455,7 @@ Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts with
 
 | Blocker | Needed from the owner |
 |---|---|
+| The memory of the list of suggestions | A yes to `vendor/gpui-component`: the published 0.13.0 with the three files of pull request 4877, until PRISM moves on |
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
 ## State of 0.1.4
@@ -451,8 +472,8 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. 0.1.5: release notes and the candidate, when the owner asks for it.
-2. Watch the first reports about 0.1.4. With the next two candidates, measure the reuse of dependencies.
+1. The writing check and the foreign keys on Tibero, as soon as the server answers.
+2. Watch the first reports about 0.1.5, and the reuse of dependencies between candidates.
 3. Tibero from Windows.
 4. Operate in the window what is listed above as tested without it.
 5. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

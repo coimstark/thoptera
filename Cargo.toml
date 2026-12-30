@@ -1,6 +1,6 @@
 [package]
 name = "thoptera-desktop"
-version = "0.1.4"
+version = "0.1.5"
 description = "Thoptera — Native cross-platform database management workspace powered by DBX, GPUI, and PRISM UI"
 authors = ["COIM"]
 license = "Apache-2.0"

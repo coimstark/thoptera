@@ -1,12 +1,12 @@
 //! Adding, changing and losing connections, and what a restart keeps.
 use std::path::Path;
 
-use gpui_kit::Role;
+use gpui_kit::{MouseButton, Role, px};
 
 use crate::Scenario;
 use crate::postgres::Server;
 use crate::queries::write;
-use crate::rentals::{open, save};
+use crate::rentals::{TREE, open, save};
 use crate::screen::{Screen, expect};
 
 const fn scenario(name: &'static str, run: fn(&Path)) -> Scenario {
@@ -19,6 +19,7 @@ pub const SCENARIOS: &[Scenario] = &[
     scenario("connections::wrong_input_is_refused_and_corrected", wrong_input_is_refused_and_corrected),
     scenario("connections::a_server_that_is_down_is_tried_again", a_server_that_is_down_is_tried_again),
     scenario("connections::a_lost_server_comes_back", a_lost_server_comes_back),
+    scenario("connections::one_is_closed_and_opened_again", one_is_closed_and_opened_again),
     scenario("connections::a_silent_server_is_given_up", a_silent_server_is_given_up),
     scenario("connections::one_is_renamed_copied_and_deleted", one_is_renamed_copied_and_deleted),
     scenario("connections::read_only_means_read_only", read_only_means_read_only),
@@ -116,6 +117,47 @@ fn a_lost_server_comes_back(folder: &Path) {
     server.start_again();
     app.press("main-enter");
     app.wait_for("42");
+}
+
+/// Closing ends the sessions on the server and takes back what is open, after asking. The text stays.
+fn one_is_closed_and_opened_again(folder: &Path) {
+    let (server, mut app) = open(folder, "CREATE TABLE harbours (id int PRIMARY KEY)");
+    let sessions = || {
+        let others = "backend_type = 'client backend' AND pid <> pg_backend_pid()";
+        server.ask(&format!("SELECT count(*) FROM pg_stat_activity WHERE {others}"))
+    };
+    let mut tree = app.wait_for_at("Outdoor shop", |at| at.x < px(TREE));
+    app.wait_for("harbours");
+    app.press("main-n");
+    app.replace_text("insert into harbours values (7)");
+    app.press("escape");
+    app.click("Tx");
+    app.wait_for("In Tx");
+    app.press("main-enter");
+    app.wait_for_part("Result (0)");
+    for verb in ["Reconnect", "Close Connection"] {
+        app.press_mouse(tree, MouseButton::Right, 1);
+        app.choose(verb);
+        app.wait_for_part("open transaction");
+        app.press("escape");
+        app.wait_for("In Tx"); // Nothing is lost before the answer.
+    }
+    app.press_mouse(tree, MouseButton::Right, 1);
+    app.choose("Reconnect");
+    app.wait_for_part("open transaction");
+    app.click_control(Role::Button, "Reconnect");
+    app.wait_until_gone("In Tx");
+    app.wait_for("harbours");
+    expect("the insert was taken back", server.ask("SELECT count(*) FROM harbours"), "0");
+    expect("the text", app.sql(), "insert into harbours values (7)");
+    app.press("main-enter");
+    app.until("the row", |_| (server.ask("SELECT count(*) FROM harbours") == "1").then_some(()));
+
+    tree = app.wait_for_at("Outdoor shop", |at| at.x < px(TREE));
+    app.press_mouse(tree, MouseButton::Right, 1);
+    app.choose("Close Connection");
+    app.until("no session on the server", |_| (sessions() == "0").then_some(()));
+    expect("the text", app.sql(), "insert into harbours values (7)");
 }
 
 fn one_is_renamed_copied_and_deleted(folder: &Path) {

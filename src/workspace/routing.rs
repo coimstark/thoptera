@@ -14,12 +14,12 @@ use uuid::Uuid;
 use crate::app::{
     AppServices, DocsExportFormat, TablePageQuery, append_query_history, apply_grid_save, begin_manual_tx,
     build_table_page_sql, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
-    count_table_rows, databases_of, delete_connection, deploy_schema_diff, execute_in_manual_tx, execute_multi_sql,
-    explain_sql, export_database_docs, failed_statement, fetch_table_page, first_schema, get_all_columns, get_columns,
-    get_table_ddl, list_foreign_keys, list_foreign_keys_for_database, list_functions, list_schemas, list_tables,
-    load_builder_catalog, load_connections, load_query_history, load_saved_sql, load_session, load_table_structure,
-    needs_password, rollback_manual_tx, rolled_back_notice, save_connection, save_session, start_backup_worker,
-    test_connection, unlock_connection_writes,
+    count_table_rows, databases_of, delete_connection, deploy_schema_diff, disconnect_connection, execute_in_manual_tx,
+    execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page, first_schema,
+    get_all_columns, get_columns, get_table_ddl, list_foreign_keys, list_foreign_keys_for_database, list_functions,
+    list_schemas, list_tables, load_builder_catalog, load_connections, load_query_history, load_saved_sql,
+    load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice, save_connection,
+    save_session, start_backup_worker, test_connection, unlock_connection_writes,
 };
 use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
@@ -46,6 +46,15 @@ const SESSION_AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from
 fn sample_sql(db_type: DatabaseType) -> String {
     let from = if matches!(db_type, DatabaseType::Oracle | DatabaseType::Tibero) { " FROM DUAL" } else { "" };
     format!("-- Press {}↵ to run statement\nSELECT 1 AS ok{from};\n", crate::platform::mod_key_symbol())
+}
+
+/// What follows once a connection is open.
+#[derive(Clone)]
+enum After {
+    Load(Entity<DataGridViewState>),
+    OpenDefault,
+    /// The tabs stay as they are.
+    Stay,
 }
 
 impl ThopteraWorkspace {
@@ -430,7 +439,7 @@ impl ThopteraWorkspace {
     }
 
     pub fn connect_and_open(&mut self, cfg: ConnectionConfig, window: &mut Window, cx: &mut Context<Self>) {
-        self.connect_then(cfg, None, window, cx);
+        self.connect_then(cfg, After::OpenDefault, window, cx);
     }
 
     /// Loads a grid, opening its connection first if this session has not done so.
@@ -443,19 +452,84 @@ impl ThopteraWorkspace {
         let conn_id = grid.read(cx).connection_id.clone();
         let closed = !self.connected_ids.contains(&conn_id);
         match self.connections.iter().find(|c| c.id == conn_id).cloned().filter(|_| closed) {
-            Some(cfg) => self.connect_then(cfg, Some(grid.clone()), window, cx),
+            Some(cfg) => self.connect_then(cfg, After::Load(grid.clone()), window, cx),
             None => self.reload_grid(grid, window, cx),
         }
     }
 
-    /// Connects, then loads `grid` or, without one, opens the connection's default tab.
-    fn connect_then(
-        &mut self,
-        cfg: ConnectionConfig,
-        grid: Option<Entity<DataGridViewState>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Closes the connection to the server. Tabs and their text stay; what the server would undo is
+    /// named first. With `reopen` a new connection takes its place.
+    pub fn request_close_connection(&mut self, id: String, reopen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let of_connection = |tab: &&DocumentTab| matches!(tab, DocumentTab::Query(q) if q.read(cx).connection_id.as_deref() == Some(id.as_str()));
+        let losses: Vec<_> =
+            self.tabs.iter().filter(of_connection).filter_map(|tab| Self::pending_work(tab, cx)).collect();
+        if losses.is_empty() {
+            self.close_connection(id, reopen, window, cx);
+            return;
+        }
+        let (question, verb) = if reopen {
+            ("Reconnect and lose uncommitted work?", "Reconnect")
+        } else {
+            ("Close the connection and lose uncommitted work?", "Close Connection")
+        };
+        let this = cx.entity().downgrade();
+        confirm(window, cx, question, losses.join("\n"), verb, true, move |window, cx| {
+            let _ = this.update(cx, |ws, cx| ws.close_connection(id.clone(), reopen, window, cx));
+        });
+    }
+
+    fn close_connection(&mut self, id: String, reopen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = move |ws: &mut Self, id: &str, cx: &mut Context<Self>| {
+            ws.connected_ids.remove(id);
+            if !reopen && ws.active_connection_id.as_deref() == Some(id) {
+                ws.active_connection_id = None;
+                ws.active_database = None;
+            }
+            ws.sync_assistant_context(cx);
+            ws.persist_session(cx);
+            cx.notify();
+        };
+        let Ok(state) = cx.global::<AppServices>().app_state() else {
+            closed(self, &id, cx);
+            return;
+        };
+        let queries: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| match tab {
+                DocumentTab::Query(query) if query.read(cx).connection_id.as_deref() == Some(id.as_str()) => {
+                    Some(query.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for query in &queries {
+            self.cancel_query(query.entity_id());
+        }
+        let connection = id.clone();
+        let fut =
+            cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| disconnect_connection(state, connection));
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(()) = succeeded(fut.await, "The connection was not closed", cx) else { return };
+            let _ = in_own_window(&this, cx, |ws, window, cx| {
+                // The server has rolled back what was open.
+                for query in queries {
+                    query.update(cx, |query, cx| {
+                        query.txn_session_id = None;
+                        cx.notify();
+                    });
+                }
+                closed(ws, &id, cx);
+                if let Some(cfg) = ws.connections.iter().find(|cfg| cfg.id == id).filter(|_| reopen).cloned() {
+                    ws.connect_then(cfg, After::Stay, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Connects, then does what `after` says.
+    fn connect_then(&mut self, cfg: ConnectionConfig, after: After, window: &mut Window, cx: &mut Context<Self>) {
         if self.report_unavailable_profile(window, cx) {
             return;
         }
@@ -475,7 +549,7 @@ impl ThopteraWorkspace {
             let (name, account) = (cfg.name.clone(), cfg.username.clone());
             prompt_password(window, cx, name.into(), account.into(), move |password, window, cx| {
                 let cfg = ConnectionConfig { password, ..cfg.clone() };
-                let _ = this.update(cx, |ws, cx| ws.connect_then(cfg, grid.clone(), window, cx));
+                let _ = this.update(cx, |ws, cx| ws.connect_then(cfg, after.clone(), window, cx));
             });
             return;
         }
@@ -513,14 +587,17 @@ impl ThopteraWorkspace {
                             exp.tables_by_scope.clear();
                             exp.set_databases(dbs, cx);
                         });
-                        match &grid {
-                            Some(grid) => {
+                        match &after {
+                            After::Load(grid) => {
                                 let database = grid.read(cx).database.clone();
                                 ws.active_database = Some(database.clone());
                                 ws.reload_grid(grid, window, cx);
                                 ws.fetch_schemas_for_connection(cfg.id.clone(), database, window, cx);
                             }
-                            None => {
+                            After::Stay => {
+                                ws.fetch_schemas_for_connection(cfg.id.clone(), default_db.clone(), window, cx);
+                            }
+                            After::OpenDefault => {
                                 // Whoever opened something else meanwhile keeps it in front.
                                 let now = ws
                                     .front_document()

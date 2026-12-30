@@ -39,4 +39,19 @@ Cargo prints an error about `plugins/sdk/cli/templates/…/Cargo.toml` when it r
 
 ## Our changes to the engine
 
-`git log v0.6.85..thoptera` in the fork lists them. Upstream gets the ones that are useful to DBX as small pull requests; the state is in [`ledger.md`](ledger.md).
+`git log --first-parent --no-merges upstream/main..thoptera` in the fork lists them. Upstream gets the ones that are useful to DBX as small pull requests; the state is in [`ledger.md`](ledger.md).
+
+What each was worth when `main` of 2026-12-30 was merged:
+
+| Commits | Subject | State |
+|---|---|---|
+| `5a6f605b3`, `522a5793f` | Tunnels without IPv6 | Superseded: DBX took our correction and then holds the port while it is chosen. DBX's version |
+| `7d24324f5`, `df5e869c6` | Column types of SQLite results | Integrated. DBX's version |
+| `ad56682dd`, `6eb5280c5` | Why a PostgreSQL transaction failed | Integrated |
+| `e9267c1c2`, `2a7960f5f` | MySQL views without the name of their database | Required. Extended by `8c40aa20e`, which DBX's reviewer asked for |
+| `f1e30b7d9` | Bytes, digits and defaults from PostgreSQL to MySQL | Required |
+| `112cca205`, `1209ca429` | Checking the certificate of MySQL | Required. Security; goes to DBX through the owner |
+| `b04a63a7a`, `879239381` | Saved secrets of a profile | Required, Thoptera only |
+| `d0b56d986` and later `tibero` commits | The Tibero driver | Required, Thoptera only |
+| `9f2945b2a` | Target column of each source column | Required. New code of DBX (indexes for Dameng) was adapted to it |
+| `a680a3456`, `4a6af1398`, `fb528bc01` | Check constraints, triggers, parameters of SQL Server | Required; DBX has no screen for them |

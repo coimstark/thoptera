@@ -849,6 +849,7 @@ pub struct ExplorerCallbacks {
     pub on_select_database: crate::features::UiFn1<String>,
     pub on_connect_connection: crate::features::UiFn1<ConnectionConfig>,
     pub on_disconnect_connection: crate::features::UiFn1<String>,
+    pub on_reconnect_connection: crate::features::UiFn1<String>,
     pub on_edit_connection: crate::features::UiFn1<ConnectionConfig>,
     pub on_duplicate_connection: crate::features::UiFn1<ConnectionConfig>,
     pub on_delete_connection: crate::features::UiFn1<String>,
@@ -985,6 +986,7 @@ pub fn render_explorer_sidebar(
             props.connections.iter().filter(|cfg| !cfg.read_only).map(|cfg| (cfg.id.clone(), cfg.db_type)).collect();
         let cb_connect = callbacks.on_connect_connection.clone();
         let cb_disconnect = callbacks.on_disconnect_connection.clone();
+        let cb_reconnect = callbacks.on_reconnect_connection.clone();
         let cb_sel_conn = callbacks.on_select_connection.clone();
         let cb_edit_conn = callbacks.on_edit_connection.clone();
         let cb_dup_conn = callbacks.on_duplicate_connection.clone();
@@ -1202,6 +1204,7 @@ pub fn render_explorer_sidebar(
                                     let on_edit_icon = cb_edit_conn.clone();
                                     let on_ctx_conn = cb_connect.clone();
                                     let on_ctx_disc = cb_disconnect.clone();
+                                    let on_ctx_reconn = cb_reconnect.clone();
                                     let on_ctx_edit = cb_edit_conn.clone();
                                     let on_ctx_dup = cb_dup_conn.clone();
                                     let on_ctx_del = cb_del_conn.clone();
@@ -1242,6 +1245,8 @@ pub fn render_explorer_sidebar(
                                             let cid_del = cfg_ctx.id.clone();
                                             let on_conn_m = on_ctx_conn.clone();
                                             let on_disc_m = on_ctx_disc.clone();
+                                            let on_reconn_m = on_ctx_reconn.clone();
+                                            let cid_reconn = cfg_ctx.id.clone();
                                             let on_edit_m = on_ctx_edit.clone();
                                             let on_dup_m = on_ctx_dup.clone();
                                             let on_del_m = on_ctx_del.clone();
@@ -1257,7 +1262,10 @@ pub fn render_explorer_sidebar(
                                                 })
                                             })
                                             .when(is_connected, |m| {
-                                                m.item(PopupMenuItem::new("New Query").on_click(move |_, w, cx| {
+                                                m.item(PopupMenuItem::new("Reconnect").on_click(move |_, w, cx| {
+                                                    on_reconn_m(cid_reconn.clone(), w, cx);
+                                                }))
+                                                .item(PopupMenuItem::new("New Query").on_click(move |_, w, cx| {
                                                     on_q_m(w, cx);
                                                 }))
                                                 .item(

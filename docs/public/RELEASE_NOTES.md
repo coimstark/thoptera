@@ -1,23 +1,35 @@
-Your databases, one workspace. Thoptera is an open-source database manager for macOS, Windows and Linux, and still a preview. Its engine is [DBX](https://github.com/t8y2/dbx) 0.6.85.
+Your databases, one workspace. Thoptera is an open-source database manager for macOS, Windows and Linux, and still a preview. Its engine is [DBX](https://github.com/t8y2/dbx), as of 30 December 2026.
 
-## New in 0.1.4
+## New in 0.1.5
 
-**Tibero: writing works, and was checked on a real server.** Editing in the grid, the query editor, manual transactions, structure changes, sequences, views, triggers and procedures, import and export, and copying tables to and from PostgreSQL and MariaDB. The first complete check found these defects, all fixed:
+**Writing SQL is much easier, also for beginners.** The list of suggestions now replaces the letters you typed. Before, accepting one could turn `sel` into `selSELECT`.
 
-- Edits of dates and large objects in the grid were refused or stored wrongly.
-- Saving a procedure, function or trigger lost its last semicolon and left it invalid.
-- Creating and changing tables in the designer, dropping an index of another schema and copying a table used statements that Tibero refuses.
-- Imports and transfers into Tibero failed on several types, on bytes and on long text, and replaced emoji. Transfers out of it could round numbers and lost fractions of a second.
-- After a transfer, the numbering of an identity column started at 1 again and met the copied numbers.
-- Definitions and backups left out the indexes of a table.
+- It opens by itself where a name belongs: after `FROM`, `JOIN`, `ON`, `WHERE`, `BY` and `SET`, and as you type anywhere else. Tab accepts, Escape closes, and whoever types everything is not disturbed.
+- Beside the list stands what a word or function does, with an example. Columns show their type, their table, whether they are a key, and their comment. Under the editor stand the parameters of the function you are in, or what can follow next.
+- After `JOIN`, tables that a foreign key links come first, with the condition written for you. A condition guessed from names says that it is a guess.
+- Templates bring whole statements, for the language of your server and with the real columns of a table. Tab goes from field to field. Your own snippets are suggested too.
+- One slip, such as `FORM`, is forgiven and corrected with Tab.
 
-**Removed: the two older ways to reach Tibero,** the vendor's library ("Native Lib Dir") and the external driver over SSH ("Driver Host"). The built-in client does the same with nothing to install, and the external driver could run a statement in the wrong schema. A connection that used a driver host says so when you open it. Edit it, check host and port of the database, add an SSH tunnel if only another computer reaches it, and save.
+All of it works on your computer, without AI.
 
-**New address:** [thoptera.coim.uk](https://thoptera.coim.uk/), with the files of each release under [downloads](https://thoptera.coim.uk/downloads/).
+**Fixed, and worth knowing:**
+
+- *Close Connection* only folded the tree and left the sessions open on the server. It now ends them, and asks first when a transaction is open. *Reconnect* is new; tabs and their text stay.
+- Copying PostgreSQL tables to MySQL or MariaDB refused tables with some defaults, stored bytes as text, and lost decimals and fractions of a second.
+- A MySQL view restored into a database with another name could read the wrong rows, when it also used a table of the same name from another database or a `WITH` query of that name.
+- Changing a MySQL index with a descending column could make the column ascending without a word. It is refused now.
+- *Stop* ended the statements of every tab, and running twice in a row did the work twice. Closing a tab while a statement runs asks first.
+- Opening another connection closed the tree of the first one. New queries could use the wrong database after another one was chosen.
+- Redis: a value shown only in part can no longer be saved over the whole one, and saving refuses when another program changed the key.
+- MongoDB: databases and collections in the tree did not open.
+
+**Also new:** tree, object list and grid work with the keyboard; several cells can be marked, copied and pasted; Ctrl+Shift+Z redoes on Linux and Windows.
+
+**Known:** each time the list of suggestions opens, about 50 KB of memory stay until you quit. The defect is in a library and is already corrected there; Thoptera will take that version as soon as it can.
 
 Saved connections, passwords and open tabs stay as they are.
 
-**Updating:** install it over the old version. From 0.1.2 or 0.1.3, that is all.
+**Updating:** install it over the old version. From 0.1.2 or newer, that is all. From 0.1.3 or older, a Tibero connection that used a driver host has to be edited once: enter host and port of the database.
 
 **From 0.1.0 or 0.1.1**, saved passwords move into your profile, where they are encrypted and no longer depend on the macOS keychain. When you first use a saved password, macOS asks one last time for access to the keychain, or Thoptera asks for the master password you set. This moves your passwords once. If you refuse, nothing is lost and you are asked the next time. Older versions cannot read the saved passwords afterwards, so copy your profile folder first if you may want to go back.
 
