@@ -16,6 +16,7 @@ pub fn all(site: &Arc<Site>) -> Vec<(&'static str, Check)> {
         ("editor", Box::pin(editor(site()))),
         ("read-only connection", Box::pin(read_only(site()))),
         ("designer", Box::pin(designer(site()))),
+        ("suggestions", Box::pin(suggested(site()))),
         ("objects", Box::pin(objects(site()))),
         ("csv", Box::pin(csv(site()))),
         ("sql file", Box::pin(sql_file(site()))),
@@ -54,6 +55,15 @@ impl Site {
         let done = apply_dml_statements(state, id, database, statements.clone()).await;
         assert!(done.is_ok(), "{statements:#?}: {done:?}");
     }
+}
+
+async fn suggested(site: Arc<Site>) {
+    let columns = "ID NUMBER(10) PRIMARY KEY, NAME VARCHAR2(40)";
+    let people = site.create("TABLE", "SGP", &format!("CREATE TABLE $ ({columns})")).await;
+    let columns = "ID NUMBER(10) PRIMARY KEY, PERSON NUMBER(10), TOTAL NUMBER(10,2)";
+    let key = format!("FOREIGN KEY (PERSON) REFERENCES {people} (ID)");
+    let orders = site.create("TABLE", "SGO", &format!("CREATE TABLE $ ({columns}, {key})")).await;
+    crate::suggestions::assert_suggestions_run(&site.state, &site.cfg, &site.database, &people, &orders).await;
 }
 
 async fn grid(site: Arc<Site>) {

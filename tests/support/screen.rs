@@ -205,16 +205,29 @@ impl Screen {
         self.cx.update_window(self.window(), |_, window, cx| f(window, cx)).expect("the window is open")
     }
 
-    /// Does something and demands that everything it made is released afterwards. GPUI counts what is
+    /// Does something `times` times and demands that it does not leave something behind each time.
+    /// What is on the screen now was made since, too, but that is there once. GPUI counts what is
     /// held only when it was built with `GPUI_LEAK_DETECTION=1`; otherwise the report says so.
-    pub fn gives_back(&mut self, act: impl FnOnce(&mut Self)) {
+    pub fn gives_back(&mut self, times: usize, act: impl FnOnce(&mut Self)) {
         self.settle();
         let before = self.cx.update(|cx| cx.leak_detector_snapshot());
         act(self);
         self.settle();
-        self.cx.update(|cx| cx.assert_no_new_leaks(&before));
         let counted = option_env!("GPUI_LEAK_DETECTION").is_some_and(|value| !value.is_empty());
         measure("what is still held was counted (1) or not (0)", f64::from(u8::from(counted)));
+        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.cx.update(|cx| cx.assert_no_new_leaks(&before));
+        }));
+        let Err(told) = held else { return };
+        let told = told.downcast_ref::<String>().expect("GPUI tells what is held");
+        let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+        for line in told.lines().filter_map(|line| line.strip_prefix("Leaked handle for entity ")) {
+            *kinds.entry(line.split(" (").next().unwrap_or(line)).or_default() += 1;
+        }
+        for (kind, count) in &kinds {
+            measure(&format!("still held: {kind}"), *count as f64);
+        }
+        assert!(!kinds.is_empty() && kinds.values().all(|count| *count < times), "held after each time: {kinds:?}");
     }
 
     pub fn frame(&mut self) -> Vec<TextFact> {

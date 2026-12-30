@@ -26,6 +26,8 @@ pub struct Token {
     open: bool,
     /// The parentheses that it stands in, or the branch of a `UNION`.
     group: usize,
+    /// The group between this parenthesis and the one that closes it.
+    opens: usize,
 }
 
 fn quotes_with_backslash(db_type: DatabaseType) -> bool {
@@ -36,6 +38,56 @@ fn quotes_with_backslash(db_type: DatabaseType) -> bool {
     )
 }
 
+/// The length of `$$…$$` or `$tag$…$tag$` and of its tag, if it ends.
+fn dollar_text(text: &str) -> Option<(usize, usize)> {
+    let tag = 1 + text[1..].find('$')? + 1;
+    let named = text[1..tag - 1]
+        .chars()
+        .enumerate()
+        .all(|(ix, c)| c == '_' || c.is_alphabetic() || (ix > 0 && c.is_alphanumeric()));
+    let end = tag + text[tag..].find(&text[..tag])? + tag;
+    named.then_some((end, tag))
+}
+
+/// `q'[it's]'`: the length up to its end.
+fn chosen_quotes(text: &str) -> Option<Option<usize>> {
+    let from = 1 + usize::from(text.starts_with(['n', 'N']));
+    let mut chars = text.get(from - 1..)?.chars();
+    if !matches!(chars.next(), Some('q' | 'Q')) || chars.next() != Some('\'') {
+        return None;
+    }
+    let open = chars.next()?;
+    let close = match open {
+        '[' => ']',
+        '(' => ')',
+        '{' => '}',
+        '<' => '>',
+        other => other,
+    };
+    let inner = from + 1 + open.len_utf8();
+    Some(text[inner..].find(&format!("{close}'")).map(|end| inner + end + close.len_utf8() + 1))
+}
+
+/// The tokens around `cursor`: inside the body of a function in `$$` the ones of the body.
+fn tokens_at(text: &str, cursor: usize, db_type: DatabaseType) -> Vec<Token> {
+    let mut all = tokens(text, db_type);
+    let holds = |t: &Token| t.kind == Kind::Text && t.range.start < cursor && cursor < t.range.end;
+    while let Some(body) = all.iter().find(|t| holds(t)).map(|t| t.range.clone()) {
+        let Some((_, tag)) = Some(&text[body.clone()]).filter(|t| t.starts_with('$')).and_then(dollar_text) else {
+            break;
+        };
+        let inner = body.start + tag..body.end - tag;
+        if !(inner.start..=inner.end).contains(&cursor) {
+            break;
+        }
+        all = tokens(&text[inner.clone()], db_type);
+        for token in &mut all {
+            token.range = token.range.start + inner.start..token.range.end + inner.start;
+        }
+    }
+    all
+}
+
 pub fn tokens(text: &str, db_type: DatabaseType) -> Vec<Token> {
     use DatabaseType::*;
     let backslash = quotes_with_backslash(db_type);
@@ -44,6 +96,11 @@ pub fn tokens(text: &str, db_type: DatabaseType) -> Vec<Token> {
     let hash_comment = matches!(db_type, Mysql | Goldendb | Gbase | Doris | StarRocks);
     let hash_name = matches!(db_type, Oracle | OceanbaseOracle | Dameng | Yashandb | Tibero | SqlServer);
     let brackets = matches!(db_type, SqlServer | Sqlite | Access);
+    let chooses_quotes = matches!(db_type, Oracle | OceanbaseOracle | Dameng | Yashandb | Tibero);
+    let dollars = matches!(
+        db_type,
+        Postgres | Redshift | Gaussdb | OpenGauss | Kingbase | Highgo | Uxdb | Vastbase | Sundb | Kwdb | DuckDb
+    );
     let in_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || (hash_name && c == '#');
 
     let mut out = Vec::new();
@@ -58,6 +115,10 @@ pub fn tokens(text: &str, db_type: DatabaseType) -> Vec<Token> {
             (Kind::Comment, (rest.find('\n').unwrap_or(rest.len()), true))
         } else if rest.starts_with("/*") {
             (Kind::Comment, until(rest.find("*/").map(|end| end + 2)))
+        } else if let Some(end) = Some(rest).filter(|_| chooses_quotes).and_then(chosen_quotes) {
+            (Kind::Text, until(end))
+        } else if let Some((end, _)) = Some(rest).filter(|_| dollars && c == '$').and_then(dollar_text) {
+            (Kind::Text, (end, false))
         } else if c == '\'' || (c == '"' && double_is_text) {
             (Kind::Text, until(closing(rest, c, backslash)))
         } else if c == '"' || c == '`' || (brackets && c == '[') {
@@ -73,7 +134,7 @@ pub fn tokens(text: &str, db_type: DatabaseType) -> Vec<Token> {
         } else {
             (Kind::Symbol, (c.len_utf8(), false))
         };
-        out.push(Token { kind, range: at..at + len, open, group: 0 });
+        out.push(Token { kind, range: at..at + len, open, group: 0, opens: 0 });
         at += len;
     }
     out
@@ -114,15 +175,36 @@ pub enum Join {
     Condition,
 }
 
+/// A name in a statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Name {
+    pub text: String,
+    /// As it stands there. Written another way it could be another name: without quotes many
+    /// databases turn it into upper or lower case.
+    pub written: String,
+}
+
+/// Places where columns stand alone, without their table.
+pub enum Bare<'a> {
+    /// `USING (…)`: what both sides of the join have.
+    Shared(&'a Source, Vec<&'a Source>),
+    /// The columns that a statement writes to, and those that stand there already.
+    Target(&'a Source, Vec<String>),
+}
+
 /// A table that a statement names, or a query in its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     pub path: Vec<String>,
     pub alias: Option<String>,
+    /// [`Self::name`] as it stands in the statement.
+    pub written: String,
     /// The tokens of a query in parentheses.
     pub body: Option<Range<usize>>,
     /// Names given to the columns of `body`.
-    pub columns: Vec<String>,
+    pub columns: Vec<Name>,
+    /// Whether `body` sees the tables before it.
+    lateral: bool,
     group: usize,
     /// The word before it: `FROM`, `JOIN`, a comma…
     at: usize,
@@ -164,13 +246,30 @@ pub struct Place {
     start: usize,
 }
 
+/// Words after a table that are no name for it, although they could be one.
+const NO_ALIAS: [&str; 13] = [
+    "FINAL",
+    "PREWHERE",
+    "QUALIFY",
+    "TABLESAMPLE",
+    "SAMPLE",
+    "PIVOT",
+    "UNPIVOT",
+    "FORCE",
+    "IGNORE",
+    "ASOF",
+    "SEMI",
+    "ANTI",
+    "POSITIONAL",
+];
+
 const SET_OPERATORS: [&str; 4] = ["UNION", "INTERSECT", "EXCEPT", "MINUS"];
 
 impl<'a> Statement<'a> {
     /// The statement at `cursor` and the word there. `None` where nothing is to be suggested:
     /// in text, comments, numbers, parameters and new names.
     pub fn at(text: &'a str, cursor: usize, db_type: DatabaseType) -> Option<(Self, Place)> {
-        let all = tokens(text, db_type);
+        let all = tokens_at(text, cursor, db_type);
         let inside = |t: &Token| t.range.start < cursor && (cursor < t.range.end || (t.open && cursor == t.range.end));
         if all.iter().any(|t| matches!(t.kind, Kind::Text | Kind::Comment) && inside(t)) {
             return None;
@@ -233,12 +332,47 @@ impl<'a> Statement<'a> {
                 stack.pop();
                 stack.push(self.parents.len() - 1);
             }
-            self.tokens[ix].group = *stack.last().unwrap_or(&0);
+            let group = *stack.last().unwrap_or(&0);
+            self.tokens[ix].group = group;
             if self.is(ix, "(") {
-                self.parents.push(Some(self.tokens[ix].group));
-                stack.push(self.parents.len() - 1);
+                // `FROM (a JOIN b ON …) JOIN c`: these parentheses hide nothing.
+                let opens = if self.groups_tables(ix) {
+                    group
+                } else {
+                    self.parents.push(Some(group));
+                    self.parents.len() - 1
+                };
+                self.tokens[ix].opens = opens;
+                stack.push(opens);
             }
         }
+    }
+
+    /// Whether the parenthesis at `ix` stands around tables of `FROM` and not around a query.
+    fn groups_tables(&self, ix: usize) -> bool {
+        let first = (ix + 1..self.tokens.len()).find(|ix| self.str(*ix) != "(");
+        let is_query = first.is_some_and(|ix| self.any(ix, &["SELECT", "WITH", "VALUES", "TABLE", "FROM"]));
+        !is_query && ix.checked_sub(1).is_some_and(|before| self.precedes_table(before))
+    }
+
+    /// Whether a table follows what stands at `ix`.
+    fn precedes_table(&self, ix: usize) -> bool {
+        let token = &self.tokens[ix];
+        match token.kind {
+            Kind::Word => self.introduces_table(ix),
+            Kind::Symbol if self.str(ix) == "," => self.in_from(ix, token.group),
+            Kind::Symbol if self.str(ix) == "(" => token.opens == token.group && self.groups_tables(ix),
+            _ => false,
+        }
+    }
+
+    fn name_at(&self, ix: usize) -> Name {
+        Name { text: self.unquoted(ix), written: self.str(ix).to_string() }
+    }
+
+    /// The names between the parenthesis at `open` and its end.
+    fn names_in(&self, open: usize) -> Vec<usize> {
+        (open + 1..self.closing(open)).filter(|ix| self.is_name(*ix)).collect()
     }
 
     fn place(&self, cursor: usize) -> Option<Place> {
@@ -276,7 +410,7 @@ impl<'a> Statement<'a> {
             return None;
         }
         let group = match start.checked_sub(1) {
-            Some(ix) if self.str(ix) == "(" => self.parents.iter().rposition(|p| *p == Some(self.tokens[ix].group)),
+            Some(ix) if self.str(ix) == "(" => Some(self.tokens[ix].opens),
             Some(ix) => Some(self.tokens[ix].group),
             None => Some(0),
         };
@@ -312,7 +446,7 @@ impl<'a> Statement<'a> {
     fn introduces_table(&self, ix: usize) -> bool {
         let previous = |words: &[&str]| ix > 0 && self.any(ix - 1, words);
         if self.is(ix, "FROM") {
-            return self.is_query(ix, self.tokens[ix].group) && !previous(&["DISTINCT"]);
+            return ix == 0 || self.is_query(ix, self.tokens[ix].group) && !previous(&["DISTINCT"]);
         }
         if self.is(ix, "UPDATE") {
             return !previous(&["FOR", "ON", "DO", "KEY", "THEN", "OR", "BEFORE", "AFTER"]);
@@ -321,16 +455,20 @@ impl<'a> Statement<'a> {
             return self.str(ix + 1) != "(" && self.is_query(ix, self.tokens[ix].group);
         }
         self.any(ix, &["JOIN", "INTO", "TABLE"])
+            || (self.is(ix, "STRAIGHT_JOIN") && !previous(&["SELECT", "DISTINCT", "ALL"]))
+            || (self.is(ix, "APPLY") && previous(&["CROSS", "OUTER"]))
             || (self.any(ix, &["ONLY", "LATERAL"]) && previous(&["FROM", "JOIN", "UPDATE"]))
             || (ix == 0 && self.any(ix, &["DESC", "DESCRIBE", "TRUNCATE"]))
     }
 
     /// The word that starts the clause at `before`.
     fn clause(&self, before: usize, group: usize) -> &'a str {
-        const CLAUSES: [&str; 14] = [
+        const CLAUSES: [&str; 16] = [
             "SELECT",
             "FROM",
             "JOIN",
+            "STRAIGHT_JOIN",
+            "APPLY",
             "ON",
             "USING",
             "WHERE",
@@ -369,13 +507,16 @@ impl<'a> Statement<'a> {
         let has_one = self.is_name(last) && (self.is_name(before) || self.str(before) == ")" || self.is(before, "AS"));
         let clause = self.clause(last, group);
         !has_one
-            && (self.is(before, "UPDATE") || ["SELECT", "FROM", "JOIN"].iter().any(|c| clause.eq_ignore_ascii_case(c)))
+            && (self.is(before, "UPDATE")
+                || ["SELECT", "FROM", "JOIN", "STRAIGHT_JOIN", "APPLY"].iter().any(|c| clause.eq_ignore_ascii_case(c)))
     }
 
     fn expects(&self, start: usize, group: usize) -> Option<Expects> {
         let Some(last) = start.checked_sub(1) else { return Some(Expects::Statement) };
         let expects = match self.tokens[last].kind {
-            Kind::Word if self.introduces_table(last) => Expects::Table,
+            _ if self.precedes_table(last) => Expects::Table,
+            // `EXTRACT(YEAR FROM …)`, `IS DISTINCT FROM …`
+            Kind::Word if self.is(last, "FROM") => Expects::Value,
             Kind::Word if self.is(last, "AS") => {
                 // A new name follows, unless this is `CAST(x AS type)` or the start of a query.
                 let clause = self.clause(last, group);
@@ -421,7 +562,6 @@ impl<'a> Statement<'a> {
                 Expects::Value
             }
             Kind::Symbol => match self.str(last) {
-                "," if self.in_from(last, group) => Expects::Table,
                 ")" => Expects::Keyword,
                 // All columns, or a multiplication.
                 "*" if last == 0 || self.any(last - 1, &["SELECT", "DISTINCT", "ALL", ",", ".", "("]) => {
@@ -440,25 +580,30 @@ impl<'a> Statement<'a> {
         let (mut sources, mut named) = (Vec::new(), Vec::new());
         for ix in 0..self.tokens.len() {
             let token = &self.tokens[ix];
-            if token.kind == Kind::Word && self.is(ix, "AS") && self.str(ix + 1) == "(" && self.is(0, "WITH") {
+            if token.kind == Kind::Word && self.is(ix, "AS") && self.names_queries(ix) {
                 named.extend(self.named_query(ix));
             }
-            let comma = token.kind == Kind::Symbol && self.str(ix) == "," && self.in_from(ix, token.group);
-            if !(comma || (token.kind == Kind::Word && self.introduces_table(ix))) {
+            if !self.precedes_table(ix) {
                 continue;
             }
             let mut at = ix + 1;
+            let mut lateral = self.is(ix, "APPLY") || self.is(ix, "LATERAL") || self.is(at, "LATERAL");
             while self.any(at, &["ONLY", "LATERAL", "IF", "NOT", "EXISTS"]) {
                 at += 1;
             }
-            let (mut path, mut body) = (Vec::new(), None);
+            let (mut path, mut body, mut written) = (Vec::new(), None, String::new());
             if self.str(at) == "(" {
+                // What stands in them comes later.
+                if self.groups_tables(at) {
+                    continue;
+                }
                 let end = self.closing(at);
                 body = Some(at + 1..end);
                 at = end + 1;
             } else {
                 while self.is_name(at) && !skip(at) {
                     path.push(self.unquoted(at));
+                    written = self.str(at).to_string();
                     at += 1;
                     if self.str(at) != "." {
                         break;
@@ -472,24 +617,54 @@ impl<'a> Statement<'a> {
                 }
             }
             at += usize::from(self.is(at, "AS"));
-            let alias = (self.is_name(at) && !skip(at)).then(|| self.unquoted(at));
-            sources.push(Source { path, alias, body, columns: Vec::new(), group: token.group, at: ix });
+            let named =
+                self.is_name(at) && !skip(at) && !(self.kind(at) == Some(Kind::Word) && self.any(at, &NO_ALIAS));
+            let alias = named.then(|| self.unquoted(at));
+            let mut columns = Vec::new();
+            if named {
+                written = self.str(at).to_string();
+                if self.str(at + 1) == "(" && !self.any(ix, &["INTO", "TABLE"]) {
+                    columns = self.names_in(at + 1).into_iter().map(|ix| self.name_at(ix)).collect();
+                }
+            }
+            lateral &= body.is_some();
+            sources.push(Source { path, alias, written, body, columns, lateral, group: token.group, at: ix });
         }
         (self.sources, self.named) = (sources, named);
     }
 
-    /// `name [(columns)] AS (query)`, from its `AS`.
+    /// Whether the `AS` at `ix` stands between a name and its query in `WITH`.
+    fn names_queries(&self, ix: usize) -> bool {
+        let group = self.tokens[ix].group;
+        let mut mine = (0..ix).rev().filter(|ix| self.tokens[*ix].group == group);
+        mine.find(|ix| self.any(*ix, &["WITH", "SELECT", "FROM", "INSERT", "UPDATE", "DELETE", "MERGE", "TABLE"]))
+            .is_some_and(|ix| self.is(ix, "WITH"))
+    }
+
+    /// `name [(columns)] AS [[NOT] MATERIALIZED] (query)`, from its `AS`.
     fn named_query(&self, at: usize) -> Option<Source> {
         let mut name = at.checked_sub(1)?;
         let mut columns = Vec::new();
         if self.str(name) == ")" {
             let open = (0..name).rev().find(|ix| self.str(*ix) == "(" && self.closing(*ix) == name)?;
-            columns = (open + 1..name).filter(|ix| self.is_name(*ix)).map(|ix| self.unquoted(ix)).collect();
+            columns = self.names_in(open).into_iter().map(|ix| self.name_at(ix)).collect();
             name = open.checked_sub(1)?;
         }
-        let body = Some(at + 2..self.closing(at + 1));
+        let open =
+            (at + 1..at + 4).find(|ix| !self.any(*ix, &["NOT", "MATERIALIZED"])).filter(|ix| self.str(*ix) == "(")?;
+        let body = Some(open + 1..self.closing(open));
         let group = self.tokens[at].group;
-        self.is_name(name).then(|| Source { path: vec![self.unquoted(name)], alias: None, body, columns, group, at })
+        let Name { text, written } = self.name_at(name);
+        self.is_name(name).then(|| Source {
+            path: vec![text],
+            alias: None,
+            written,
+            body,
+            columns,
+            lateral: false,
+            group,
+            at,
+        })
     }
 
     /// The parenthesis that closes the one at `open`, or the end.
@@ -510,17 +685,234 @@ impl<'a> Statement<'a> {
     pub fn visible(&self, place: &Place) -> Vec<&Source> {
         let mut out = Vec::new();
         let mut group = Some(place.group);
+        // A query in `FROM` or `WITH` does not see the tables beside it, nor what it makes itself.
+        let around =
+            |source: &&Source| source.body.as_ref().is_some_and(|body| (body.start..=body.end).contains(&place.start));
         while let Some(current) = group {
-            out.extend(self.sources.iter().filter(|source| source.group == current));
+            let mine = || self.sources.iter().filter(move |source| source.group == current);
+            let named = self.named.iter().filter(|source| source.group == current);
+            match mine().chain(named).find(around) {
+                None => out.extend(mine()),
+                Some(query) if query.lateral => out.extend(mine().filter(|source| source.at < query.at)),
+                Some(_) => {}
+            }
             group = self.parents[current];
         }
         out
     }
 
+    /// The table that a statement changes.
+    fn target(&self) -> Option<&Source> {
+        self.sources.iter().find(|s| s.group == 0 && self.any(s.at, &["INTO", "UPDATE"]))
+    }
+
+    /// The row that `INSERT … ON CONFLICT` could not add, which is called `excluded`.
+    pub fn excluded(&self) -> Option<&Source> {
+        let conflicts = (0..self.tokens.len()).any(|ix| self.is(ix, "CONFLICT") && self.tokens[ix].group == 0);
+        self.target().filter(|_| conflicts)
+    }
+
+    /// Whether the cursor is in the list of columns behind `INSERT INTO table`.
+    pub fn lists_columns(&self, place: &Place) -> bool {
+        place.group != 0
+            && self.target().is_some_and(|target| {
+                self.is(target.at, "INTO")
+                    && !(target.at..place.start).any(|ix| self.any(ix, &["VALUES", "SELECT", "CONFLICT"]))
+            })
+    }
+
+    /// What can stand here if a column may not be written with its table.
+    pub fn bare(&self, place: &Place) -> Option<Bare<'_>> {
+        if place.expects != Expects::Value || !place.qualifier.is_empty() {
+            return None;
+        }
+        let last = place.start.checked_sub(1)?;
+        let symbol = self.str(last);
+        // Inside a list in parentheses.
+        let open = (0..=last).rev().find(|ix| self.str(*ix) == "(" && self.tokens[*ix].opens == place.group);
+        if let Some(open) = open.filter(|_| place.group != 0 && (symbol == "(" || symbol == ",")) {
+            let before = open.checked_sub(1)?;
+            if self.is(before, "USING") {
+                let group = self.tokens[open].group;
+                let mut joined: Vec<_> = self.sources.iter().filter(|s| s.group == group && s.at < open).collect();
+                return joined.pop().filter(|_| !joined.is_empty()).map(|last| Bare::Shared(last, joined));
+            }
+            let target = self.target().filter(|_| self.tokens[open].group == 0)?;
+            let first = (target.at + 1..open).all(|ix| self.is_name(ix) || self.str(ix) == ".");
+            if self.is(before, "CONFLICT") || (self.is(target.at, "INTO") && first) {
+                let there = self.names_in(open).into_iter().filter(|ix| self.tokens[*ix].range != place.range);
+                return Some(Bare::Target(target, there.map(|ix| self.unquoted(ix)).collect()));
+            }
+            return None;
+        }
+        let assigns =
+            self.is(last, "SET") || (symbol == "," && self.clause(last, place.group).eq_ignore_ascii_case("SET"));
+        if !assigns || place.group != 0 {
+            return None;
+        }
+        let target = self.target()?;
+        let set = (0..=last).rev().find(|ix| self.is(*ix, "SET") && self.tokens[*ix].group == 0)?;
+        // MySQL changes several tables at once, and there the table has to be said.
+        let several = self.is(target.at, "UPDATE") && self.sources.iter().any(|s| s.at > target.at && s.at < set);
+        // SQL Server names the table by what `FROM` calls it.
+        let of = |s: &&Source| s.at > set && target.path.len() == 1 && s.alias.as_ref() == target.path.first();
+        let target = self.sources.iter().find(of).unwrap_or(target);
+        (!several).then(|| Bare::Target(target, Vec::new()))
+    }
+
+    /// The `*` that ends at the cursor and stands for all columns: what to replace, and the name
+    /// before it if there is one.
+    pub fn star(&self, place: &Place) -> Option<(Range<usize>, Option<Name>)> {
+        let star = place.start.checked_sub(1)?;
+        let before = star.checked_sub(1)?;
+        let end = self.tokens[star].range.end;
+        if self.str(star) != "*" || end != place.range.end || !place.typed.is_empty() {
+            return None;
+        }
+        if self.str(before) == "." {
+            let name = before.checked_sub(1).filter(|ix| matches!(self.kind(*ix), Some(Kind::Word | Kind::Quoted)))?;
+            // `schema.table.*` keeps its star.
+            let whole = name == 0 || self.str(name - 1) != ".";
+            return whole.then(|| (self.tokens[name].range.start..end, Some(self.name_at(name))));
+        }
+        let all = self.any(before, &["SELECT", "DISTINCT", "ALL"]) || self.str(before) == ",";
+        let selects = self.clause(star, place.group).eq_ignore_ascii_case("SELECT");
+        (all && selects).then(|| (self.tokens[star].range.clone(), None))
+    }
+
+    /// What `SELECT` returns without an aggregate, for `GROUP BY` at the cursor. `None` if that is
+    /// not certain, as with a function that could be one or not.
+    pub fn grouped(&self, place: &Place) -> Option<Vec<&'a str>> {
+        const AGGREGATES: [&str; 34] = [
+            "COUNT",
+            "SUM",
+            "AVG",
+            "MIN",
+            "MAX",
+            "STDDEV",
+            "STDDEV_POP",
+            "STDDEV_SAMP",
+            "STD",
+            "STDEV",
+            "STDEVP",
+            "VARIANCE",
+            "VAR_POP",
+            "VAR_SAMP",
+            "VAR",
+            "VARP",
+            "CORR",
+            "COVAR_POP",
+            "COVAR_SAMP",
+            "MEDIAN",
+            "STRING_AGG",
+            "GROUP_CONCAT",
+            "LISTAGG",
+            "AGGR_CONCAT",
+            "ARRAY_AGG",
+            "JSON_AGG",
+            "JSONB_AGG",
+            "JSON_ARRAYAGG",
+            "JSON_OBJECTAGG",
+            "BOOL_AND",
+            "BOOL_OR",
+            "TOTAL",
+            "COUNT_BIG",
+            "ANY_VALUE",
+        ];
+        const OF_ONE_ROW: [&str; 32] = [
+            "UPPER",
+            "LOWER",
+            "TRIM",
+            "LTRIM",
+            "RTRIM",
+            "LENGTH",
+            "LEFT",
+            "RIGHT",
+            "SUBSTR",
+            "SUBSTRING",
+            "REPLACE",
+            "CONCAT",
+            "COALESCE",
+            "NVL",
+            "IFNULL",
+            "ISNULL",
+            "NULLIF",
+            "ROUND",
+            "ABS",
+            "FLOOR",
+            "CEIL",
+            "TRUNC",
+            "CAST",
+            "EXTRACT",
+            "DATE_TRUNC",
+            "DATE_FORMAT",
+            "STRFTIME",
+            "TO_CHAR",
+            "DATE",
+            "YEAR",
+            "MONTH",
+            "DAY",
+        ];
+        let by = place.start.checked_sub(1).filter(|ix| self.is(*ix, "BY") && *ix > 0 && self.is(ix - 1, "GROUP"))?;
+        let mine = |ix: &usize| self.tokens[*ix].group == place.group;
+        let select = (0..by).rev().filter(mine).find(|ix| self.is(*ix, "SELECT"))?;
+        let from = (select..by).filter(mine).find(|ix| self.is(*ix, "FROM"))?;
+        let first = select + 1 + usize::from(self.is(select + 1, "DISTINCT"));
+        let commas = (first..from).filter(mine).filter(|ix| self.str(*ix) == ",");
+        let ends: Vec<usize> = commas.chain([from]).collect();
+        let (mut out, mut start) = (Vec::new(), first);
+        for end in ends {
+            let item = std::mem::replace(&mut start, end + 1)..end;
+            // Without the name that it gets.
+            let named = item.end >= item.start + 2 && self.is_name(item.end - 1);
+            let named =
+                named && (self.is(item.end - 2, "AS") || self.is_name(item.end - 2) || self.str(item.end - 2) == ")");
+            let item = item.start..item.end - if !named { 0 } else { 1 + usize::from(self.is(item.end - 2, "AS")) };
+            if item.is_empty() || self.any(item.end - 1, &["*"]) {
+                return None;
+            }
+            let (mut names, mut aggregates, mut ix) = (false, false, item.start);
+            while ix < item.end {
+                let called = self.str(ix + 1) == "(" && ix + 1 < item.end;
+                if self.any(ix, &["SELECT", "OVER", "FILTER", "WITHIN", "KEEP"]) {
+                    return None;
+                } else if called && self.kind(ix) == Some(Kind::Word) && !self.any(ix, &["IN", "AND", "OR", "NOT"]) {
+                    if self.any(ix, &AGGREGATES) {
+                        aggregates = true;
+                        ix = self.closing(ix + 1);
+                        // `sum(x) over (…)`
+                        if self.any(ix + 1, &["OVER", "FILTER", "WITHIN", "KEEP"]) {
+                            return None;
+                        }
+                    } else if !self.any(ix, &OF_ONE_ROW) {
+                        return None;
+                    }
+                } else {
+                    names |= self.is_name(ix);
+                }
+                ix += 1;
+            }
+            match (names, aggregates) {
+                (true, true) => return None,
+                (true, false) => {
+                    out.push(&self.text[self.tokens[item.start].range.start..self.tokens[item.end - 1].range.end]);
+                }
+                // The same value in every row, and a number would mean a position.
+                (false, _) => {}
+            }
+        }
+        Some(out)
+    }
+
     /// The columns that a query returns: names, or the source behind a `*`.
-    pub fn outputs(&self, body: &Range<usize>) -> Vec<Result<String, &Source>> {
+    pub fn outputs(&self, body: &Range<usize>) -> Vec<Result<Name, &Source>> {
         let mut out = Vec::new();
-        let Some(select) = body.clone().find(|ix| self.is(*ix, "SELECT")) else { return out };
+        let outer = self.tokens.get(body.start).map(|t| t.group);
+        let returning = body.clone().rfind(|ix| self.is(*ix, "RETURNING") && Some(self.tokens[*ix].group) == outer);
+        let select = body.clone().find(|ix| self.is(*ix, "SELECT") && Some(self.tokens[*ix].group) == outer);
+        let Some(select) = returning.or(select).or_else(|| body.clone().find(|ix| self.is(*ix, "SELECT"))) else {
+            return out;
+        };
         let group = self.tokens[select].group;
         let mine = || body.clone().skip_while(|ix| *ix <= select).filter(|ix| self.tokens[*ix].group == group);
         let end = mine().find(|ix| self.is(*ix, "FROM")).unwrap_or(body.end);
@@ -538,7 +930,7 @@ impl<'a> Statement<'a> {
                         mine.filter(|s| of.as_ref().is_none_or(|of| s.name().eq_ignore_ascii_case(of))).map(Err),
                     );
                 }
-                Some(last) if self.is_name(*last) => out.push(Ok(self.unquoted(*last))),
+                Some(last) if self.is_name(*last) => out.push(Ok(self.name_at(*last))),
                 _ => {}
             }
             item.clear();
@@ -592,18 +984,21 @@ impl<'a> Statement<'a> {
     /// Whether the word at the cursor is all there is behind the last one: a space was just typed.
     pub fn is_open(&self, place: &Place) -> bool {
         let next = self.tokens.get(place.after);
-        place.typed.is_empty() && next.is_none_or(|next| next.range.start > place.range.end)
+        let closed = |next: &Token| &self.text[next.range.clone()] == ")";
+        place.typed.is_empty() && next.is_none_or(|next| next.range.start > place.range.end || closed(next))
     }
 
     /// Whether a list helps after the word before the cursor even if nothing was typed: a name of
     /// the database follows there, and nobody can guess it.
     pub fn asks_for_name(&self, place: &Place) -> bool {
         let last = place.start.checked_sub(1);
-        place.expects == Expects::Table || last.is_some_and(|ix| self.any(ix, &["ON", "WHERE", "BY", "SET"]))
+        place.expects == Expects::Table
+            || self.bare(place).is_some()
+            || last.is_some_and(|ix| self.any(ix, &["ON", "WHERE", "BY", "SET"]))
     }
 
     /// The names that `SELECT` gave to its columns, where they can be used.
-    pub fn aliases(&self, place: &Place, in_groups: bool) -> Vec<String> {
+    pub fn aliases(&self, place: &Place, in_groups: bool) -> Vec<Name> {
         let mut mine = (0..place.start).rev().filter(|ix| self.tokens[*ix].group == place.group);
         let Some(by) = mine.find(|ix| self.any(*ix, &["BY", "HAVING", "WHERE", "FROM"])) else { return Vec::new() };
         if !self.is(by, "BY") || !(in_groups || (by > 0 && self.is(by - 1, "ORDER"))) {
@@ -613,7 +1008,7 @@ impl<'a> Statement<'a> {
         let Some(select) = (0..by).filter(mine).find(|ix| self.is(*ix, "SELECT")) else { return Vec::new() };
         let from = (select..by).filter(mine).find(|ix| self.is(*ix, "FROM")).unwrap_or(by);
         let named = |ix: &usize| self.is_name(*ix) && self.is(*ix - 1, "AS");
-        (select + 1..from).filter(mine).filter(named).map(|ix| self.unquoted(ix)).collect()
+        (select + 1..from).filter(mine).filter(named).map(|ix| self.name_at(ix)).collect()
     }
 
     /// The keywords that usually go on from the cursor, the likeliest first.
@@ -670,7 +1065,7 @@ impl<'a> Statement<'a> {
 pub fn call_at(text: &str, cursor: usize, db_type: DatabaseType) -> Vec<(String, usize)> {
     let mut open: Vec<(Option<String>, usize)> = Vec::new();
     let mut before: Option<&str> = None;
-    for token in tokens(text, db_type).iter().take_while(|token| token.range.start < cursor) {
+    for token in tokens_at(text, cursor, db_type).iter().take_while(|token| token.range.start < cursor) {
         let word = &text[token.range.clone()];
         match (token.kind, word) {
             (Kind::Comment, _) => continue,

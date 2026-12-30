@@ -523,3 +523,208 @@ fn the_guide_tells_what_comes_next() {
     assert_eq!(call("SELECT concat(a, 'x, y', b, |"), ("CONCAT".into(), 1), "the last one repeats");
     assert!(matches!(guide(Mysql, "SELECT round(price, 1) |"), Guide::Next(_)));
 }
+
+/// `catalog` as Oracle and Tibero keep names that were written without quotes.
+fn upper() -> Catalog {
+    let mut catalog = linked();
+    let up = |name: &str| name.to_uppercase();
+    for object in catalog.objects.values_mut().flatten() {
+        object.name = up(&object.name);
+    }
+    for column in catalog.columns.values_mut().flatten() {
+        column.name = up(&column.name);
+    }
+    for key in catalog.keys.values_mut().flatten() {
+        (key.column, key.ref_table, key.ref_column) = (up(&key.column), up(&key.ref_table), up(&key.ref_column));
+    }
+    catalog.columns = catalog.columns.into_iter().map(|((s, t), c)| ((s, up(&t)), c)).collect();
+    catalog.keys = catalog.keys.into_iter().map(|((s, t), k)| ((s, up(&t)), k)).collect();
+    catalog
+}
+
+/// Statements that people write and that are easily misread, on the databases that know them.
+#[test]
+fn columns_come_from_what_the_cursor_can_reach() {
+    let mut wrong = Vec::new();
+    for (db_type, marked, there, not_there) in [
+        // A query of its own does not see what stands around it.
+        (Postgres, "WITH t AS (SELECT p| FROM products) SELECT * FROM t JOIN orders", "price", "placed_on"),
+        (Postgres, "SELECT * FROM orders o JOIN (SELECT p| FROM products) x ON true", "price", "placed_on"),
+        (Postgres, "SELECT * FROM orders o JOIN LATERAL (SELECT p| FROM products) x ON true", "placed_on", ""),
+        (Postgres, "SELECT * FROM orders o WHERE id IN (SELECT p| FROM products)", "placed_on", ""),
+        // Queries with names, wherever they stand.
+        (Postgres, "WITH t AS MATERIALIZED (SELECT price FROM products) SELECT t.| FROM t", "price", ""),
+        (Postgres, "WITH t AS NOT MATERIALIZED (SELECT price FROM products) SELECT t.| FROM t", "price", ""),
+        (Postgres, "INSERT INTO orders WITH t AS (SELECT price FROM products) SELECT t.| FROM t", "price", ""),
+        (Postgres, "CREATE VIEW v AS WITH t AS (SELECT price FROM products) SELECT t.| FROM t", "price", ""),
+        (Postgres, "EXPLAIN WITH t AS (SELECT price FROM products) SELECT t.| FROM t", "price", ""),
+        (Postgres, "SELECT * FROM (WITH t AS (SELECT price FROM products) SELECT t.| FROM t) x", "price", ""),
+        // Names given to columns behind a query.
+        (Postgres, "SELECT v.| FROM (VALUES (1, 2)) AS v (first, second)", "second", ""),
+        (Postgres, "SELECT x.| FROM (SELECT id, price FROM products) x (a, b)", "b", "price"),
+        // Joins in parentheses and joins with other words.
+        (Postgres, "SELECT p| FROM (orders o JOIN products p ON o.product_id = p.id)", "placed_on", ""),
+        (Postgres, "SELECT * FROM (orders o JOIN products p ON o.|)", "placed_on", "price"),
+        (Mysql, "SELECT * FROM orders o STRAIGHT_JOIN products p ON p.|", "price", "placed_on"),
+        (SqlServer, "SELECT * FROM orders o CROSS APPLY (SELECT p| FROM products) x", "placed_on", ""),
+        (SqlServer, "SELECT x.| FROM orders o OUTER APPLY (SELECT price FROM products) x", "price", ""),
+        // `FROM` that reads from no table.
+        (Postgres, "SELECT EXTRACT(YEAR FROM pl|) FROM orders", "placed_on", ""),
+        (Postgres, "SELECT id IS DISTINCT FROM pl| FROM orders", "placed_on", ""),
+        // Changes.
+        (Postgres, "MERGE INTO orders o USING products p ON o.|", "placed_on", "price"),
+        (Postgres, "DELETE FROM orders o USING products p WHERE p.|", "price", "placed_on"),
+        (
+            Postgres,
+            "INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = excluded.|",
+            "placed_on",
+            "price",
+        ),
+        (Sqlite, "INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET pl|", "placed_on", ""),
+        (Postgres, "UPDATE orders SET placed_on = now() RETURNING pl|", "placed_on", ""),
+        // Windows and groups.
+        (Postgres, "SELECT sum(id) OVER w FROM orders WINDOW w AS (PARTITION BY pl|)", "placed_on", ""),
+        (Postgres, "SELECT sum(id) FILTER (WHERE pl|) FROM orders", "placed_on", ""),
+        (Postgres, "SELECT 1 FROM orders GROUP BY GROUPING SETS ((pl|), ())", "placed_on", ""),
+        (Postgres, "SELECT ARRAY[o.id, o.|] FROM orders o", "placed_on", ""),
+        // Text that holds a quote.
+        (Tibero, "SELECT q'[it's]', pl| FROM orders", "placed_on", ""),
+        (Postgres, "SELECT $$it's$$, pl| FROM orders", "placed_on", ""),
+    ] {
+        let seen = labels_on(db_type, marked);
+        let has = |label: &str| seen.iter().any(|l| l == label);
+        if !has(there) || has(not_there) {
+            wrong.push(format!("{db_type:?} {marked}\n    wants {there:?} without {not_there:?}: {seen:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// What is accepted has to run: a database can take a name for another one if it is quoted.
+#[test]
+fn what_is_accepted_is_right_for_the_database() {
+    let mut wrong = Vec::new();
+    for (db_type, catalog, marked, label, text) in [
+        (Tibero, upper(), "SELECT * FROM orders o JOIN products p ON |", "p.ID = o.PRODUCT_ID", "p.ID = o.PRODUCT_ID"),
+        (
+            Tibero,
+            upper(),
+            "SELECT * FROM orders o JOIN |",
+            "PRODUCTS ON PRODUCTS.ID = o.PRODUCT_ID",
+            "PRODUCTS ON PRODUCTS.ID = o.PRODUCT_ID",
+        ),
+        (Tibero, upper(), "SELECT i| FROM orders o JOIN products p", "p.ID", "SELECT p.ID FROM"),
+        (Tibero, upper(), "SELECT * FROM orders purchases WHERE pur|", "purchases", "WHERE purchases"),
+        (Tibero, upper(), "SELECT i| FROM orders \"o\" JOIN products p", "o.ID", "SELECT \"o\".ID FROM"),
+        (
+            Postgres,
+            linked(),
+            "SELECT * FROM orders O JOIN products P ON |",
+            "P.id = O.product_id",
+            "P.id = O.product_id",
+        ),
+        (Postgres, linked(), "SELECT i| FROM orders \"O\" JOIN products p", "O.id", "SELECT \"O\".id FROM"),
+        // Both tables have it, and here it stands for both.
+        (Postgres, linked(), "SELECT * FROM orders JOIN products USING (i|)", "id", "USING (id)"),
+        // On the left of `=` a table is not allowed.
+        (Postgres, linked(), "UPDATE orders SET i| FROM products", "id", "SET id FROM"),
+        (Postgres, linked(), "UPDATE orders SET placed_on = now(), i| FROM products", "id", "now(), id FROM"),
+        (Mysql, linked(), "UPDATE orders o JOIN products p ON p.id = o.id SET i|", "o.id", "SET o.id"),
+    ] {
+        let (rope, answer) = answer(db_type, catalog, marked);
+        let Some(item) = answer.items.iter().find(|item| item.label == label) else {
+            wrong.push(format!(
+                "{db_type:?} {marked}: no {label:?} in {:?}",
+                answer.items.iter().map(|i| &i.label).take(12).collect::<Vec<_>>()
+            ));
+            continue;
+        };
+        let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else { panic!("no range") };
+        let mut whole = rope.to_string();
+        let range = rope.position_to_offset(&edit.range.start)..rope.position_to_offset(&edit.range.end);
+        whole.replace_range(range, &edit.new_text);
+        if !whole.contains(text) {
+            wrong.push(format!("{db_type:?} {marked}: {whole:?} without {text:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_list_of_columns_is_written_when_it_is_certain() {
+    let on_request = |db_type, catalog: Catalog, marked: &str| {
+        let cursor = marked.find('|').expect("a cursor");
+        let text = Rope::from(marked.replacen('|', "", 1).as_str());
+        let provider = SqlCompletionProvider::new(db_type, Rc::new(RefCell::new(catalog)), |_, _, _| {});
+        let first = provider
+            .answer(&text, cursor, true)
+            .items
+            .into_iter()
+            .find(|i| i.kind == Some(CompletionItemKind::REFERENCE));
+        first.map(|item| {
+            let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else { panic!("no range") };
+            let range = text.position_to_offset(&edit.range.start)..text.position_to_offset(&edit.range.end);
+            let mut text = text.to_string();
+            text.replace_range(range, &edit.new_text);
+            text
+        })
+    };
+    let mut wrong = Vec::new();
+    for (db_type, catalog, marked, wanted) in [
+        (Mysql, linked(), "SELECT *| FROM orders", Some("SELECT id, product_id, placed_on FROM orders")),
+        (Mysql, linked(), "SELECT o.*| FROM orders o", Some("SELECT o.id, o.product_id, o.placed_on FROM orders o")),
+        (Tibero, upper(), "SELECT o.*| FROM orders o", Some("SELECT o.ID, o.PRODUCT_ID, o.PLACED_ON FROM orders o")),
+        (
+            Mysql,
+            linked(),
+            "SELECT *| FROM orders o, products p",
+            Some("SELECT o.id, o.product_id, o.placed_on, p.id, p.price, p.`Größe` FROM orders o, products p"),
+        ),
+        (
+            Tibero,
+            upper(),
+            "SELECT *| FROM (SELECT id AS a, price b FROM products)",
+            Some("SELECT a, b FROM (SELECT id AS a, price b FROM products)"),
+        ),
+        // A table that is not known, a multiplication and COUNT(*) stay as they are.
+        (Mysql, linked(), "SELECT *| FROM orders, elsewhere", None),
+        (Mysql, linked(), "SELECT id *| FROM orders", None),
+        (Mysql, linked(), "SELECT count(*|) FROM orders", None),
+        (
+            Mysql,
+            linked(),
+            "SELECT id, placed_on, count(*) n FROM orders GROUP BY |",
+            Some("SELECT id, placed_on, count(*) n FROM orders GROUP BY id, placed_on"),
+        ),
+        (
+            Tibero,
+            upper(),
+            "SELECT o.id AS x, UPPER(o.placed_on) y, 1, SUM(id) FROM orders o GROUP BY |",
+            Some("SELECT o.id AS x, UPPER(o.placed_on) y, 1, SUM(id) FROM orders o GROUP BY o.id, UPPER(o.placed_on)"),
+        ),
+        // One column is found without help. The rest is not certain.
+        (Mysql, linked(), "SELECT id, count(*) FROM orders GROUP BY |", None),
+        (Mysql, linked(), "SELECT id, placed_on, own_total(id) FROM orders GROUP BY |", None),
+        (Mysql, linked(), "SELECT id, placed_on, sum(id) OVER (PARTITION BY id) FROM orders GROUP BY |", None),
+        (Mysql, linked(), "SELECT id + sum(id), placed_on, product_id FROM orders GROUP BY |", None),
+        (Mysql, linked(), "SELECT *, count(*) FROM orders GROUP BY |", None),
+        (Mysql, linked(), "INSERT INTO orders (|)", Some("INSERT INTO orders (id, product_id, placed_on)")),
+        (Tibero, upper(), "INSERT INTO orders (|", Some("INSERT INTO orders (ID, PRODUCT_ID, PLACED_ON")),
+        (Mysql, linked(), "INSERT INTO orders (id, |)", None),
+        (Mysql, linked(), "INSERT INTO orders (id) VALUES (|)", None),
+    ] {
+        let got = on_request(db_type, catalog, marked);
+        if got.as_deref() != wanted {
+            wrong.push(format!("{db_type:?} {marked}\n    wants {wanted:?}\n    got   {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    // A parenthesis opens the list by itself where only columns can stand.
+    let list = answer(Mysql, linked(), "INSERT INTO orders (|)").1;
+    assert!(list.unasked && list.items.iter().any(|i| i.label == "placed_on"));
+    let list = answer(Mysql, linked(), "SELECT * FROM orders JOIN products USING (|)").1;
+    assert_eq!(list.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["id"]);
+    assert!(labels("SELECT upper(|)").is_empty());
+    let there = labels("INSERT INTO orders (id, p|)");
+    assert!(there.iter().any(|l| l == "placed_on") && !there.iter().any(|l| l == "id"), "{there:?}");
+}

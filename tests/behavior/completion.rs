@@ -30,6 +30,7 @@ pub const SCENARIOS: &[Scenario] = &[
     sql("completion::a_first_query_is_written_with_the_guide", a_first_query_is_written_with_the_guide),
     sql("completion::unknown_names_are_found_and_explained", unknown_names_are_found_and_explained),
     sql("completion::a_join_follows_the_foreign_key", a_join_follows_the_foreign_key),
+    sql("completion::columns_are_written_out", columns_are_written_out),
     sql("completion::groups_are_counted_with_the_parameters_shown", groups_are_counted),
     sql("completion::a_slip_is_corrected_only_when_asked", a_slip_is_corrected_only_when_asked),
     sql("completion::a_template_is_filled_in_field_by_field", a_template_is_filled_in),
@@ -328,6 +329,50 @@ fn a_join_follows_the_foreign_key(folder: &Path) {
     app.press("main-enter");
     let rows = shop.ask("select count(*) from orders");
     app.wait_for_part(&format!("Result ({rows})"));
+}
+
+/// The lists of columns that nobody likes to type: for `*`, for GROUP BY and for INSERT.
+fn columns_are_written_out(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.query();
+    app.type_text("select o.*");
+    app.press("ctrl-space");
+    app.settle();
+    expect("without a table there is nothing to write", app.sql(), "select o.*");
+    app.press("escape");
+    app.replace_text("select * from orders o where id = 1");
+    for _ in 0..27 {
+        app.press("left");
+    }
+    app.press("ctrl-space");
+    choose(&mut app, "columns instead of *");
+    expect("the columns", app.sql(), "select id, customer_id, ordered, status from orders o where id = 1");
+    app.press("main-enter");
+    app.wait_for_part("Result (1)");
+
+    app.replace_text("select status, customer_id, count(*) from orders group by ");
+    choose(&mut app, "status, customer_id");
+    expect("the group", app.sql(), "select status, customer_id, count(*) from orders group by status, customer_id");
+    app.press("main-enter");
+    let groups = shop.ask("select count(*) from (select distinct status, customer_id from orders)");
+    app.wait_for_part(&format!("Result ({groups})"));
+
+    app.replace_text("insert into customers ");
+    app.type_text("(");
+    // Only columns can stand here, so the list comes by itself.
+    choose(&mut app, "all columns");
+    app.press("end");
+    app.type_text(" values ('Fern House', 'Oslo', '2026-01-02')");
+    let sql = "insert into customers (name, city, joined) values ('Fern House', 'Oslo', '2026-01-02')";
+    expect("the statement", app.sql(), sql);
+    app.press("main-enter");
+    shop.wait_for("select name, city from customers where id = 9", "Fern House,Oslo");
+
+    // One side of a join has more columns, and here only what both have can stand.
+    app.replace_text("select count(*) from orders join customers using ");
+    app.type_text("(");
+    app.wait_for_suggestion("id");
+    expect("what both have", app.suggestions(), vec!["id".to_owned()]);
 }
 
 fn groups_are_counted(folder: &Path) {

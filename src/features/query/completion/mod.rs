@@ -28,11 +28,12 @@ mod words;
 use crate::app::{NamedColumn, NamedObject};
 use crate::persistence::Snippet;
 pub use context::changes_structure;
-use context::{Expects, Place, Source, Statement};
+use context::{Bare, Expects, Name, Place, Source, Statement};
 use dbx_core::db::ForeignKeyInfo;
 pub use guide::{Guide, render_guide};
 pub use load::{load, with_keys};
 pub use templates::{Fields, Template, general as general_templates, parse as parse_template};
+pub use words::functions_of;
 use words::{Words, help, is_reserved};
 
 /// Something in the database that a suggestion needed and that was not known yet.
@@ -250,6 +251,48 @@ impl Suggestions<'_> {
         }
     }
 
+    /// A name that the statement itself gives, as it stands there.
+    fn as_written(&self, name: &Name) -> String {
+        if !self.place.quoted || name.written != name.text {
+            name.written.clone()
+        } else {
+            quote_table_identifier(Some(self.db_type), &folded(self.db_type, &name.text))
+        }
+    }
+
+    fn own_name(&mut self, name: &Name, detail: String, kind: CompletionItemKind, rank: u8, about: String) {
+        let insert = self.as_written(name);
+        self.add(&name.text, name.text.clone(), insert, detail, kind, rank, about);
+    }
+
+    /// Several names at once. It is found by each of them.
+    #[allow(clippy::too_many_arguments)]
+    fn list(
+        &mut self,
+        label: String,
+        parts: &[&str],
+        insert: String,
+        detail: String,
+        range: Range<usize>,
+        about: String,
+    ) {
+        let typed = &self.place.typed;
+        let Some(fit) = parts.iter().filter_map(|part| fit(part, typed)).min().filter(|fit| *fit < 2) else { return };
+        // One name that is typed is meant alone.
+        let order = (fit, u8::from(!typed.is_empty()), 0);
+        let (kind, fields) = (CompletionItemKind::REFERENCE, Vec::new());
+        let (complete, corrects) = (false, false);
+        self.found.push(Suggestion { label, insert, detail, kind, range, order, complete, about, fields, corrects });
+    }
+
+    fn column(&mut self, column: &NamedColumn, columns: &Columns, of: &str, rank: u8) {
+        let (detail, about) = describe(column, of, columns.key(&column.name));
+        match columns.given.iter().find(|given| given.text == column.name) {
+            Some(given) => self.own_name(given, detail, CompletionItemKind::FIELD, rank, about),
+            None => self.name(&column.name, detail, CompletionItemKind::FIELD, rank, about),
+        }
+    }
+
     fn objects(&mut self, schema: &str, objects: &[NamedObject], rank: u8, catalog: &Catalog) {
         for object in objects {
             let icon = match object.kind.to_uppercase() {
@@ -311,17 +354,20 @@ fn describe(column: &NamedColumn, of: &str, key: Option<&ForeignKeyInfo>) -> (St
     (detail, about)
 }
 
-fn needs_quotes(db_type: DatabaseType, name: &str) -> bool {
+/// What a database makes of a name without quotes: these turn it into lower or upper case.
+fn folded(db_type: DatabaseType, name: &str) -> String {
     use DatabaseType::*;
-    let plain = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
-    // Without quotes these servers turn a name into lower or upper case.
-    let folded = match db_type {
+    match db_type {
         Postgres | Redshift | Kingbase | Highgo | Uxdb | Vastbase | Gaussdb | OpenGauss | Sundb => name.to_lowercase(),
         Oracle | OceanbaseOracle | Dameng | Yashandb | Oscar | Xugu | Tibero | SapHana => name.to_uppercase(),
         _ => name.to_string(),
-    };
-    !plain || folded != name || is_reserved(name)
+    }
+}
+
+fn needs_quotes(db_type: DatabaseType, name: &str) -> bool {
+    let plain = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    !plain || folded(db_type, name) != name || is_reserved(name)
 }
 
 /// What the suggestions for one place came from.
@@ -459,8 +505,15 @@ impl SqlCompletionProvider {
             let source = visible.iter().position(|s| place.qualifier.len() == 1 && same(s.name(), qualifier));
             if let Some(ix) = source.filter(|_| place.expects != Expects::Table) {
                 for column in &columns[ix].list {
-                    let (detail, about) = describe(column, "", columns[ix].key(&column.name));
-                    out.name(&column.name, detail, CompletionItemKind::FIELD, 0, about);
+                    out.column(column, &columns[ix], "", 0);
+                }
+                return out;
+            }
+            let excluded = (place.qualifier.len() == 1 && same(qualifier, "excluded")).then(|| statement.excluded());
+            if let Some(target) = excluded.flatten() {
+                let columns = needs.columns(statement, target, 0);
+                for column in &columns.list {
+                    out.column(column, &columns, "", 0);
                 }
                 return out;
             }
@@ -472,8 +525,7 @@ impl SqlCompletionProvider {
             if place.expects != Expects::Table {
                 let columns = needs.columns_of(&place.qualifier);
                 for column in &columns.list {
-                    let (detail, about) = describe(column, "", columns.key(&column.name));
-                    out.name(&column.name, detail, CompletionItemKind::FIELD, 0, about);
+                    out.column(column, &columns, "", 0);
                 }
             }
             return out;
@@ -492,6 +544,51 @@ impl SqlCompletionProvider {
         }
         if place.expects == Expects::Name {
             return out;
+        }
+        if let Some(bare) = statement.bare(place) {
+            out.found.retain(|s| s.kind == CompletionItemKind::KEYWORD);
+            match bare {
+                Bare::Shared(joined, before) => {
+                    let of = needs.columns(statement, joined, 0);
+                    let others: Vec<_> = before.iter().map(|source| needs.columns(statement, source, 0)).collect();
+                    let shared =
+                        |c: &&NamedColumn| others.iter().any(|o| o.list.iter().any(|o| same(&o.name, &c.name)));
+                    for column in of.list.iter().filter(shared) {
+                        out.column(column, &of, "", 0);
+                    }
+                }
+                Bare::Target(target, there) => {
+                    let of = needs.columns(statement, target, 0);
+                    let given: Vec<&str> = of.list.iter().filter(|c| !c.generated).map(|c| c.name.as_str()).collect();
+                    if there.is_empty() && given.len() > 1 && statement.lists_columns(place) {
+                        let all = given.iter().map(|name| out.written(name)).collect::<Vec<_>>().join(", ");
+                        let about = format!(
+                            "Each column of {} that needs a value from you: {}",
+                            plain(target.name()),
+                            plain(&all)
+                        );
+                        let (label, detail) = ("all columns".to_string(), format!("{} columns", given.len()));
+                        let parts: Vec<&str> = ["all columns"].into_iter().chain(given).collect();
+                        out.list(label, &parts, all, detail, place.range.clone(), about);
+                    }
+                    for column in of.list.iter().filter(|c| !there.iter().any(|name| same(name, &c.name))) {
+                        out.column(column, &of, "", 0);
+                    }
+                }
+            }
+            return out;
+        }
+        if let Some((range, of)) = statement.star(place) {
+            self.star(range, of, &visible, &columns, &mut out);
+        }
+        if let Some(parts) = statement.grouped(place).filter(|parts| {
+            // A single column is in the list anyway.
+            parts.len() > 1 || parts.iter().any(|part| part.contains('('))
+        }) {
+            let all = parts.join(", ");
+            let about = "What SELECT returns without an aggregate such as COUNT or SUM. GROUP BY needs all of it.";
+            let range = place.range.clone();
+            out.list(all.clone(), &parts, all, "all not aggregated".into(), range, about.into());
         }
         needs.ask(Need::Objects { schema: home.clone() });
         let join = statement.join(place).filter(|_| !place.quoted);
@@ -524,7 +621,8 @@ impl SqlCompletionProvider {
             Expects::Table => {
                 for named in &statement.named {
                     let about = format!("The query that WITH names {}.", plain(named.name()));
-                    out.name(named.name(), "WITH".into(), CompletionItemKind::CLASS, 0, about);
+                    let name = Name { text: named.name().into(), written: named.written.clone() };
+                    out.own_name(&name, "WITH".into(), CompletionItemKind::CLASS, 0, about);
                 }
                 out.objects(home, objects, 0, catalog);
                 for schema in schemas {
@@ -536,8 +634,8 @@ impl SqlCompletionProvider {
                 let rank = if place.expects == Expects::Value { 0 } else { 5 };
                 self.columns(&visible, &columns, rank, &mut out);
                 for name in statement.aliases(place, self.groups_by_alias()) {
-                    let about = format!("The column that SELECT names {}.", plain(&name));
-                    out.name(&name, "name in SELECT".into(), CompletionItemKind::FIELD, rank, about);
+                    let about = format!("The column that SELECT names {}.", plain(&name.text));
+                    out.own_name(&name, "name in SELECT".into(), CompletionItemKind::FIELD, rank, about);
                 }
                 if visible.is_empty() {
                     for ((_, table), columns) in &catalog.columns {
@@ -556,6 +654,41 @@ impl SqlCompletionProvider {
         out
     }
 
+    /// The columns that a `*` stands for. Nothing if some of them are not known.
+    fn star(
+        &self,
+        range: Range<usize>,
+        of: Option<Name>,
+        visible: &[&Source],
+        columns: &[Columns],
+        out: &mut Suggestions,
+    ) {
+        let mine = visible
+            .iter()
+            .zip(columns)
+            .filter(|(source, _)| of.as_ref().is_none_or(|of| same(source.name(), &of.text)));
+        let mine: Vec<_> = mine.collect();
+        if mine.is_empty() || mine.iter().any(|(_, columns)| columns.list.is_empty()) {
+            return;
+        }
+        let alone = mine.len() == 1 && of.is_none();
+        let written = mine.iter().flat_map(|(source, columns)| {
+            columns
+                .list
+                .iter()
+                .map(move |column| (source, column, columns.given.iter().find(|g| g.text == column.name)))
+        });
+        let written: Vec<String> = written
+            .map(|(source, column, given)| {
+                let name = given.map_or_else(|| out.written(&column.name), |given| given.written.clone());
+                if alone { name } else { format!("{}.{name}", source.written) }
+            })
+            .collect();
+        let (all, detail) = (written.join(", "), format!("{} columns", written.len()));
+        let about = format!("Writes the names in place of the star: {}", plain(&all));
+        out.list("columns instead of *".into(), &[""], all, detail, range, about);
+    }
+
     /// Whether `GROUP BY` can use the names that `SELECT` gives.
     fn groups_by_alias(&self) -> bool {
         use DatabaseType::*;
@@ -568,12 +701,14 @@ impl SqlCompletionProvider {
             let of = source.name();
             for column in &columns.list {
                 let name = &column.name;
-                let (detail, about) = describe(column, of, columns.key(name));
                 if several(name) && !of.is_empty() && !out.place.quoted {
-                    let insert = format!("{}.{}", out.written(of), out.written(name));
+                    let (detail, about) = describe(column, of, columns.key(name));
+                    let given = columns.given.iter().find(|given| given.text == *name);
+                    let written = given.map_or_else(|| out.written(name), |given| given.written.clone());
+                    let insert = format!("{}.{written}", source.written);
                     out.add(name, format!("{of}.{name}"), insert, detail, CompletionItemKind::FIELD, rank, about);
                 } else {
-                    out.name(name, detail, CompletionItemKind::FIELD, rank, about);
+                    out.column(column, columns, of, rank);
                 }
             }
             if !of.is_empty() {
@@ -583,7 +718,8 @@ impl SqlCompletionProvider {
                 } else {
                     format!("{} stands for {} here. A dot after it lists its columns.", plain(of), plain(&path))
                 };
-                out.name(of, path, CompletionItemKind::CLASS, rank + 1, about);
+                let name = Name { text: of.into(), written: source.written.clone() };
+                out.own_name(&name, path, CompletionItemKind::CLASS, rank + 1, about);
             }
         }
     }
@@ -724,6 +860,8 @@ impl SqlCompletionProvider {
 struct Columns {
     list: Vec<NamedColumn>,
     keys: Vec<ForeignKeyInfo>,
+    /// Those that the statement itself names.
+    given: Vec<Name>,
 }
 
 impl Columns {
@@ -731,9 +869,9 @@ impl Columns {
         self.keys.iter().find(|key| key.column == column)
     }
 
-    fn named(names: impl IntoIterator<Item = String>) -> Self {
-        let column = |name| NamedColumn { name, kind: "column".into(), ..NamedColumn::default() };
-        Self { list: names.into_iter().map(column).collect(), keys: Vec::new() }
+    fn name(&mut self, name: Name) {
+        self.list.push(NamedColumn { name: name.text.clone(), kind: "column".into(), ..NamedColumn::default() });
+        self.given.push(name);
     }
 }
 
@@ -772,7 +910,7 @@ impl Needs<'_> {
         self.ask(Need::Columns { schema: schema.clone(), table: table.clone() });
         let place = (schema, table);
         let list = self.catalog.columns.get(&place).cloned().unwrap_or_default();
-        Columns { list, keys: self.catalog.keys.get(&place).cloned().unwrap_or_default() }
+        Columns { list, keys: self.catalog.keys.get(&place).cloned().unwrap_or_default(), given: Vec::new() }
     }
 
     /// The columns of a table, of a query in parentheses or of a query named by `WITH`.
@@ -782,18 +920,22 @@ impl Needs<'_> {
             return Columns::default();
         }
         let named = statement.named.iter().find(|n| source.path.len() == 1 && same(n.name(), &source.path[0]));
-        let source = named.unwrap_or(source);
+        let mut out = Columns::default();
+        // `FROM t x (a, b)` gives the names of the last one that names them.
+        let source = if source.columns.is_empty() { named.unwrap_or(source) } else { source };
         if !source.columns.is_empty() {
-            return Columns::named(source.columns.iter().cloned());
+            source.columns.iter().cloned().for_each(|name| out.name(name));
+            return out;
         }
         let Some(body) = &source.body else { return self.columns_of(&source.path) };
-        let mut out = Vec::new();
         for output in statement.outputs(body) {
             match output {
-                Ok(name) => out.extend(Columns::named([name]).list),
+                Ok(name) => out.name(name),
                 // The result of a query has no keys, whatever its columns are in the table.
                 Err(all_of) => {
-                    out.extend(self.columns(statement, all_of, depth + 1).list.into_iter().map(|column| NamedColumn {
+                    let of = self.columns(statement, all_of, depth + 1);
+                    out.given.extend(of.given);
+                    out.list.extend(of.list.into_iter().map(|column| NamedColumn {
                         primary: false,
                         generated: false,
                         ..column
@@ -801,7 +943,7 @@ impl Needs<'_> {
                 }
             }
         }
-        Columns { list: out, keys: Vec::new() }
+        out
     }
 }
 
@@ -835,7 +977,8 @@ impl CompletionProvider for SqlCompletionProvider {
         let mut characters = new_text.chars();
         match (characters.next(), characters.next()) {
             (None, _) => deleting,
-            // The editor adds the second quote.
+            // The editor adds the second parenthesis, and the second quote.
+            (Some('('), None | Some(')')) => characters.next().is_none(),
             (Some(c), None) => c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '#' | ' '),
             _ => false,
         }

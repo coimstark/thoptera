@@ -61,10 +61,9 @@ pub(super) fn suggest(join: Join, statement: &Statement, place: &Place, needs: &
     }
 }
 
+/// `left` and `right` as they have to stand in the statement.
 fn condition(out: &Suggestions, left: &str, right: &str, pairs: &[(String, String)]) -> String {
-    let part = |(a, b): &(String, String)| {
-        format!("{}.{} = {}.{}", out.written(left), out.written(a), out.written(right), out.written(b))
-    };
+    let part = |(a, b): &(String, String)| format!("{left}.{} = {right}.{}", out.written(a), out.written(b));
     pairs.iter().map(part).collect::<Vec<_>>().join(" AND ")
 }
 
@@ -93,7 +92,7 @@ fn tables(source: &Source, needs: &mut Needs, out: &mut Suggestions) {
         let to = to.map(|link| link.pairs.into_iter().map(|(a, b)| (b, a)).collect::<Vec<_>>());
         let from = links(keys(&other_schema, &other), &other_schema, &schema, &table).into_iter();
         for pairs in to.chain(from.map(|link| link.pairs)) {
-            let on = condition(out, &other, source.name(), &pairs);
+            let on = condition(out, &out.written(&other), &source.written, &pairs);
             let written = if other_schema == catalog.home {
                 out.linked.insert(other.clone());
                 out.written(&other)
@@ -126,7 +125,7 @@ fn conditions(target: &Source, other: &Source, needs: &mut Needs, out: &mut Sugg
     let known: Vec<_> = to.chain(from).collect();
     let place_is_empty = out.place.typed.is_empty();
     let mut add = |pairs: &[(String, String)], detail: &str, rank: u8, about: String| {
-        let text = condition(out, target.name(), other.name(), pairs);
+        let text = condition(out, &target.written, &other.written, pairs);
         // It is found by the whole of it and by each of its columns.
         let parts = pairs.iter().flat_map(|(x, y)| [x.as_str(), y.as_str()]);
         let typed = &out.place.typed;

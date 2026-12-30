@@ -50,6 +50,28 @@ No object or connection name was recorded, and no setting was changed.
 | In `WHERE` | Columns, then keywords, then functions with their parameters | Same |
 | What a suggestion says | Its name and type | Also what a word or function means, with an example, and the key, type, `NULL` and comment of a column |
 | After `JOIN` | Tables | Tables that a foreign key links first, with the condition written; a condition guessed from names says so |
+| Inside `INSERT INTO table (` | Not observed | The columns, without those that stand there already |
+
+### What DBeaver and DataGrip add, and what was taken from them
+
+Read on 2026-12-30: DBeaver's [completion settings](https://github.com/dbeaver/dbeaver/wiki/SQL-Assist-and-Auto-Complete), its completion source and the names of its tests, and DataGrip's pages on [completion](https://www.jetbrains.com/help/datagrip/auto-completing-code.html) and its [settings](https://www.jetbrains.com/help/datagrip/settings-code-completion.html). Behaviour was compared; no code or text was copied. Navicat stays the reference for how the list looks and which keys it takes.
+
+DBeaver has two engines. The semantic one parses the statement with one general grammar and knows scopes, and its documentation says that it can fail on the syntax of a particular database. The older one goes by the position alone and can be wrong in subqueries. "Combined" runs both. Thoptera has one: it reads words and parentheses, never needs a statement to be complete or known, and knows scopes. So there is nothing to fall back to, and what it cannot read costs suggestions, not all of them. DBeaver's tests name what users reported as broken; the same situations are now in `columns_come_from_what_the_cursor_can_reach`.
+
+| Idea | From | Thoptera |
+|---|---|---|
+| Scopes of subqueries, `WITH`, `LATERAL` and joins in parentheses | DBeaver | Same. Before 0.1.5 a query in `FROM` or `WITH` was also offered the columns beside it |
+| `*` becomes the columns | Both | On request, Ctrl+Space behind the star, and only if every table is known |
+| `GROUP BY` gets all that is not aggregated | DataGrip | Same, unless a function is not known to be an aggregate or not |
+| The columns of `INSERT` | DataGrip | The list opens at the parenthesis, with all columns that need a value |
+| `USING (…)` offers what both sides have, without the table | DBeaver | Same |
+| Join by foreign key, and by names where there is none | Both | Same; a guess is called one |
+| The same name in several tables is written with its table | Both | Same, with the alias as it was written: `"o"` is not `o` on Tibero |
+| An alias is added when a table is completed | Both, as an option | Not taken: it writes what nobody asked for |
+| Values of a column are suggested | DBeaver, off by default | Not taken: it would read rows while somebody types |
+| Words of the open text are suggested | DBeaver, "Hippie" | Not taken: a word is not a name of the database |
+| Tables of all schemas are searched | Both, as an option | Not taken: the schema is suggested, and a dot after it lists its tables |
+| The order learns from what was chosen | DataGrip | Not taken: the same letters should always give the same list |
 
 ## Daily work
 

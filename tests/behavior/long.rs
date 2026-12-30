@@ -161,7 +161,7 @@ fn closed_tabs(folder: &Path) {
         one(&mut app, n);
     }
     let before = measure_memory("memory after 80 tabs");
-    app.gives_back(|app| {
+    app.gives_back(160, |app| {
         for n in 80..240 {
             one(app, n);
             if (n + 1) % 40 == 0 {

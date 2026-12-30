@@ -49,6 +49,8 @@ use thoptera_desktop::features::schema::{
 use thoptera_desktop::tasks::DbRuntime;
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/suggestions.rs"]
+mod suggestions;
 mod tibero;
 
 fn reserve_free_port() -> u16 {
@@ -1357,6 +1359,7 @@ fn sqlite_values_and_guarded_saves_round_trip() {
         let table = "CREATE TABLE odd (id INTEGER PRIMARY KEY AUTOINCREMENT, code VARCHAR(8) NOT NULL DEFAULT 'x', \
                      price DECIMAL(10,2) DEFAULT 1.5, at DATETIME DEFAULT CURRENT_TIMESTAMP)";
         assert_structure_round_trips(&state, &cfg, "main", "", table, "code", "ALTER").await;
+        suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "main").await;
     });
     rt.block_on(task).expect("task");
 }
@@ -1416,6 +1419,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
         assert_postgres_triggers_can_be_changed(&state, &cfg, "postgres").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "postgres", "public").await;
         assert_built_query_runs(&state, &cfg, "postgres", "public").await;
+        suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "postgres").await;
         assert_sessions_and_accounts(&state, &cfg, "postgres", "public").await;
 
         let plan = explain_sql(
@@ -2938,6 +2942,7 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
+        suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });
@@ -3016,6 +3021,7 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
+        suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
     });
