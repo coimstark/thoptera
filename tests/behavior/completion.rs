@@ -283,7 +283,8 @@ fn choose(app: &mut crate::screen::Screen, label: &str) {
     app.wait_for_suggestion(label);
     for _ in 0..60 {
         if app.chosen_suggestion().as_deref() == Some(label) {
-            app.press("enter");
+            // Not Enter: in a list that came by itself that is still a new line.
+            app.press("tab");
             app.settle();
             return;
         }

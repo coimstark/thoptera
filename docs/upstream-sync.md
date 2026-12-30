@@ -49,7 +49,7 @@ What each was worth when `main` of 2026-12-30 was merged:
 | `7d24324f5`, `df5e869c6` | Column types of SQLite results | Integrated. DBX's version |
 | `ad56682dd`, `6eb5280c5` | Why a PostgreSQL transaction failed | Integrated |
 | `e9267c1c2`, `2a7960f5f` | MySQL views without the name of their database | Required. Extended by `8c40aa20e`, which DBX's reviewer asked for |
-| `f1e30b7d9` | Bytes, digits and defaults from PostgreSQL to MySQL | Required |
+| `f1e30b7d9`, `ba037be8f` | Bytes, digits and defaults from PostgreSQL to MySQL | Required. The second corrects what the first did to other targets, found by the review of 18361 |
 | `112cca205`, `1209ca429` | Checking the certificate of MySQL | Required. Security; goes to DBX through the owner |
 | `b04a63a7a`, `879239381` | Saved secrets of a profile | Required, Thoptera only |
 | `d0b56d986` and later `tibero` commits | The Tibero driver | Required, Thoptera only |

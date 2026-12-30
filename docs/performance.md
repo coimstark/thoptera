@@ -62,9 +62,16 @@ Memory of the process:
 | A session of 1,500 steps, at every tenth | 112, 165, 169, 170, 170, 171, 171, 171, 171, 171 |
 | Four tables opened 40 times | 121 to 122 |
 | 240 empty query tabs opened and closed | Levels off at 157 |
-| 240 query tabs with typing | 219 and still growing |
+| 240 query tabs with typing, before 2026-12-30 | 219 and still growing |
 
-**What is not given back:** each time the list of suggestions opens, about 50 KB stay. The menu and its list hold each other in gpui-component 0.13.0; `heap` showed 1,200 of them after 1,200 openings. It is corrected in later versions ([pull request 4877](https://github.com/longbridge/gpui-kit/pull/4877)). PRISM UI 0.4 requires exactly 0.13.0, so the correction comes with a PRISM that uses a newer one.
+The last line was a defect of gpui-component 0.13.0: the list of suggestions and its menu held each other, and about 50 KB stayed each time it opened. Corrected with [`vendor/gpui-component`](../vendor/gpui-component/THOPTERA.md). Measured again on 2026-12-30 on a public runner (macOS 15, arm64), where times are not comparable with the table above:
+
+| What | Megabytes |
+|---|---|
+| Query tabs opened, typed in, completed, run and closed: after 80, then 120, 160, 200 and 240 | 152.1, then 152.8, 152.9, 153.0, 153.2 |
+| A session of 1,500 steps, at every tenth | 97, 153, 155, 156, 156, 157, 157, 158, 158, 158 |
+
+`long::closed_tabs_are_given_back` also runs in a build in which GPUI counts every handle (`GPUI_LEAK_DETECTION=1`). After 160 closed tabs only 37 handles are new, all of the screen that is still open, and none belongs to a list of suggestions, an editor or a tab.
 
 ## Key Architectural Choices
 

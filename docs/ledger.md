@@ -430,6 +430,17 @@ A prospective user asked for more completion "so that SQL beginners like me can 
 
 Offered to DBX: [17976](https://github.com/t8y2/dbx/pull/17976), [17977](https://github.com/t8y2/dbx/pull/17977) and [17978](https://github.com/t8y2/dbx/pull/17978) are merged. The review of [17975](https://github.com/t8y2/dbx/pull/17975) found three real cases; answered on 2026-12-30 with a correction, and waiting. New: [18361](https://github.com/t8y2/dbx/pull/18361), PostgreSQL's bytes, digits and defaults in MySQL; 761 tests of transfers passed there.
 
+Later on 2026-12-30, after the owner's yes to a corrected copy of gpui-component and before a release:
+
+| Check | Result |
+|---|---|
+| The memory of the list of suggestions | Corrected. No PRISM release accepts a corrected gpui-kit (0.5.0 still requires 0.13.0), and the correction upstream is on version 1.0.0, so `vendor/gpui-component` holds the published 0.13.0 with the three files of [pull request 4877](https://github.com/longbridge/gpui-kit/pull/4877). It goes when PRISM accepts gpui-kit 1.1.0 or newer. Automatically tested: 160 closed tabs leave the memory where it was, and in a build that counts handles nothing of a tab or a list stays. Values in [`performance.md`](performance.md) |
+| `tibero::tibero_writes` with the merged engine, built in the CI and run here | Live verified on macOS ARM64: 13 of 13; 24 names created, 0 left, no new object in the catalog |
+| Suggestions for each kind of server | `tests/support/suggestions.rs` accepts suggestions with the catalog of a real server, runs each statement and every template there, and asks for every function we suggest. Automatically tested on SQLite, PostgreSQL and MariaDB; MySQL 8.4 in the CI's container. It found 12 functions of MySQL that MariaDB does not have, and `EXTRACT`, `GREATEST` and `LEAST` for SQLite; they are no longer suggested there |
+| Compared with DBeaver, DataGrip and DBX | [`navicat-lessons.md`](navicat-lessons.md). Taken over: scopes of subqueries and `WITH`, columns instead of `*`, everything not aggregated for `GROUP BY`, the columns of an `INSERT` |
+| Two corrections of DBX that concerned us too | Typing in the editor opened a connection that the user had closed. In SQLite a row whose key is text and one whose key is the same bytes were taken for each other. Both corrected and automatically tested |
+| The review of 18361 | A robot found three cases, all real, and the same code was in our engine: bytes of PostgreSQL arrived in Kingbase as text; Doris, StarRocks, GoldenDB and SUNDB lost their defaults; a constant default of `timestamp(3)` was left out. Corrected in the pull request (`38d9e3cb9`: 761 tests of transfers, and PostgreSQL to MariaDB live verified) and with the same commit in our engine, `ba037be8f` |
+
 - **Decided:** while the server does not tell all keys at once, they are read only for schemas of up to 40 tables.
 - **Disk:** a build of the engine's tests needs 4 to 5 GB. Two builds at a time left 237 MB on the owner's Mac on 2026-12-30; one build failed, no container was harmed. Build one thing at a time there.
 
@@ -441,7 +452,6 @@ Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts with
 ## Not verified
 
 - **Behaviour:** what no scenario covers is listed for each feature in [`feature-parity.md`](feature-parity.md). The largest gaps: choosing in the dialogs of the system for files, SQL Server, Oracle and the other engines without a server, native journeys on macOS, and an answer of a live AI provider.
-- **Memory:** every list of suggestions that opened leaves about 50 KB, a defect of gpui-component 0.13.0. The correction exists upstream ([4877](https://github.com/longbridge/gpui-kit/pull/4877)), PRISM 0.5.0 still requires 0.13.0. Carrying the corrected crate in this repository needs the owner's yes. See [`performance.md`](performance.md).
 - **Tibero:** TLS against a real server; databases that are not UTF-8; Tibero 6; transfers with Oracle; the client from Windows and from Intel Macs; writing from Linux.
 - **macOS, tested but never operated in the running app:** column moves, locks, schema fields in the structure comparison, restore of a server backup, cancelling a backup. In the window, also copy and paste in the grid and picking a tab from the list.
 - **Saved secrets:** typing into the master password and password questions of the running app, because the automation refuses password fields; both are automatically tested. The Copy button. Allowing access in the dialog of macOS, which appears once for a profile of 0.1.0 or 0.1.1. Updating the running app on Windows and Linux; the storage itself is tested there.
@@ -455,7 +465,6 @@ Workflows: CI 52296804875 on `0cf5a48c9` passed, macOS after three attempts with
 
 | Blocker | Needed from the owner |
 |---|---|
-| The memory of the list of suggestions | A yes to `vendor/gpui-component`: the published 0.13.0 with the three files of pull request 4877, until PRISM moves on |
 | SQL Server in the CI: TLS, accounts, locks | Consent to Microsoft's licence terms for its container image (`ACCEPT_EULA=Y`) |
 
 ## State of 0.1.4
@@ -472,8 +481,8 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. `tibero::tibero_writes` with the merged engine. It needs about 5 GB free.
-2. Watch the first reports about 0.1.5, and the reuse of dependencies between candidates.
+1. Watch the first reports about 0.1.5, and the reuse of dependencies between candidates.
+2. Remove `vendor/gpui-component` when PRISM accepts gpui-kit 1.1.0 or newer.
 3. Tibero from Windows.
 4. Operate in the window what is listed above as tested without it.
 5. TLS, roles, accounts and locks against a SQL Server; Oracle accounts and roles.

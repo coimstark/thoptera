@@ -47,14 +47,14 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pr
 
 # The database engine: DBX, from the branch `thoptera` of our fork. All of these and the
 # patches below use one revision, see docs/upstream-sync.md.
-dbx-core = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false }
-dbx-types = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false }
-dbx-sql = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false }
-dbx-drivers = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false }
-dbx-formats = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
-dbx-platform = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false, features = ["host-prompts", "downloads"] }
-dbx-plugin-runtime = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
-dbx-ai-provider = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
+dbx-core = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false }
+dbx-types = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false }
+dbx-sql = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false }
+dbx-drivers = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false }
+dbx-formats = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
+dbx-platform = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false, features = ["host-prompts", "downloads"] }
+dbx-plugin-runtime = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
+dbx-ai-provider = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
 
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["compat", "rt"] }
@@ -83,7 +83,7 @@ prism-visual = "0.4"
 prism-components = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
-dbx-core = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11", default-features = false, features = ["test-support"] }
+dbx-core = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04", default-features = false, features = ["test-support"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -100,9 +100,9 @@ mysql_common = { git = "https://github.com/zipg/rust_mysql_common.git", rev = "1
 # 0.13.0 with one upstream fix of a memory leak. Remove it when PRISM UI accepts gpui-kit 1.1.0 or
 # later: vendor/gpui-component/THOPTERA.md.
 gpui-component = { path = "vendor/gpui-component" }
-mysql_async = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
-rumqttc = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
-tiberius = { git = "https://github.com/coimstark/dbx", rev = "625e3c70ddf5ae61ad972ed5e7fddddb376a8c11" }
+mysql_async = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
+rumqttc = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
+tiberius = { git = "https://github.com/coimstark/dbx", rev = "ba037be8fb2b5f1052428218968e7d5e00151b04" }
 tokio-postgres = { git = "https://github.com/t8y2/tokio-postgres-gaussdb.git", rev = "1355172b499c96a370622ba4f6fbe3f00580a693" }
 postgres-types = { git = "https://github.com/t8y2/tokio-postgres-gaussdb.git", rev = "1355172b499c96a370622ba4f6fbe3f00580a693" }
 postgres-protocol = { git = "https://github.com/t8y2/tokio-postgres-gaussdb.git", rev = "1355172b499c96a370622ba4f6fbe3f00580a693" }
