@@ -451,6 +451,7 @@ Release:
 | Candidate 52768600052 on the same commit | Passed in the sixth attempt; only macOS jobs without a runner were started again. All five packages started on a runner that did not build them, and their pictures were looked at. The native journeys passed 4 of 4 on Windows, Linux x64 and Linux ARM64 |
 | [0.1.5](https://github.com/coimstark/thoptera/releases/tag/v0.1.5), published 2026-12-30 | Tag `v0.1.5` is `f2231d7ec`. Promoted by run 52804435550 without compiling. GitHub's digests of all 10 files equal the candidate. Downloaded again, all 10 agree with them and with `SHA256SUMS`, and the attestations hold |
 | Installer of 0.1.5 and Zscaler | Cut off near its end for about 14 minutes after publication, then complete with the right checksum. Only after that was it approved for the mirror |
+| Mirror of 0.1.5 | Live verified: 10 of 10 files in place about 5 minutes after the push, every link of the README answers, and the Apple silicon image and the Windows installer downloaded whole have the checksums of the release |
 
 - On the Windows runner, whose screen is 1024 by 768, the window is taller than the screen: its title bar and status bar are cut. Seen in the start picture, not corrected.
 
