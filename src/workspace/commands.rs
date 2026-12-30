@@ -9,6 +9,7 @@ use crate::commands::{
     ToggleAssistant, ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 use crate::features::explorer::ExplorerNode;
+use crate::features::tools::{OpenTool, ToolKind};
 
 use super::ThopteraWorkspace;
 
@@ -64,6 +65,8 @@ impl ThopteraWorkspace {
                     ("Toggle AI Assistant", "", IconName::Sparkles, Box::new(ToggleAssistant)),
                     ("AI SQL Assistant", "", IconName::Sparkles, Box::new(OpenAssistant)),
                     ("Plugins & Extensions Manager", "", IconName::Blocks, Box::new(OpenPlugins)),
+                    ("Find in Database", "Search", IconName::Search, Box::new(OpenTool(ToolKind::Search))),
+                    ("Data Profile", "Analyze Columns", IconName::ChartBar, Box::new(OpenTool(ToolKind::Profile))),
                     ("Check for Updates", "New Version", IconName::Download, Box::new(CheckForUpdates)),
                     ("About Thoptera", "", IconName::Info, Box::new(OpenAbout)),
                 ],

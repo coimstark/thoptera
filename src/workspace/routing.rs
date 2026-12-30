@@ -323,6 +323,7 @@ impl ThopteraWorkspace {
                 doc.has_unsaved_edit(cx).then(|| format!("{collection}: a changed document"))
             }
             DocumentTab::Redis(redis) => unsaved_value(redis, cx),
+            DocumentTab::Tool(tool) => tool.busy(cx).map(|busy| format!("{}: {busy}", tool.title)),
             _ => None,
         }
     }
@@ -415,6 +416,7 @@ impl ThopteraWorkspace {
                 | DocumentTab::Vector(_)
                 | DocumentTab::KvAdmin(_)
                 | DocumentTab::Messaging(_)
+                | DocumentTab::Tool(_)
                 | DocumentTab::Administration(_) => None,
             })
             .collect();
@@ -1077,7 +1079,7 @@ impl ThopteraWorkspace {
     }
 
     /// Opens the table a foreign key points to, filtered to the referenced row.
-    fn open_referenced_row(
+    pub(super) fn open_referenced_row(
         &mut self,
         conn_id: &str,
         target: ReferencedRow,

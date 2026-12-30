@@ -14,6 +14,7 @@ use crate::commands::{
     OpenTransfer, PrevTab, Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
     ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
+use crate::features::tools::{OpenTool, ToolKind};
 
 /// Reverse-DNS application identity: macOS bundle identifier, Wayland/X11 window
 /// class (which must match the `.desktop` file name) and installer identity.
@@ -62,6 +63,9 @@ fn application_menus() -> Vec<Menu> {
             MenuItem::action("Cancel Running Query", CancelQuery),
         ]),
         Menu::new("Tools").items([
+            MenuItem::action("Find in Database…", OpenTool(ToolKind::Search)),
+            MenuItem::action("Data Profile", OpenTool(ToolKind::Profile)),
+            MenuItem::separator(),
             MenuItem::action("Structure Synchronization", OpenSchemaDiff),
             MenuItem::action("Data Synchronization", OpenDataCompare),
             MenuItem::action("ER Diagram", OpenErDiagram),

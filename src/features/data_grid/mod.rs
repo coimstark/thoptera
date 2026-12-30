@@ -3631,7 +3631,7 @@ fn abbreviate_sql_type(ty: &str) -> String {
     }
 }
 
-fn is_numeric_sql_type(ty: &str) -> bool {
+pub(crate) fn is_numeric_sql_type(ty: &str) -> bool {
     let lower = ty.to_ascii_lowercase();
     lower.contains("int")
         || lower.contains("decimal")

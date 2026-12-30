@@ -16,6 +16,8 @@ mod days;
 mod engines;
 #[path = "behavior/files.rs"]
 mod files;
+#[path = "behavior/insight.rs"]
+mod insight;
 #[path = "behavior/keyboard.rs"]
 mod keyboard;
 #[path = "behavior/live.rs"]
@@ -81,6 +83,7 @@ fn scenarios() -> Vec<Scenario> {
         days::SCENARIOS,
         engines::SCENARIOS,
         files::SCENARIOS,
+        insight::SCENARIOS,
         keyboard::SCENARIOS,
         live::SCENARIOS,
         long::SCENARIOS,

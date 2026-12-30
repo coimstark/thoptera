@@ -18,13 +18,16 @@ use crate::persistence::{LEGACY_WORKSPACE_SESSION_KEY, WORKSPACE_SESSION_KEY, Wo
 use crate::tasks::{DbRuntime, ensure_runtime};
 
 pub mod admin_ops;
+pub mod catalog;
 pub mod column_privileges;
 pub mod decimal;
 pub mod ext_ops;
 pub mod multi_model_ops;
+pub mod profile;
 pub mod query_ops;
 pub mod saved_secrets;
 pub mod schema_ops;
+pub mod search;
 pub mod server_admin;
 
 pub use admin_ops::*;

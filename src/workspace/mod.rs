@@ -55,6 +55,7 @@ use crate::features::schema::{
     TableStructureState, render_data_compare_view, render_schema_diff_view, render_table_structure_view,
 };
 use crate::features::settings::{SettingsCallbacks, SettingsSection, SettingsViewProps, render_settings_view};
+use crate::features::tools::{OpenTool, ToolTab};
 use crate::features::transfer::TransferWorkbenchState;
 use crate::i18n::{Locale, tr};
 use crate::persistence::{ConnectionGroupEntry, SafetyPreferences, Snippet};
@@ -70,6 +71,7 @@ pub mod routing_ext;
 pub mod routing_multi_model;
 pub mod routing_ops;
 mod saved_queries;
+mod tools;
 pub mod updates;
 pub mod windows;
 
@@ -110,6 +112,7 @@ pub enum DocumentTab {
     Transfer(Entity<TransferWorkbenchState>),
     Backup(Entity<BackupWorkbenchState>),
     Assistant(Entity<AssistantState>),
+    Tool(ToolTab),
 }
 
 impl DocumentTab {
@@ -131,6 +134,7 @@ impl DocumentTab {
             Self::Transfer(tab) => tab.entity_id(),
             Self::Backup(tab) => tab.entity_id(),
             Self::Assistant(tab) => tab.entity_id(),
+            Self::Tool(tab) => tab.view.entity_id(),
         }
     }
 }
@@ -439,6 +443,7 @@ impl ThopteraWorkspace {
             Some(DocumentTab::Administration(a)) => Some(a.read(cx).connection_id.clone()),
             Some(DocumentTab::Backup(b)) => b.read(cx).connection_id.clone(),
             Some(DocumentTab::Assistant(a)) => Some(a.read(cx).connection_id.clone()),
+            Some(DocumentTab::Tool(tool)) => tool.connection_id.clone(),
             Some(DocumentTab::SchemaDiff(_))
             | Some(DocumentTab::DataCompare(_))
             | Some(DocumentTab::Monitoring(_))
@@ -465,6 +470,7 @@ impl ThopteraWorkspace {
             Some(DocumentTab::Vector(v)) => Some(v.read(cx).database.clone()),
             Some(DocumentTab::Administration(a)) => Some(a.read(cx).database.clone()),
             Some(DocumentTab::Assistant(a)) => Some(a.read(cx).database.clone()),
+            Some(DocumentTab::Tool(tool)) => Some(tool.database.clone()),
             _ => None,
         };
         db.filter(|s| !s.is_empty()).or_else(|| conn.database.clone()).or_else(|| {
@@ -1120,6 +1126,7 @@ impl ThopteraWorkspace {
             Some(DocumentTab::Transfer(tr)) => self.render_transfer_tab(&tr, window, cx),
             Some(DocumentTab::Backup(bk)) => self.render_backup_tab(&bk, window, cx),
             Some(DocumentTab::Assistant(asst)) => self.render_assistant_panel(&asst, false, window, cx),
+            Some(DocumentTab::Tool(tool)) => tool.view.into_any_element(),
         }
     }
 
@@ -1480,6 +1487,7 @@ impl Render for ThopteraWorkspace {
             .on_action(cx.listener(|ws, _: &OpenMonitoring, window, cx| {
                 ws.open_monitoring_tab(window, cx);
             }))
+            .on_action(cx.listener(|ws, tool: &OpenTool, window, cx| ws.open_tool(tool.0, window, cx)))
             .on_action(cx.listener(|ws, _: &OpenTransfer, window, cx| {
                 ws.open_transfer_tab(window, cx);
             }))
@@ -1892,6 +1900,14 @@ impl ThopteraWorkspace {
                     id: format!("bk-{ix}").into(),
                     title: tr(self.locale, "backups").into(),
                     icon: TabIcon::Nav(NavIconKind::ObjBackup),
+                    dirty: false,
+                    active: ix == self.active_tab,
+                    closable: true,
+                },
+                DocumentTab::Tool(tool) => TabItemView {
+                    id: format!("tool-{ix}").into(),
+                    title: tool.title.clone(),
+                    icon: TabIcon::Nav(tool.kind.icon()),
                     dirty: false,
                     active: ix == self.active_tab,
                     closable: true,
@@ -2386,6 +2402,7 @@ impl ThopteraWorkspace {
             Some(DocumentTab::Transfer(_)) => tr(self.locale, "transfer").into(),
             Some(DocumentTab::Backup(_)) => tr(self.locale, "backups").into(),
             Some(DocumentTab::Assistant(_)) => tr(self.locale, "assistant").into(),
+            Some(DocumentTab::Tool(tool)) => tool.title.clone(),
             None => String::new().into(),
         };
 

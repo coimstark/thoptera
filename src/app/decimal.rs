@@ -82,6 +82,21 @@ impl Decimal {
         Self { mantissa: (doubled + half) / (count * 2i32), scale }
     }
 
+    pub fn is_zero(&self) -> bool {
+        self.mantissa.sign() == Sign::NoSign
+    }
+
+    /// With at most this many decimals.
+    pub fn rounded(&self, decimals: u32) -> Self {
+        if self.scale <= decimals {
+            return self.clone();
+        }
+        let unit = power_of_ten(self.scale - decimals);
+        let half: BigInt = &unit / 2i32;
+        let half = if self.mantissa.sign() == Sign::Minus { -half } else { half };
+        Self { mantissa: (&self.mantissa + half) / unit, scale: decimals }
+    }
+
     /// Only for drawing and for buckets.
     pub fn to_f64(&self) -> f64 {
         self.to_string().parse().unwrap_or(f64::NAN)

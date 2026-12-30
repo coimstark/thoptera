@@ -1,0 +1,143 @@
+//! Opens the tools of [`crate::features::tools`], and what they lead to.
+
+use gpui_kit::{Context, Window, prelude::*};
+use prism_ui::prelude::*;
+use tokio_util::sync::CancellationToken;
+
+use crate::app::AppServices;
+use crate::app::catalog::read_source;
+use crate::app::profile::relation_of_query;
+use crate::app::search::Hit;
+use crate::components::toast;
+use crate::features::data_grid::ReferencedRow;
+use crate::features::tools::profile::ProfileView;
+use crate::features::tools::search::SearchView;
+use crate::features::tools::{Source, ToolKind, ToolPlace, ToolTab};
+use crate::tasks::DbRuntime;
+
+use super::{DocumentTab, ThopteraWorkspace, WorkspaceSurface, succeeded};
+
+impl ThopteraWorkspace {
+    /// The schema of the table or query in front, if it has one.
+    fn front_schema(&self, cx: &Context<Self>) -> String {
+        match self.front_document() {
+            Some(DocumentTab::DataGrid(grid)) => grid.read(cx).schema.clone(),
+            Some(DocumentTab::Structure(structure)) => structure.read(cx).schema.clone(),
+            Some(DocumentTab::Query(query)) => query.read(cx).schema.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// The rows of the table or query result in front.
+    fn front_rows(&self, cx: &Context<Self>) -> Source {
+        match self.front_document() {
+            Some(DocumentTab::DataGrid(grid)) => {
+                let grid = grid.read(cx);
+                Source::Table { name: grid.table.clone(), filter: grid.effective_where_clause(cx) }
+            }
+            Some(DocumentTab::Query(query)) => {
+                let query = query.read(cx);
+                let Some(table) = &query.result_table else { return Source::None };
+                let sql = query.executed_sql.clone().filter(|sql| relation_of_query(sql, query.db_type).is_some());
+                Source::Query {
+                    title: query.title.trim_end_matches(".sql").to_string(),
+                    sql,
+                    block: table.read(cx).delegate().block_in_use(),
+                    cut: query.last_result.as_ref().is_some_and(|result| result.truncated || result.has_more),
+                }
+            }
+            _ => Source::None,
+        }
+    }
+
+    pub fn tool_place(&self, cx: &Context<Self>) -> ToolPlace {
+        ToolPlace {
+            config: self.active_document_connection(cx).cloned(),
+            database: self.active_document_database(cx).unwrap_or_default(),
+            schema: self.front_schema(cx),
+            source: self.front_rows(cx),
+            workspace: cx.entity().downgrade(),
+        }
+    }
+
+    pub fn open_tool(&mut self, kind: ToolKind, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.tool_place(cx);
+        let connected = place.config.as_ref().is_some_and(|cfg| self.connected_ids.contains(&cfg.id));
+        if kind.needs_connection() && !connected {
+            toast(window, cx, Status::Info, "Open a connection first", None);
+            return;
+        }
+        if kind.is_about_rows() && matches!(place.source, Source::None) {
+            let detail = "Open a table, or run a query, and choose this again.";
+            toast(window, cx, Status::Info, "There are no rows in front", Some(detail.into()));
+            return;
+        }
+        let id = place.config.as_ref().map(|cfg| cfg.id.clone());
+        let open = self.tabs.iter().position(|tab| {
+            matches!(tab, DocumentTab::Tool(tool)
+                if !kind.is_about_rows() && tool.kind == kind && tool.connection_id == id && tool.database == place.database)
+        });
+        match open {
+            Some(ix) => self.active_tab = ix,
+            None => {
+                let tab = match kind {
+                    ToolKind::Search => {
+                        ToolTab::new(kind, &place, cx.new(|cx| SearchView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Profile => {
+                        ToolTab::new(kind, &place, cx.new(|cx| ProfileView::new(place.clone(), window, cx)))
+                    }
+                };
+                self.show_tool(tab);
+            }
+        }
+        self.active_surface = WorkspaceSurface::Workspace;
+        self.objects_tab_active = false;
+        cx.notify();
+    }
+
+    pub fn show_tool(&mut self, tab: ToolTab) {
+        self.tabs.push(DocumentTab::Tool(tab));
+        self.active_tab = self.tabs.len() - 1;
+        self.active_surface = WorkspaceSurface::Workspace;
+        self.objects_tab_active = false;
+    }
+
+    /// Goes to something a tool found: a table, the row in it, a saved query or the text of an object.
+    pub fn open_found(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
+        let Hit { connection_id, place, object, filter, sql, .. } = hit;
+        if let Some(sql) = sql {
+            self.open_new_query_tab_for_connection(connection_id, place.database, Some(sql), window, cx);
+            return;
+        }
+        if object.is_relation() {
+            match filter {
+                Some(filter) => {
+                    let row =
+                        ReferencedRow { database: place.database, schema: place.schema, table: object.name, filter };
+                    self.open_referenced_row(&connection_id, row, window, cx);
+                }
+                None => {
+                    let (database, schema) = (place.database, place.schema);
+                    self.open_table_tab_for_connection(connection_id, database, schema, object.name, window, cx);
+                }
+            }
+            return;
+        }
+        if object.source_kind().is_none() {
+            toast(window, cx, Status::Info, format!("{} has no page of its own", object.name), None);
+            return;
+        }
+        let Ok(state) = cx.global::<AppServices>().app_state() else { return };
+        let (id, at, database) = (connection_id.clone(), place.clone(), place.database.clone());
+        let source = async move { read_source(&state, &id, &at, &object).await };
+        let source = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| source);
+        cx.spawn_in(window, async move |ws, cx| {
+            let Some(source) = succeeded(source.await, "The definition was not read", cx) else { return };
+            let _ = ws.update_in(cx, |ws, window, cx| {
+                ws.open_new_query_tab_for_connection(connection_id, database, Some(source), window, cx);
+            });
+        })
+        .detach();
+    }
+}

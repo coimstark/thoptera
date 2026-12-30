@@ -406,7 +406,7 @@ fn by_database(db_type: DatabaseType) -> bool {
 }
 
 /// The database and schema that `schema` of [`Places`] stands for.
-fn place_of(db_type: DatabaseType, database: String, schema: String) -> (String, String) {
+pub fn place_of(db_type: DatabaseType, database: String, schema: String) -> (String, String) {
     if by_database(db_type) { (schema, String::new()) } else { (database, schema) }
 }
 
