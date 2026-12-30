@@ -3,10 +3,10 @@ use gpui_kit::{Action, Context, Window};
 use prism_ui::prelude::*;
 
 use crate::commands::{
-    CancelQuery, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, OpenAbout, OpenAdministration,
-    OpenAssistant, OpenBackup, OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins,
-    OpenSchemaDiff, OpenSettings, OpenTransfer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
-    ToggleInspector, ToggleSidebar, ToggleSplitPane,
+    CancelQuery, CheckForUpdates, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, OpenAbout,
+    OpenAdministration, OpenAssistant, OpenBackup, OpenConnectionCenter, OpenDataCompare, OpenErDiagram,
+    OpenMonitoring, OpenPlugins, OpenSchemaDiff, OpenSettings, OpenTransfer, RunAllStatements, RunQuery, SaveOrApply,
+    ToggleAssistant, ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 use crate::features::explorer::ExplorerNode;
 
@@ -64,6 +64,7 @@ impl ThopteraWorkspace {
                     ("Toggle AI Assistant", "", IconName::Sparkles, Box::new(ToggleAssistant)),
                     ("AI SQL Assistant", "", IconName::Sparkles, Box::new(OpenAssistant)),
                     ("Plugins & Extensions Manager", "", IconName::Blocks, Box::new(OpenPlugins)),
+                    ("Check for Updates", "New Version", IconName::Download, Box::new(CheckForUpdates)),
                     ("About Thoptera", "", IconName::Info, Box::new(OpenAbout)),
                 ],
             ),

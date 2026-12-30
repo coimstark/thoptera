@@ -55,6 +55,7 @@ pub struct SettingsViewProps {
     pub default_page_size: usize,
     pub custom_width_tables: usize,
     pub has_workspace_tabs: bool,
+    pub automatic_updates: bool,
 }
 
 pub struct SettingsCallbacks {
@@ -69,6 +70,7 @@ pub struct SettingsCallbacks {
     pub on_delete_saved_passwords: crate::features::UiFn,
     pub on_page_size_changed: crate::features::UiFn1<usize>,
     pub on_reset_column_widths: crate::features::UiFn,
+    pub on_automatic_updates_changed: crate::features::UiFn1<bool>,
     pub on_open_connections: crate::features::UiFn,
     pub on_open_workspace: crate::features::UiFn,
 }
@@ -263,6 +265,26 @@ pub fn render_settings_view(props: SettingsViewProps, callbacks: SettingsCallbac
                         let on_locale = callbacks.on_locale_changed.clone();
                         move |ix, window, cx| on_locale(Locale::ALL[ix], window, cx)
                     }),
+            ))
+            .child(pref_row(
+                "Look for Updates",
+                "Asks thoptera.coim.uk once a day. Nothing is downloaded or installed without you.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Switch::new("set-updates")
+                            .accessibility_label("Look for Updates")
+                            .checked(props.automatic_updates)
+                            .on_change({
+                                let on_change = callbacks.on_automatic_updates_changed.clone();
+                                move |on, window, cx| on_change(on, window, cx)
+                            }),
+                    )
+                    .child(Button::new("set-check-updates", "Check Now").outline().small().on_click(
+                        |_, window, cx| window.dispatch_action(Box::new(crate::commands::CheckForUpdates), cx),
+                    )),
             ))
             .into_any_element(),
         SettingsSection::EditorGrid => {

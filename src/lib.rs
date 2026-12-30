@@ -8,4 +8,5 @@ pub mod persistence;
 pub mod platform;
 pub mod tasks;
 pub mod theme;
+pub mod update;
 pub mod workspace;

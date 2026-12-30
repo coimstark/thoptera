@@ -36,6 +36,7 @@ actions!(
         OpenAssistant,
         OpenPlugins,
         OpenAbout,
+        CheckForUpdates,
         Quit,
     ]
 );

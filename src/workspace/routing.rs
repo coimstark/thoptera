@@ -93,6 +93,7 @@ impl ThopteraWorkspace {
                     ws.favorites = session.favorites.into_iter().collect();
                     ws.recents = session.recent_connections;
                     ws.snippets = session.snippets;
+                    ws.update_prefs = session.updates;
                     ws.share_snippets(cx);
                     ws.sidebar_collapsed = session.sidebar_collapsed;
                     if session.sidebar_width >= 180.0 {
@@ -196,7 +197,7 @@ impl ThopteraWorkspace {
         drop(self.save_session_snapshot(self.session_snapshot(cx), cx));
     }
 
-    fn save_session_snapshot(
+    pub(super) fn save_session_snapshot(
         &self,
         session: WorkspaceSession,
         cx: &App,
@@ -290,7 +291,7 @@ impl ThopteraWorkspace {
 
     /// Quits, asking first when that would lose uncommitted work.
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let losses: Vec<String> = self.tabs.iter().filter_map(|tab| Self::pending_work(tab, cx)).collect();
+        let losses = self.losses(cx);
         if losses.is_empty() {
             cx.quit();
             return;
@@ -299,7 +300,7 @@ impl ThopteraWorkspace {
     }
 
     /// Describes work in `tab` that closing it would throw away.
-    fn pending_work(tab: &DocumentTab, cx: &App) -> Option<String> {
+    pub(super) fn pending_work(tab: &DocumentTab, cx: &App) -> Option<String> {
         match tab {
             DocumentTab::DataGrid(grid) => {
                 let grid = grid.read(cx);
@@ -359,7 +360,7 @@ impl ThopteraWorkspace {
         });
     }
 
-    fn session_snapshot(&self, cx: &App) -> WorkspaceSession {
+    pub(super) fn session_snapshot(&self, cx: &App) -> WorkspaceSession {
         let tabs: Vec<SavedTab> = self
             .tabs
             .iter()
@@ -435,6 +436,7 @@ impl ThopteraWorkspace {
             grid_column_widths: self.grid_column_widths.clone(),
             default_page_size: self.default_page_size,
             snippets: self.snippets.clone(),
+            updates: self.update_prefs.clone(),
         }
     }
 

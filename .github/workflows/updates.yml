@@ -1,0 +1,54 @@
+name: Update information
+
+# Tells installed apps about the newest approved release: signs website/public/updates/latest.json
+# and commits it. The server deploys that commit like any other change of the website, and has no
+# key. Run it by hand after the mirror has the files. Once a month it renews the expiry date.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 3 * *"
+
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: Sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only `main` may use this environment, and only it has the key.
+    environment: updates
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            website/public
+            website/scripts
+            src/update
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: sudo apt-get update -qq && sudo apt-get install -qq --yes minisign
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          key="$RUNNER_TEMP/key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key")
+          node website/scripts/announce.mjs "$key"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add website/public/updates/latest.json
+          version=$(node -p "JSON.parse(require('./website/public/updates/latest.json').manifest).version")
+          git commit -m "chore: sign the update information of $version"
+          git push

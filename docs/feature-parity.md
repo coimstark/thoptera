@@ -34,6 +34,7 @@ Status words are defined in [`AGENTS.md`](../AGENTS.md). "Inherited" marks code 
 | Plugins | `dbx-plugin-runtime` | Others → Plugins | Unit-tested | HTML workbenches open `dbx-web` in a browser and need it to be running |
 | CLI, MCP, web | `dbx-cli`, `dbx-mcp`, `dbx-web` | Separate binaries | Compiled | They read Thoptera's profile only if `DBX_DATA_DIR` points to it |
 | Workspace: tabs, panes, keys, settings | not in DBX | `src/workspace`, `src/commands`, `src/platform` | Automatically tested in the headless whole app: tabs, split view, the command palette, Quick Open, settings after a restart, smaller windows | In a window narrower than about 1200 points a notice covers toolbar buttons for a few seconds |
+| In-app updates | not in DBX | Thoptera → Check for Updates → `workspace/updates`, `src/update` | Automatically tested with a server, keys and installations made for it: signatures, expiry, replayed and older information, damaged and unsafe archives, a broken and continued download, a full disk, a folder that may not be changed, replacing and taking back portable copies and a macOS bundle | The installer of Windows and the package manager of Debian are called, and were never watched doing it |
 | Tibero 7 | not in DBX | `dbx-driver-tibero` → `tibero-rs` | See [`tibero-integration.md`](tibero-integration.md). Reading live verified on macOS ARM64 and Linux x86_64, writing on macOS ARM64: grid, editor, transactions, structure, files, transfers with PostgreSQL and MariaDB | |
 
 ## Behaviour scenarios
@@ -70,6 +71,7 @@ Journeys through the whole app with mouse and keyboard, without a display (`test
 | Plugins | `plugins::the_window_opens_and_closes` | Installing and running a plugin |
 | CLI, MCP, web |  | No window, so no journey |
 | Workspace: tabs, panes, keys, settings | `long::closed_tabs_are_given_back`<br>`long::hours_in_one_window`<br>`long::tabs_come_and_go`<br>`register::every_capability_is_accounted_for`<br>`session::any_order_1`<br>`session::any_order_2`<br>`session::any_order_3`<br>`session::any_order_4`<br>`workspace::a_restart_brings_the_tabs_back`<br>`workspace::commands_and_tables_are_found_by_name`<br>`workspace::connecting_does_not_take_the_front`<br>`workspace::nothing_is_cut_off_in_a_small_window`<br>`workspace::settings_are_kept`<br>`workspace::tabs_are_changed_with_keys`<br>`workspace::two_documents_are_seen_at_once` | Several windows, and the menus of the system, belong to the native checks |
+| In-app updates | `updates::a_new_version_is_installed_and_work_goes_on`<br>`updates::a_version_is_skipped`<br>`updates::what_is_not_signed_is_not_offered` | The restart itself, which `src/update/tests.rs` covers with an invented app |
 | Tibero 7 | `live::tibero_names_are_suggested` | Everything but suggestions: `tests/tibero` writes, reads and operates the app in its window against the real server, started by hand |
 
 ## Not available in Thoptera

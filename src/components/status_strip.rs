@@ -16,11 +16,14 @@ pub struct StatusStripProps {
     pub summary_text: SharedString,
     pub metrics: SharedString,
     pub running_tasks: usize,
+    /// A new version: that it is there, how far its download is, or that it is ready.
+    pub update: Option<SharedString>,
 }
 
 pub fn render_status_strip(
     props: StatusStripProps,
     on_open_tasks: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_update: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.prism().tokens();
@@ -70,6 +73,11 @@ pub fn render_status_strip(
         .gap(px(8.0))
         .flex_shrink_0()
         .when(!props.metrics.is_empty(), |d| d.child(Text::caption(props.metrics).tone(Tone::Secondary)))
+        .when_some(props.update, |d, label| {
+            d.child(
+                Button::new("status-update", label).ghost().small().icon(IconName::Download).on_click(on_open_update),
+            )
+        })
         .when(props.running_tasks > 0, |d| {
             let label = if props.running_tasks == 1 {
                 "1 active task".to_string()

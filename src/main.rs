@@ -6,6 +6,7 @@ use thoptera_desktop::assets::ThopteraAssets;
 use thoptera_desktop::commands::register_keybindings;
 use thoptera_desktop::platform::{install_native_menus, main_window_options, sync_platform_color_mode};
 use thoptera_desktop::theme::{CliColorModeOverride, default_prism_settings};
+use thoptera_desktop::workspace::updates::Updater;
 use thoptera_desktop::workspace::{FixtureKind, ThopteraWorkspace};
 use tracing_subscriber::EnvFilter;
 
@@ -13,9 +14,13 @@ fn main() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("thoptera_desktop=info,warn"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
-    if thoptera_desktop::platform::background_backup::run_if_requested() {
+    if thoptera_desktop::update::install::run_helper_if_requested()
+        || thoptera_desktop::platform::background_backup::run_if_requested()
+    {
         return;
     }
+    // Before anything is opened: another process may be replacing this installation.
+    let updater = Updater::of_this_program().inspect_err(|e| tracing::warn!("no updates: {e}")).ok();
 
     let (fixture_kind, open_sqlite, open_table, color_mode_override) = parse_cli_args();
     let mut settings = default_prism_settings();
@@ -26,6 +31,9 @@ fn main() {
     let initial_mode = settings.color_mode;
     prism_ui::run_with_assets(ThopteraAssets, settings, move |cx| {
         cx.set_global(CliColorModeOverride(color_mode_override));
+        if let Some(updater) = updater {
+            cx.set_global(updater);
+        }
         register_keybindings(cx);
         install_native_menus(cx);
         sync_platform_color_mode(initial_mode);

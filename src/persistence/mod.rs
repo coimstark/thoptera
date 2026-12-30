@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Locale;
 use crate::theme::ThemePreference;
+use crate::update::UpdatePreferences;
 
 pub const WORKSPACE_SESSION_KEY: &str = "thoptera.workspace_session.v1";
 /// Key used while the product was named Coimmand; read once when no newer session exists.
@@ -80,6 +81,7 @@ pub struct WorkspaceSession {
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
     pub default_page_size: usize,
     pub snippets: Vec<Snippet>,
+    pub updates: UpdatePreferences,
 }
 
 /// A piece of SQL that the user keeps for later.
@@ -116,6 +118,7 @@ impl Default for WorkspaceSession {
             grid_column_widths: HashMap::new(),
             default_page_size: 200,
             snippets: Vec::new(),
+            updates: UpdatePreferences::default(),
         }
     }
 }

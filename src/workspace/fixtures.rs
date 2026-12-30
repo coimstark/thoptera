@@ -805,6 +805,11 @@ pub fn build_fixture_workspace(
         grid_column_widths: HashMap::new(),
         default_page_size: 200,
         tracker: TaskTracker::default(),
+        updates: {
+            let this = cx.entity().downgrade();
+            cx.new(|_| super::updates::Updates::new(this))
+        },
+        update_prefs: Default::default(),
         active_query_cancels: HashMap::new(),
         locale: Default::default(),
         mcp_policy: Default::default(),

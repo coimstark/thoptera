@@ -50,6 +50,10 @@ mod tables;
 mod tibero;
 #[path = "behavior/tools.rs"]
 mod tools;
+#[path = "support/update_server.rs"]
+mod update_server;
+#[path = "behavior/updates.rs"]
+mod updates;
 #[path = "behavior/upkeep.rs"]
 mod upkeep;
 #[path = "behavior/workspace.rs"]
@@ -86,6 +90,7 @@ fn scenarios() -> Vec<Scenario> {
         sessions::SCENARIOS,
         tables::SCENARIOS,
         tools::SCENARIOS,
+        updates::SCENARIOS,
         upkeep::SCENARIOS,
         workspace::SCENARIOS,
         register::SCENARIOS,

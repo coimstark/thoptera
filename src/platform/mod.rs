@@ -8,11 +8,11 @@ use gpui_kit::{
 use prism_ui::prelude::ActivePrism as _;
 
 use crate::commands::{
-    CancelQuery, CloseTab, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, NextTab, OpenAbout,
-    OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter, OpenDataCompare,
-    OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings, OpenTransfer, PrevTab,
-    Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector, ToggleSidebar,
-    ToggleSplitPane,
+    CancelQuery, CheckForUpdates, CloseTab, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab,
+    NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter,
+    OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings,
+    OpenTransfer, PrevTab, Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
+    ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 
 /// Reverse-DNS application identity: macOS bundle identifier, Wayland/X11 window
@@ -35,6 +35,7 @@ fn application_menus() -> Vec<Menu> {
     vec![
         Menu::new("Thoptera").items([
             MenuItem::action("About Thoptera", OpenAbout),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Preferences…", OpenSettings),
             MenuItem::action("Plugins & Extensions…", OpenPlugins),

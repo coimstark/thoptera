@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::app::{AppServices, completed, is_sealed};
 use crate::commands::{
-    CloseTab, DismissModal, NewConnection, OpenAbout, OpenConnectionCenter, OpenPlugins, OpenSettings,
+    CheckForUpdates, CloseTab, DismissModal, NewConnection, OpenAbout, OpenConnectionCenter, OpenPlugins, OpenSettings,
 };
 use crate::components::open_about;
 use crate::components::toast;
@@ -47,6 +47,12 @@ fn bind_secondary_window_actions(
         })
         .on_action(move |_: &OpenPlugins, window, cx| {
             let _ = ws_plugins.update(cx, |ws, cx| ws.open_plugins_surface(window, cx));
+        })
+        .on_action({
+            let workspace = workspace.clone();
+            move |_: &CheckForUpdates, window, cx| {
+                run_in_main_window(&workspace, window, cx, |ws, window, cx| ws.check_for_updates(window, cx))
+            }
         })
         .on_action(move |_: &OpenAbout, window, cx| {
             run_in_main_window(&workspace, window, cx, |_, window, cx| open_about(window, cx))

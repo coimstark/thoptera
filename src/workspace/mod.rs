@@ -16,11 +16,11 @@ use uuid::Uuid;
 
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
-    CancelQuery, CloseTab, DismissModal, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab, NextTab,
-    OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter,
-    OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings,
-    OpenTransfer, PrevTab, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant, ToggleInspector,
-    ToggleSidebar, ToggleSplitPane,
+    CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FocusNavigation, FormatSql, NewConnection,
+    NewQueryTab, NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette,
+    OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff,
+    OpenSettings, OpenTransfer, PrevTab, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
+    ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 use crate::components::list_cursor::ListCursor;
 use crate::components::toast;
@@ -60,6 +60,7 @@ use crate::i18n::{Locale, tr};
 use crate::persistence::{ConnectionGroupEntry, SafetyPreferences, Snippet};
 use crate::tasks::TaskTracker;
 use crate::theme::{ConnectionEnv, NavicatPalette};
+use crate::update::UpdatePreferences;
 
 pub mod commands;
 pub mod fixtures;
@@ -69,6 +70,7 @@ pub mod routing_ext;
 pub mod routing_multi_model;
 pub mod routing_ops;
 mod saved_queries;
+pub mod updates;
 pub mod windows;
 
 pub use fixtures::FixtureKind;
@@ -182,6 +184,8 @@ pub struct ThopteraWorkspace {
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
     pub default_page_size: usize,
     pub tracker: TaskTracker,
+    pub updates: Entity<updates::Updates>,
+    pub update_prefs: UpdatePreferences,
     pub active_query_cancels: HashMap<EntityId, CancellationToken>,
     pub locale: Locale,
     pub mcp_policy: dbx_core::storage::McpGlobalPolicy,
@@ -258,6 +262,11 @@ impl ThopteraWorkspace {
             grid_column_widths: HashMap::new(),
             default_page_size: 1000,
             tracker: TaskTracker::default(),
+            updates: {
+                let this = cx.entity().downgrade();
+                cx.new(|_| updates::Updates::new(this))
+            },
+            update_prefs: UpdatePreferences::default(),
             active_query_cancels: HashMap::new(),
             locale: Locale::default(),
             mcp_policy: Default::default(),
@@ -269,6 +278,7 @@ impl ThopteraWorkspace {
         ws.install_lifecycle_handlers(window, cx);
         ws.load_mcp_policy_on_boot(window, cx);
         ws.load_assistant_saved_config(window, cx);
+        ws.start_updates(window, cx);
         ws
     }
 
@@ -621,6 +631,7 @@ impl ThopteraWorkspace {
             default_page_size: self.default_page_size,
             custom_width_tables: self.grid_column_widths.len(),
             has_workspace_tabs: true,
+            automatic_updates: self.update_prefs.automatic,
         };
         let cb = SettingsCallbacks {
             on_select_section: Rc::new({
@@ -692,6 +703,16 @@ impl ThopteraWorkspace {
                 move |sz, _, cx| {
                     let _ = this.update(cx, |ws, cx| {
                         ws.default_page_size = sz;
+                        ws.persist_session(cx);
+                        cx.notify();
+                    });
+                }
+            }),
+            on_automatic_updates_changed: Rc::new({
+                let this = this.clone();
+                move |on, _, cx| {
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.update_prefs.automatic = on;
                         ws.persist_session(cx);
                         cx.notify();
                     });
@@ -1470,6 +1491,7 @@ impl Render for ThopteraWorkspace {
                 ws.open_plugins_surface(window, cx);
             }))
             .on_action(|_: &OpenAbout, window, cx| open_about(window, cx))
+            .on_action(cx.listener(|ws, _: &CheckForUpdates, window, cx| ws.check_for_updates(window, cx)))
             .child(content_root)
     }
 }
@@ -2298,11 +2320,18 @@ impl ThopteraWorkspace {
                 summary_text: status_summary,
                 metrics: String::new().into(),
                 running_tasks: self.tracker.running_count(),
+                update: self.updates.read(cx).label(),
             },
             {
                 let this = this.clone();
                 move |_, window, cx| {
                     let _ = this.update(cx, |ws, cx| ws.open_monitoring_tab(window, cx));
+                }
+            },
+            {
+                let this = this.clone();
+                move |_, window, cx| {
+                    let _ = this.update(cx, |ws, cx| ws.open_updates(window, cx));
                 }
             },
             cx,
