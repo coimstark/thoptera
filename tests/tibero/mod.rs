@@ -304,6 +304,7 @@ fn tibero_in_the_window() {
                 sql,
                 unsaved: false,
                 saved_id: None,
+                parameters: None,
             };
             let insert = format!("INSERT INTO {table} VALUES (9, 'from the editor', 9.5, SYSDATE)");
             let session = WorkspaceSession {

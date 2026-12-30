@@ -11,15 +11,16 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::app::parameters::QueryParameters;
 use crate::app::{
     AppServices, DocsExportFormat, TablePageQuery, append_query_history, apply_grid_save, begin_manual_tx,
     build_table_page_sql, commit_manual_tx, compare_data_tables_live, compare_schemas, connect_connection,
-    count_table_rows, databases_of, delete_connection, deploy_schema_diff, disconnect_connection, execute_in_manual_tx,
-    execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page, first_schema,
-    get_all_columns, get_columns, get_table_ddl, list_foreign_keys, list_foreign_keys_for_database, list_functions,
-    list_schemas, list_tables, load_builder_catalog, load_connections, load_query_history, load_saved_sql,
-    load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice, save_connection,
-    save_session, start_backup_worker, test_connection, unlock_connection_writes,
+    count_table_rows, databases_of, delete_connection, deploy_schema_diff, disconnect_connection, execute_bound_sql,
+    execute_in_manual_tx, execute_multi_sql, explain_sql, export_database_docs, failed_statement, fetch_table_page,
+    first_schema, get_all_columns, get_columns, get_table_ddl, list_foreign_keys, list_foreign_keys_for_database,
+    list_functions, list_schemas, list_tables, load_builder_catalog, load_connections, load_query_history,
+    load_saved_sql, load_session, load_table_structure, needs_password, rollback_manual_tx, rolled_back_notice,
+    save_connection, save_session, start_backup_worker, test_connection, unlock_connection_writes,
 };
 use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
@@ -108,6 +109,7 @@ impl ThopteraWorkspace {
                     ws.safety_prefs = session.safety;
                     ws.grid_column_widths = session.grid_column_widths;
                     ws.grid_layouts = session.grid_layouts;
+                    ws.query_parameters = session.query_parameters;
                     ws.default_page_size = session.default_page_size.clamp(25, 1000);
                     ws.locale = session.locale;
                     let valid_active_id =
@@ -161,8 +163,11 @@ impl ThopteraWorkspace {
                                         cx,
                                     )
                                 });
-                                q.update(cx, |q, _| {
+                                q.update(cx, |q, cx| {
                                     q.saved_id = saved.saved_id;
+                                    if let Some(kept) = saved.parameters {
+                                        q.parameters.update(cx, |form, cx| form.restore(kept, window, cx));
+                                    }
                                     if saved.unsaved {
                                         q.kept_sql.clear();
                                     }
@@ -379,6 +384,7 @@ impl ThopteraWorkspace {
                         sql: Some(st.editor.read(cx).value().to_string()),
                         unsaved: st.has_unsaved_sql(cx),
                         saved_id: st.saved_id.clone(),
+                        parameters: Some(st.parameters.read(cx).kept()).filter(|kept| *kept != Default::default()),
                     })
                 }
                 DocumentTab::DataGrid(g) => {
@@ -393,6 +399,7 @@ impl ThopteraWorkspace {
                         sql: None,
                         unsaved: false,
                         saved_id: None,
+                        parameters: None,
                     })
                 }
                 DocumentTab::Monitoring(_) => {
@@ -438,6 +445,7 @@ impl ThopteraWorkspace {
             safety: self.safety_prefs.clone(),
             grid_column_widths: self.grid_column_widths.clone(),
             grid_layouts: self.current_grid_layouts(cx),
+            query_parameters: self.current_query_parameters(cx),
             default_page_size: self.default_page_size,
             snippets: self.snippets.clone(),
             updates: self.update_prefs.clone(),
@@ -1652,6 +1660,10 @@ impl ThopteraWorkspace {
             toast(window, cx, Status::Warning, "Select a connection first", None);
             return;
         };
+        if let Err(problem) = q.bound(&sql, cx) {
+            let form = q.parameters.clone();
+            return crate::features::query::parameters::report(&form, problem, window, cx);
+        }
         let db_type = q.db_type;
         let conn = self.connections.iter().find(|c| c.id == conn_id).cloned();
         let read_only = conn.as_ref().is_some_and(|c| c.read_only);
@@ -1755,6 +1767,13 @@ impl ThopteraWorkspace {
         let schema = (!q.schema.is_empty()).then(|| q.schema.clone());
         let txn_id = q.txn_session_id.clone();
         let row_limit = q.row_limit;
+        let bound = match q.bound(&sql, cx) {
+            Ok(bound) => bound,
+            Err(problem) => {
+                let form = q.parameters.clone();
+                return crate::features::query::parameters::report(&form, problem, window, cx);
+            }
+        };
 
         let conn_id_for_check = conn_id.clone();
         let seq = q_entity.update(cx, |st, cx| {
@@ -1774,7 +1793,9 @@ impl ThopteraWorkspace {
         let cid_hist = conn_id.clone();
         let fut = rt.run(cancel, move |tok| async move {
             let started = std::time::Instant::now();
-            let res = if let Some(tx) = txn_id {
+            let res = if let Some(bound) = bound {
+                execute_bound_sql(state, conn_id, database, schema, bound, row_limit, tok).await
+            } else if let Some(tx) = txn_id {
                 execute_in_manual_tx(state, tx, database, schema, sql).await
             } else {
                 execute_multi_sql(state, conn_id, database, schema, sql, row_limit, tok).await
@@ -1881,6 +1902,18 @@ impl ThopteraWorkspace {
         if sql.trim().is_empty() {
             return;
         }
+        let bound = match q.bound(&sql, cx) {
+            Ok(bound) => bound,
+            Err(problem) => {
+                let form = q.parameters.clone();
+                return crate::features::query::parameters::report(&form, problem, window, cx);
+            }
+        };
+        if bound.is_some() && !crate::app::parameters::explains(q.db_type) {
+            let detail = "Replace the parameters with values to see the plan.";
+            toast(window, cx, Status::Warning, "No plan with parameters on this database", Some(detail.into()));
+            return;
+        }
         let conn_id_for_check = conn_id.clone();
         let seq = q_entity.update(cx, |st, cx| {
             let seq = st.begin_execution(conn_id.clone(), sql.clone());
@@ -1891,7 +1924,15 @@ impl ThopteraWorkspace {
         let cancel = self.tracker.start(&task_id, "Explain SQL", TaskKind::Query, Some(conn_id.clone()));
         self.active_query_cancels.insert(q_entity.entity_id(), cancel.clone());
         let rt = cx.global::<DbRuntime>();
-        let fut = rt.run(cancel, move |tok| explain_sql(state, conn_id, database, schema, sql, tok));
+        let fut = rt.run(cancel, move |tok| async move {
+            match bound {
+                None => explain_sql(state, conn_id, database, schema, sql, tok).await,
+                Some((sql, values)) => {
+                    let plan = explain_sql(state, conn_id, database, schema, sql, tok);
+                    dbx_drivers::bound::with_bound_values(values, plan).await
+                }
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let res = fut.await;
             let _ = in_own_window(&this, cx, |ws, window, cx| {
@@ -2028,8 +2069,26 @@ impl ThopteraWorkspace {
         layouts
     }
 
+    /// What the saved queries know about their parameters, as the open tabs show it now.
+    fn current_query_parameters(&self, cx: &App) -> HashMap<String, QueryParameters> {
+        let mut all = self.query_parameters.clone();
+        for tab in &self.tabs {
+            let DocumentTab::Query(query) = tab else { continue };
+            let query = query.read(cx);
+            let Some(id) = &query.saved_id else { continue };
+            let kept = query.parameters.read(cx).kept();
+            if kept == QueryParameters::default() {
+                all.remove(id);
+            } else {
+                all.insert(id.clone(), kept);
+            }
+        }
+        all
+    }
+
     pub fn close_tab_at(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.grid_layouts = self.current_grid_layouts(cx);
+        self.query_parameters = self.current_query_parameters(cx);
         if ix >= self.tabs.len() {
             return;
         }

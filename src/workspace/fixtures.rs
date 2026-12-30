@@ -804,6 +804,7 @@ pub fn build_fixture_workspace(
         safety_prefs: SafetyPreferences::default(),
         grid_column_widths: HashMap::new(),
         grid_layouts: HashMap::new(),
+        query_parameters: HashMap::new(),
         default_page_size: 200,
         tracker: TaskTracker::default(),
         updates: {

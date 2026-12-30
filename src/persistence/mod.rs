@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::parameters::QueryParameters;
 use crate::features::data_grid::GridLayout;
 use crate::i18n::Locale;
 use crate::theme::ThemePreference;
@@ -44,6 +45,7 @@ pub struct SavedTab {
     pub unsaved: bool,
     /// The saved query it shows.
     pub saved_id: Option<String>,
+    pub parameters: Option<QueryParameters>,
 }
 
 impl Default for SavedTab {
@@ -58,6 +60,7 @@ impl Default for SavedTab {
             sql: None,
             unsaved: false,
             saved_id: None,
+            parameters: None,
         }
     }
 }
@@ -83,6 +86,9 @@ pub struct WorkspaceSession {
     /// Order, visibility and frozen columns of each table.
     #[serde(default)]
     pub grid_layouts: HashMap<String, GridLayout>,
+    /// What saved queries say about their parameters, by the identifier of the query.
+    #[serde(default)]
+    pub query_parameters: HashMap<String, QueryParameters>,
     pub default_page_size: usize,
     pub snippets: Vec<Snippet>,
     pub updates: UpdatePreferences,
@@ -121,6 +127,7 @@ impl Default for WorkspaceSession {
             safety: SafetyPreferences::default(),
             grid_column_widths: HashMap::new(),
             grid_layouts: HashMap::new(),
+            query_parameters: HashMap::new(),
             default_page_size: 200,
             snippets: Vec::new(),
             updates: UpdatePreferences::default(),

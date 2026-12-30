@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use dbx_core::db::QueryResult;
 use dbx_core::query::ExecuteMultiResult;
+use dbx_drivers::bound::BoundValue;
 use dbx_sql::data_grid_sql::qualified_table_name;
 use dbx_sql::query_execution_sql::supports_sql_query;
 use dbx_types::models::connection::DatabaseType;
@@ -17,6 +18,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 
 use crate::app::failed_statement;
+use crate::app::parameters::{bind, parameter_names};
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
 use crate::features::data_grid::selection::{copy_items, new_table, render_result_table};
 use crate::features::data_grid::{GridTableDelegate, InspectedCell};
@@ -27,7 +29,10 @@ pub mod builder;
 pub mod builder_view;
 pub mod completion;
 pub mod format;
+pub mod parameters;
 pub mod plan;
+
+use parameters::ParameterForm;
 
 pub use builder_view::QueryBuilderState;
 pub use completion::SqlCompletionProvider;
@@ -83,7 +88,9 @@ pub struct QueryTabState {
     pub builder: Option<Entity<QueryBuilderState>>,
     pub builder_open: bool,
     _result_sub: Option<Subscription>,
-    _editor_sub: Subscription,
+    /// The values for the places in the text.
+    pub parameters: Entity<ParameterForm>,
+    _subs: [Subscription; 2],
 }
 
 impl QueryTabState {
@@ -114,7 +121,17 @@ impl QueryTabState {
             ed.lsp_mut().completion_provider = Some(provider);
             ed.lsp_mut().set_completion_highlighter(Rc::new(|_, item| completion::matched(item)));
         });
-        let editor_sub = cx.observe(&editor, |tab: &mut Self, _, cx| tab.follow_editor(cx));
+        let parameters = cx.new(|_| ParameterForm::new(db_type));
+        parameters.update(cx, |form, cx| form.follow(&initial_sql, window, cx));
+        let editor_sub = cx.observe_in(&editor, window, |tab: &mut Self, editor, window, cx| {
+            let before = tab.seen;
+            tab.follow_editor(cx);
+            if tab.seen != before {
+                let sql = editor.read(cx).value();
+                tab.parameters.update(cx, |form, cx| form.follow(&sql, window, cx));
+            }
+        });
+        let parameters_sub = cx.observe(&parameters, |_, _, cx| cx.notify());
         let guide = completion.guide(editor.read(cx).text(), editor.read(cx).cursor());
         let details_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search for field…"));
         Self {
@@ -159,8 +176,23 @@ impl QueryTabState {
             builder: None,
             builder_open: false,
             _result_sub: None,
-            _editor_sub: editor_sub,
+            parameters,
+            _subs: [editor_sub, parameters_sub],
         }
+    }
+
+    /// The statement with the markers of its database, and the values for them. `None` without parameters.
+    pub fn bound(&self, sql: &str, cx: &App) -> Result<Option<(String, Vec<BoundValue>)>, String> {
+        if parameter_names(sql, self.db_type).is_empty() {
+            return Ok(None);
+        }
+        if dbx_sql::sql::split_sql_statements(sql).len() > 1 {
+            return Err("Statements with parameters run one at a time. Place the cursor in one of them.".into());
+        }
+        if self.txn_session_id.is_some() {
+            return Err("Parameters cannot be sent inside a manual transaction. Commit or roll it back first.".into());
+        }
+        bind(sql, self.db_type, &self.parameters.read(cx).values(cx)?).map(Some)
     }
 
     /// The text that closing this tab would lose. What it started with is a sample or can be opened again.
@@ -902,12 +934,15 @@ pub fn render_query_workspace(
         })
         .child(CodeEditor::new(&state.editor));
     let text = completion::with_keys(text, query);
+    let form = state.parameters.read(cx);
+    let has_parameters = !form.is_empty();
+    let alone = has_parameters && form.alone;
     let text = div()
         .size_full()
         .flex()
         .flex_col()
-        .child(div().flex_1().min_h_0().child(text))
-        .child(completion::render_guide(query, cx));
+        .when(!alone, |d| d.child(div().flex_1().min_h_0().child(text)).child(completion::render_guide(query, cx)))
+        .when(has_parameters, |d| d.child(state.parameters.clone()));
     let body = match builder {
         Some(builder) => builder_view::render_query_builder(query, &builder, callbacks.on_builder_load, cx),
         None => v_resizable("query-vsplit")

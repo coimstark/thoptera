@@ -14,6 +14,7 @@ pub fn all(site: &Arc<Site>) -> Vec<(&'static str, Check)> {
         ("grid without a key", Box::pin(grid_without_a_key(site()))),
         ("transactions", Box::pin(transactions(site()))),
         ("editor", Box::pin(editor(site()))),
+        ("bound values", Box::pin(bound_values(site()))),
         ("read-only connection", Box::pin(read_only(site()))),
         ("designer", Box::pin(designer(site()))),
         ("suggestions", Box::pin(suggested(site()))),
@@ -235,6 +236,43 @@ async fn editor(site: Arc<Site>) {
     assert_eq!(site.seen(&all).await, expected[..3]);
     let affected = run_all(&site.state, &site.cfg, &site.database, &format!("UPDATE {table} SET N = 0")).await;
     assert_eq!(affected[0].result.affected_rows, 3);
+}
+
+/// Every type of a parameter arrives as it was entered.
+async fn bound_values(site: Arc<Site>) {
+    use ParameterType::*;
+    let columns =
+        "ID NUMBER PRIMARY KEY, PRICE NUMBER, NAME VARCHAR2(200), DAY DATE, MOMENT TIMESTAMP(6), OK NUMBER(1)";
+    let table = site.create("TABLE", "BOUND", &format!("CREATE TABLE $ ({columns})")).await;
+    let run = async |sql: &str, entered: &[Entered<'_>]| {
+        run_bound(&site.state, &site.cfg, &site.database, "", sql, entered).await
+    };
+    let row = [
+        ("id", WholeNumber, Some("9007199254740993")),
+        ("price", Number, Some(AMOUNT)),
+        ("name", Text, Some(TEXT)),
+        ("day", Date, Some("2024-02-29")),
+        ("moment", DateTime, Some("2026-12-31 23:59:59.123456")),
+        ("ok", YesNo, Some("yes")),
+    ];
+    let insert = format!("INSERT INTO {table} VALUES (:id, :price, :name, :day, :moment, :ok)");
+    run(&insert, &row).await.expect("a row of values");
+    let nothing = row.map(|(name, kind, _)| (name, kind, Some("7").filter(|_| name == "id")));
+    run(&insert, &nothing).await.expect("a row of NULL");
+    let written = format!(
+        "SELECT TO_CHAR(PRICE), NAME, TO_CHAR(DAY, 'YYYY-MM-DD HH24:MI:SS'), \
+         TO_CHAR(MOMENT, 'YYYY-MM-DD HH24:MI:SS.FF6'), TO_CHAR(OK) FROM {table} WHERE ID > 7"
+    );
+    let expected = [AMOUNT, TEXT, "2024-02-29 00:00:00", "2026-12-31 23:59:59.123456", "1"];
+    assert_eq!(site.seen(&written).await, [expected.map(String::from).to_vec()]);
+    for value in &row {
+        let name = value.0;
+        let found = run(&format!("SELECT TO_CHAR(ID) FROM {table} WHERE {name} = :{name}"), &[*value]).await;
+        let found = found.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(found.rows, vec![vec![serde_json::json!("9007199254740993")]], "{name}");
+    }
+    let empty = format!("SELECT COUNT(*) FROM {table} WHERE ID = 7 AND PRICE IS NULL AND NAME IS NULL AND DAY IS NULL");
+    assert_eq!(site.one(&empty).await, "1");
 }
 
 async fn read_only(site: Arc<Site>) {

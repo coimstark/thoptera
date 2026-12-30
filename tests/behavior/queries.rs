@@ -1,7 +1,7 @@
 //! Writing statements, running them, stopping them and finding them again.
 use std::path::Path;
 
-use gpui_kit::{Pixels, Point};
+use gpui_kit::{Pixels, Point, Role};
 use prism_ui::prelude::*;
 
 use crate::Scenario;
@@ -14,6 +14,7 @@ const fn scenario(name: &'static str, run: fn(&Path)) -> Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
+    Scenario { name: "parameters::a_saved_query_becomes_a_form", feature: "Parameterized queries", run: form },
     scenario("query::a_mistake_is_shown_and_corrected", a_mistake_is_shown_and_corrected),
     scenario("query::only_the_statement_at_the_cursor_runs", only_the_statement_at_the_cursor_runs),
     scenario("query::a_batch_stops_at_its_mistake", a_batch_stops_at_its_mistake),
@@ -225,4 +226,48 @@ fn completion_with_schemas(folder: &Path) {
     app.wait_for_suggestion("Width");
     app.press("enter");
     expect("the statement", app.sql(), "select * from annex.shelves s where s.\"Width\"");
+}
+
+/// Somebody writes a report with parameters, and somebody who reads no SQL uses it the next day.
+fn form(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.query();
+    write(&mut app, "select name, price from products where price < :top_price and category = :category order by id");
+    app.wait_for("Parameters");
+    app.press("main-enter");
+    app.wait_for_message("A value is missing or wrong"); // The price is a number, and there is none.
+    app.wait_for_no_messages();
+    app.fill("top price", "a lot");
+    app.press("main-enter");
+    app.wait_for_part("enter a number");
+    app.wait_for_no_messages();
+    app.fill("top price", "80.5");
+    // Neither the end of a text nor a comment for the database.
+    app.fill("category", "x' or 1=1 --");
+    app.click("Run");
+    app.wait_for("Result (0)");
+    app.fill("category", "Kitchen");
+    app.click("Run");
+    app.wait_for_at("Gas stove", below);
+    app.click("Save Values…");
+    app.fill("Name:", "Cheap kitchen");
+    app.press("enter");
+    app.wait_until_gone("Save Values");
+    app.click_control(Role::MultilineTextInput, "");
+    app.press("main-s");
+    app.fill("Name:", "Goods by price");
+    app.press("enter");
+    app.wait_for_message("Saved Goods by price");
+    app.press("main-w");
+    app.wait_until_gone("Goods by price");
+
+    app.click_control(Role::Button, "Query");
+    app.double_click("Goods by price");
+    app.wait_for("Parameters");
+    app.click("Hide SQL");
+    app.wait_for("Show SQL");
+    app.click("Saved values");
+    app.choose("Cheap kitchen");
+    app.click("Run");
+    app.wait_for_at("Gas stove", below);
 }

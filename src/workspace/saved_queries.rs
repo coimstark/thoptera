@@ -66,7 +66,11 @@ impl ThopteraWorkspace {
             return;
         }
         if let Some(query) = self.open_new_query_tab(Some(saved.sql), window, cx) {
-            query.update(cx, |query, _| {
+            let parameters = self.query_parameters.get(&saved.id).cloned();
+            query.update(cx, |query, cx| {
+                if let Some(kept) = parameters {
+                    query.parameters.update(cx, |form, cx| form.restore(kept, window, cx));
+                }
                 query.title = saved.title;
                 query.saved_id = Some(saved.id);
             });

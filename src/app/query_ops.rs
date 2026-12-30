@@ -11,6 +11,7 @@ use dbx_core::query::{
     ExecuteMultiResult, ManualTransactionExecutionOptions, QueryExecutionError, QueryExecutionOptions,
 };
 use dbx_core::saved_sql::{SavedSqlFile, SavedSqlLibrary};
+use dbx_drivers::bound::BoundValue;
 use dbx_sql::data_grid_sql::{DataGridCountSqlOptions, DataGridSavePreparation, build_data_grid_count_sql};
 use dbx_sql::sql_dialect::{TableDataSelectSqlOptions, build_table_data_select_sql, quote_table_identifier};
 use tokio_util::sync::CancellationToken;
@@ -43,6 +44,31 @@ pub async fn execute_sql(
     )
     .await
     .map_err(without_dbx_advice)
+}
+
+/// Runs one statement whose values its driver binds. They stand beside the text and never in it.
+pub async fn execute_bound_sql(
+    state: Arc<AppState>,
+    connection_id: String,
+    database: String,
+    schema: Option<String>,
+    (sql, values): (String, Vec<BoundValue>),
+    max_rows: Option<usize>,
+    cancel: CancellationToken,
+) -> Result<Vec<ExecuteMultiResult>, String> {
+    let options = QueryExecutionOptions { max_rows, ..Default::default() };
+    let schema = schema.as_deref();
+    let run = dbx_core::query::execute_sql_statement_with_bound_values(
+        &state,
+        &connection_id,
+        &database,
+        &sql,
+        values,
+        schema,
+        Some(cancel),
+        options,
+    );
+    Ok(vec![Box::pin(run).await.map_err(without_dbx_advice)?])
 }
 
 pub async fn execute_multi_sql(

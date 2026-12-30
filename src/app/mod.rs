@@ -23,6 +23,7 @@ pub mod column_privileges;
 pub mod decimal;
 pub mod ext_ops;
 pub mod multi_model_ops;
+pub mod parameters;
 pub mod profile;
 pub mod query_ops;
 pub mod saved_secrets;

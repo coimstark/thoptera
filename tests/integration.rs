@@ -24,16 +24,17 @@ use dbx_sql::table_structure_sql::{
 };
 use serde_json::json;
 use tempfile::TempDir;
+use thoptera_desktop::app::parameters::{Parameter, ParameterType, bind, value_of};
 use thoptera_desktop::app::{
     Account, AccountChange, AdminTab, ColumnPrivilege, DocumentQuery, MongoIndexDraft, ObjectStatement, SessionAction,
     TablePageQuery, TransferEndpoint, account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection,
     begin_manual_tx, build_table_page_sql, change_objects, column_privileges_sql, commit_manual_tx, compare_schemas,
     completed, connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert,
-    duplicate_table, ensure_dialects_registered, execute_in_manual_tx, execute_multi_sql, execute_sql, explain_sql,
-    export_table_csv, failed_statement, fetch_table_page, full_backup_config, get_all_columns, get_columns,
-    get_table_ddl, granted_cells, grants_sql, has_default_roles, home_schema, import_sql_file,
-    list_column_privileges_sql, list_constraints, list_foreign_keys, list_foreign_keys_for_database, list_indexes,
-    list_schemas, list_sql, list_tables, load_builder_catalog, load_connections, load_table_structure,
+    duplicate_table, ensure_dialects_registered, execute_bound_sql, execute_in_manual_tx, execute_multi_sql,
+    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config,
+    get_all_columns, get_columns, get_table_ddl, granted_cells, grants_sql, has_default_roles, home_schema,
+    import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys, list_foreign_keys_for_database,
+    list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog, load_connections, load_table_structure,
     load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete, mongo_drop_index, mongo_replace,
     mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key, redis_exec, redis_get, redis_scan,
     redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
@@ -1419,6 +1420,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
         assert_postgres_triggers_can_be_changed(&state, &cfg, "postgres").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "postgres", "public").await;
         assert_built_query_runs(&state, &cfg, "postgres", "public").await;
+        assert_values_are_bound(&state, &cfg, "postgres", "public").await;
         suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "postgres").await;
         assert_sessions_and_accounts(&state, &cfg, "postgres", "public").await;
 
@@ -2665,6 +2667,78 @@ async fn assert_combined_query_runs(state: &Arc<AppState>, cfg: &ConnectionConfi
     assert_eq!(failed_statement(&run_all(state, cfg, database, &drop).await), None);
 }
 
+type Entered<'a> = (&'a str, ParameterType, Option<&'a str>);
+
+/// Runs a statement with parameters as the query tab does.
+async fn run_bound(
+    state: &Arc<AppState>,
+    cfg: &ConnectionConfig,
+    database: &str,
+    schema: &str,
+    sql: &str,
+    entered: &[Entered<'_>],
+) -> Result<dbx_core::db::QueryResult, String> {
+    let values = entered.iter().map(|(name, kind, text)| {
+        let parameter = Parameter { name: name.to_string(), kind: *kind, ..Default::default() };
+        (name.to_string(), value_of(&parameter, *text).expect("a value of its type"))
+    });
+    let bound = bind(sql, cfg.db_type, &values.collect::<Vec<_>>()).expect("a marker for every value");
+    let place = Some(schema.to_string()).filter(|schema| !schema.is_empty());
+    let (id, database) = (cfg.id.clone(), database.to_string());
+    let ran = execute_bound_sql(state.clone(), id, database, place, bound, None, CancellationToken::new()).await?;
+    match failed_statement(&ran) {
+        Some((_, message)) => Err(message),
+        None => Ok(ran.into_iter().next().expect("one result").result),
+    }
+}
+
+/// Every type of a parameter reaches the server as a value, whatever is in it.
+async fn assert_values_are_bound(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, schema: &str) {
+    let time = if cfg.db_type == DatabaseType::Postgres { "TIMESTAMP(6)" } else { "DATETIME(6)" };
+    let table = format!(
+        "CREATE TABLE bound_values (id BIGINT PRIMARY KEY, price DECIMAL(30,10), name VARCHAR(80), day DATE, \
+         moment {time}, active BOOLEAN)"
+    );
+    assert_eq!(failed_statement(&run_all(state, cfg, database, &table).await), None);
+    let run = async |sql: &str, entered: &[Entered<'_>]| run_bound(state, cfg, database, schema, sql, entered).await;
+    use ParameterType::*;
+    let evil = "'); DROP TABLE bound_values; -- ☂ \\ ? $1 :id";
+    let row = [
+        ("id", WholeNumber, Some("9007199254740993")),
+        ("price", Number, Some("12345678901234567890.0123456789")),
+        ("name", Text, Some(evil)),
+        ("day", Date, Some("2024-02-29")),
+        ("moment", DateTime, Some("2026-12-31 23:59:59.123456")),
+        ("active", YesNo, Some("yes")),
+    ];
+    let insert = "INSERT INTO bound_values VALUES (:id, :price, :name, :day, :moment, :active)";
+    assert_eq!(run(insert, &row).await.expect("a row of values").affected_rows, 1);
+    let nothing = row.map(|(name, kind, _)| (name, kind, Some("7").filter(|_| name == "id")));
+    assert_eq!(run(insert, &nothing).await.expect("a row of NULL").affected_rows, 1);
+    for value in &row {
+        let name = value.0;
+        let found = run(&format!("SELECT id FROM bound_values WHERE {name} = :{name}"), &[*value]).await;
+        let found = found.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(found.rows.iter().map(|row| cell_text(&row[0])).collect::<Vec<_>>(), ["9007199254740993"], "{name}");
+    }
+    let empty =
+        run("SELECT count(*) FROM bound_values WHERE price IS NULL AND name IS NULL AND id = :id", &nothing[..1]);
+    assert_eq!(cell_text(&empty.await.expect("the empty row").rows[0][0]), "1");
+    // The same value in two places, and more rows than one.
+    let twice = run("SELECT id FROM bound_values WHERE id >= :id OR id = :id ORDER BY id", &nothing[..1]);
+    assert_eq!(twice.await.expect("both rows").rows.len(), 2);
+    assert!(run("SELECT * FROM bound_values WHERE missing = :id", &row[..1]).await.is_err());
+
+    let value = value_of(&Parameter { name: "id".into(), kind: WholeNumber, ..Default::default() }, Some("7"));
+    let (sql, values) =
+        bind("SELECT * FROM bound_values WHERE id = :id", cfg.db_type, &[("id".into(), value.unwrap())]).unwrap();
+    let place = Some(schema.to_string()).filter(|schema| !schema.is_empty());
+    let plan = explain_sql(state.clone(), cfg.id.clone(), database.into(), place, sql, CancellationToken::new());
+    let plan = dbx_drivers::bound::with_bound_values(values, plan).await.expect("a plan with values");
+    assert!(!plan.rows.is_empty());
+    assert_eq!(failed_statement(&run_all(state, cfg, database, "DROP TABLE bound_values").await), None);
+}
+
 fn cell_text(value: &serde_json::Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_string)
 }
@@ -2942,6 +3016,7 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
+        assert_values_are_bound(&state, &cfg, "shop", "").await;
         suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
@@ -3021,6 +3096,7 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_triggers_can_be_changed(&state, &cfg, "shop").await;
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
+        assert_values_are_bound(&state, &cfg, "shop", "").await;
         suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;

@@ -14,6 +14,7 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::app::parameters::QueryParameters;
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
     CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FocusNavigation, FormatSql, NewConnection,
@@ -187,6 +188,8 @@ pub struct ThopteraWorkspace {
     pub safety_prefs: SafetyPreferences,
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
     pub grid_layouts: HashMap<String, GridLayout>,
+    /// What saved queries know about their parameters, by the id of the query.
+    pub query_parameters: HashMap<String, QueryParameters>,
     pub default_page_size: usize,
     pub tracker: TaskTracker,
     pub updates: Entity<updates::Updates>,
@@ -266,6 +269,7 @@ impl ThopteraWorkspace {
             safety_prefs: SafetyPreferences::default(),
             grid_column_widths: HashMap::new(),
             grid_layouts: HashMap::new(),
+            query_parameters: HashMap::new(),
             default_page_size: 1000,
             tracker: TaskTracker::default(),
             updates: {
