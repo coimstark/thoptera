@@ -420,10 +420,10 @@ A prospective user asked for more completion "so that SQL beginners like me can 
 | Check | Result |
 |---|---|
 | Completion | Automatically tested: 27 scenarios and the unit tests. The regressions `selSELECT frFROM` and alias to `BY` stay |
-| DBX `main` of 2026-12-30 (`a5bc68c07`, 279 commits), merged into the fork as `b7a1b7cff` | `dbx-core` 5,205 of 5,205; the smaller crates passed; `dbx-cli`, `dbx-mcp`, `dbx-web` and the desktop app compile. What each of our commits was worth: [`upstream-sync.md`](upstream-sync.md) |
+| DBX `main` of 2026-12-30 (`a5bc68c07`, 279 commits), merged into the fork as `599b8d68b` | `dbx-core` 5,205 of 5,205; the smaller crates passed; `dbx-cli`, `dbx-mcp`, `dbx-web` and the desktop app compile. What each of our commits was worth: [`upstream-sync.md`](upstream-sync.md) |
 | Thoptera on that engine | Automatically tested on macOS ARM64: unit 129 of 129, integration 7 passed and 11 ignored, behaviour 117 of 117 with PostgreSQL, MariaDB, Redis and SQLite, 136 pictures without a difference |
-| Foreign keys of a schema in one query, Tibero and PostgreSQL | PostgreSQL automatically tested. Tibero: **not verified**. Before, one query for each table took 48.8 s for 153 tables (live, measured) |
-| Tibero on 2026-12-30 | Live verified in the morning, read-only, with the engine before the merge: names in 0.01 to 0.8 s, the template for a page of rows runs. Since the afternoon **blocked**: the server closes every connection at once, also those of the unchanged SDK |
+| Foreign keys of a schema at once | PostgreSQL automatically tested. Tibero live verified in the driver, read-only: 132 tables in 1.7 s, the same as table by table; 120 of 120 checks of the driver. Table by table 153 tables took 48.8 s. A first version with one large join did not finish on the server, which only the live check showed |
+| Tibero in the application | Live verified, read-only, with the engine before the merge: names in 0.01 to 0.8 s, the template for a page of rows runs. `tibero_writes` was **not** repeated with the merged engine: the disk had no room for its build. In the afternoon the server closed every connection for some hours, also those of the SDK alone |
 | Views of MySQL, restored into another database after the source was dropped | Live verified on MySQL 8.4.13 and MariaDB 10.11.6: five views give the same rows |
 | PostgreSQL to MariaDB with bytes, decimals, microseconds and defaults | Live verified. DBX's own `main` refuses the same table |
 | *Close Connection* | Defect: it only folded the tree, and no caller of `disconnect_connection` existed. Corrected, with *Reconnect* as in t8y2/dbx#17855; `connections::one_is_closed_and_opened_again` counts the sessions on the server |
@@ -472,7 +472,7 @@ What is open, sorted on 2026-12-28.
 
 ## Next work
 
-1. The writing check and the foreign keys on Tibero, as soon as the server answers.
+1. `tibero::tibero_writes` with the merged engine. It needs about 5 GB free.
 2. Watch the first reports about 0.1.5, and the reuse of dependencies between candidates.
 3. Tibero from Windows.
 4. Operate in the window what is listed above as tested without it.
