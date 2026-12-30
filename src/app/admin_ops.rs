@@ -112,7 +112,7 @@ impl ImportPlan {
             return Ok(None);
         }
         let columns = self.columns.iter().map(|c| c.source.clone()).collect();
-        let source = ParsedImportFile { columns, rows: Vec::new(), total_rows: 0, effective_encoding: None };
+        let source = ParsedImportFile::from_rows(columns, Vec::new());
         build_import_create_table_plan(&source, &self.mappings(), &self.table, &self.target.schema, &self.db_type)
             .map(|plan| Some(plan.sql))
     }

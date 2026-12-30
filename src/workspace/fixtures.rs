@@ -857,6 +857,9 @@ fn fixture_col(name: &str, data_type: &str, is_primary_key: bool) -> ColumnInfo 
         enum_values: None,
         character_set: None,
         collation: None,
+        identity_seed: None,
+        identity_increment: None,
+        identity_current: None,
         metadata_capabilities: None,
     }
 }
@@ -902,6 +905,7 @@ pub fn fixture_query_result() -> QueryResult {
             ],
         ],
         raw_key_cells: Vec::new(),
+        raw_blob_cells: None,
         affected_rows: 0,
         execution_time_ms: 14,
         server_execute_time_us: None,
@@ -983,6 +987,7 @@ pub fn fixture_wide_grid_result() -> QueryResult {
             ],
         ],
         raw_key_cells: Vec::new(),
+        raw_blob_cells: None,
         affected_rows: 0,
         execution_time_ms: 9,
         server_execute_time_us: None,
@@ -1030,6 +1035,7 @@ pub fn fixture_unpaid_invoices_result() -> QueryResult {
             ],
         ],
         raw_key_cells: Vec::new(),
+        raw_blob_cells: None,
         affected_rows: 0,
         execution_time_ms: 11,
         server_execute_time_us: None,

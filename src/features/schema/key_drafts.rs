@@ -156,6 +156,8 @@ pub fn planned_index(id: String, name: String, columns: &str, is_unique: bool) -
         is_primary: false,
         filter: String::new(),
         index_type: String::new(),
+        key_directions: None,
+        mysql_order_context: None,
         included_columns: Vec::new(),
         column_opclasses: Vec::new(),
         comment: String::new(),

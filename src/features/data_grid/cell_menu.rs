@@ -56,6 +56,7 @@ impl DataGridViewState {
         build_data_grid_context_filter_condition(DataGridContextFilterConditionOptions {
             database_type: Some(self.db_type),
             identifier_quote: None,
+            compatibility_mode: None,
             column_name: target.to_string(),
             mode,
             value: value.clone(),

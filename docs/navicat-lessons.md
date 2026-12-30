@@ -38,7 +38,7 @@ No object or connection name was recorded, and no setting was changed.
 
 | Situation | Navicat | Thoptera |
 |---|---|---|
-| When the list opens | After a letter or a dot. Not after a space, in a string or in a comment | Same, and with Ctrl+Space |
+| When the list opens | After a letter or a dot. Not after a space, in a string or in a comment | Same, with Ctrl+Space, and after the space behind `FROM`, `JOIN`, `ON`, `WHERE` and other words that a name follows. There Enter stays a new line until an arrow key was used |
 | What matches | The letters in their order, names that begin with them first, matched letters marked | Same |
 | Tab and Enter | Both accept; no space is added | Same. Tab indents when no list is open |
 | Escape | Closes the list, the text stays | Same |
@@ -48,6 +48,8 @@ No object or connection name was recorded, and no setting was changed.
 | After `alias.` | The columns of that table, with their types | Same |
 | After `schema.` | The objects of that schema | Same |
 | In `WHERE` | Columns, then keywords, then functions with their parameters | Same |
+| What a suggestion says | Its name and type | Also what a word or function means, with an example, and the key, type, `NULL` and comment of a column |
+| After `JOIN` | Tables | Tables that a foreign key links first, with the condition written; a condition guessed from names says so |
 
 ## Daily work
 

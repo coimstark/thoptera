@@ -163,6 +163,7 @@ impl DataCompareState {
             spatial_values: Vec::new(),
             rows,
             raw_key_cells: Vec::new(),
+            raw_blob_cells: None,
             affected_rows: 0,
             execution_time_ms: 0,
             server_execute_time_us: None,

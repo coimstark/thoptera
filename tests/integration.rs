@@ -1213,6 +1213,7 @@ async fn save_grid(
     let mut options = DataGridSaveStatementOptions {
         database_type: Some(cfg.db_type),
         identifier_quote: None,
+        compatibility_mode: None,
         server_version: None,
         table_meta: DataGridTableMeta {
             catalog: None,
@@ -2522,6 +2523,15 @@ async fn assert_built_query_runs(state: &Arc<AppState>, cfg: &ConnectionConfig, 
     assert!(problems.is_empty(), "{problems:?}");
     let (s, id, db, sc) = place();
     let (keys, _) = list_foreign_keys_for_database(s, id, db, sc).await.expect("keys");
+    if cfg.db_type == DatabaseType::Postgres {
+        // One query for the schema says the same as one for each table.
+        let at_once = dbx_core::schema::list_foreign_keys_for_database_core(state, &cfg.id, database, schema).await;
+        for (table, keys) in at_once.expect("the keys of the schema") {
+            let (s, id, db, sc) = place();
+            let of_table = list_foreign_keys(s, id, db, sc, table).await.expect("the keys of the table");
+            assert_eq!(format!("{keys:?}"), format!("{of_table:?}"));
+        }
+    }
     let rows = |model: &QueryModel| {
         let sql = model.sql().expect("a statement");
         async move {

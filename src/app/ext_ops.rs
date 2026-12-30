@@ -84,6 +84,7 @@ where
         session_id: Some(session_id),
         host_runtime: Some(tokio::runtime::Handle::current()),
         allow_skills: false,
+        web_search: None,
     };
     Box::pin(run_agent_loop(
         &config,

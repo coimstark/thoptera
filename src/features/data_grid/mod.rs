@@ -144,6 +144,7 @@ pub fn filter_condition(
     build_data_grid_context_filter_condition(DataGridContextFilterConditionOptions {
         database_type: Some(db_type),
         identifier_quote: None,
+        compatibility_mode: None,
         column_name: column_name.to_string(),
         mode,
         value: typed(text),
@@ -1618,6 +1619,7 @@ impl DataGridViewState {
         build_data_grid_copy_insert_statement(DataGridCopyInsertStatementOptions {
             database_type: Some(self.db_type),
             identifier_quote: None,
+            compatibility_mode: None,
             table_meta: Some(self.table_meta()),
             columns: del.columns.clone(),
             column_types: Some(del.column_types.iter().map(|t| Some(t.clone()).filter(|t| !t.is_empty())).collect()),
@@ -1647,6 +1649,10 @@ impl DataGridViewState {
                 execution_schema: None,
                 keyless_guards: Vec::new(),
                 bound_statements: Vec::new(),
+                rollback_guards: Vec::new(),
+                rollback_expected_affected_rows: None,
+                rollback_unavailable_reason: None,
+                rollback_bound_statements: Vec::new(),
             };
         }
         let del = self.table_state.read(cx).delegate();
@@ -1675,6 +1681,7 @@ impl DataGridViewState {
             DataGridSaveStatementOptions {
                 database_type: Some(self.db_type),
                 identifier_quote: None,
+                compatibility_mode: None,
                 server_version: None,
                 table_meta: self.table_meta(),
                 columns: del.columns.clone(),

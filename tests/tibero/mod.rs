@@ -83,8 +83,8 @@ impl Site {
         let flag = cut.clone();
         through_a_proxy(&mut cfg, move || flag.load(Ordering::Relaxed)).await;
         let database = cfg.database.clone().unwrap_or_default();
-        for cfg in [&cfg, &reader] {
-            connect_connection(state.clone(), cfg.clone()).await.unwrap_or_else(|_| panic!("connect"));
+        for cfg in [&reader, &cfg] {
+            connect_connection(state.clone(), cfg.clone()).await.unwrap_or_else(|error| panic!("connect: {error}"));
         }
         let schemas = list_schemas(state.clone(), cfg.id.clone(), database.clone()).await;
         let schemas = schemas.unwrap_or_else(|_| panic!("schemas"));

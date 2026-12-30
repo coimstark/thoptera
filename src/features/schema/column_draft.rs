@@ -34,6 +34,9 @@ pub fn column_draft(position: usize, column: ColumnInfo, db_type: DatabaseType) 
             comment: column.comment,
             character_set: column.character_set,
             collation: column.collation,
+            identity_seed: column.identity_seed,
+            identity_increment: column.identity_increment,
+            identity_current: column.identity_current,
         }),
         original_position: Some(position),
         marked_for_drop: false,
@@ -226,12 +229,18 @@ fn parse_extra(extra: &str, db_type: DatabaseType) -> ColumnExtra {
                     generation: Some(generation.to_string()),
                     seed: sequence.map(|(seed, _)| seed),
                     increment: sequence.map(|(_, step)| step),
+                    current_value: None,
                 });
             } else if db_type == Kingbase
                 && let Some((seed, step)) = numbers_after(&lower, "identity")
             {
                 parsed.auto_increment = Some(true);
-                parsed.identity = Some(ColumnIdentity { generation: None, seed: Some(seed), increment: Some(step) });
+                parsed.identity = Some(ColumnIdentity {
+                    generation: None,
+                    seed: Some(seed),
+                    increment: Some(step),
+                    current_value: None,
+                });
             }
         }
         SqlServer | Dameng if lower.contains("identity") => {
@@ -240,6 +249,7 @@ fn parse_extra(extra: &str, db_type: DatabaseType) -> ColumnExtra {
                 generation: None,
                 seed: Some(seed),
                 increment: Some(step),
+                current_value: None,
             });
         }
         ManticoreSearch => {

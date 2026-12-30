@@ -2441,7 +2441,7 @@ dependencies = [
 [[package]]
 name = "dbx-ai-provider"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2460,7 +2460,7 @@ dependencies = [
 [[package]]
 name = "dbx-core"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -2506,6 +2506,7 @@ dependencies = [
  "redis",
  "regex",
  "reqwest",
+ "rmcp",
  "rumqttc",
  "rusqlite",
  "rustls 0.23.43",
@@ -2519,6 +2520,7 @@ dependencies = [
  "sha1 0.10.7",
  "sha2 0.10.9",
  "sqlparser",
+ "sse-stream",
  "ssfmt",
  "sysinfo 0.32.1",
  "tar",
@@ -2536,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-agent"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "crc",
@@ -2564,7 +2566,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-elasticsearch"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "dbx-driver-support",
  "dbx-types",
@@ -2579,7 +2581,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-mongodb"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2601,7 +2603,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-mysql"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "dbx-driver-support",
@@ -2624,7 +2626,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-postgres"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "bytes",
  "chrono",
@@ -2653,7 +2655,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-redis"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "dbx-driver-support",
@@ -2668,7 +2670,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-sqlserver"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2695,7 +2697,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-support"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2703,7 +2705,6 @@ dependencies = [
  "dbx-types",
  "glob",
  "log",
- "portpicker",
  "reqwest",
  "russh",
  "serde",
@@ -2717,7 +2718,7 @@ dependencies = [
 [[package]]
 name = "dbx-driver-tibero"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "dbx-driver-support",
  "dbx-sql-core",
@@ -2735,7 +2736,7 @@ dependencies = [
 [[package]]
 name = "dbx-drivers"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "aws-sdk-dynamodb",
  "base64 0.22.1",
@@ -2768,7 +2769,6 @@ dependencies = [
  "openssl",
  "pageant",
  "percent-encoding",
- "portpicker",
  "postgres-openssl",
  "regex",
  "reqwest",
@@ -2801,7 +2801,7 @@ dependencies = [
 [[package]]
 name = "dbx-formats"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "hex",
@@ -2815,7 +2815,7 @@ dependencies = [
 [[package]]
 name = "dbx-platform"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "futures",
  "httpdate",
@@ -2832,7 +2832,7 @@ dependencies = [
 [[package]]
 name = "dbx-plugin-runtime"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2857,7 +2857,7 @@ dependencies = [
 [[package]]
 name = "dbx-sql"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "dbx-sql-core",
  "dbx-sql-data",
@@ -2869,7 +2869,7 @@ dependencies = [
 [[package]]
 name = "dbx-sql-core"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "dbx-types",
@@ -2886,7 +2886,7 @@ dependencies = [
 [[package]]
 name = "dbx-sql-data"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "dbx-sql-core",
@@ -2901,7 +2901,7 @@ dependencies = [
 [[package]]
 name = "dbx-sql-dialect"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "chrono",
  "dbx-types",
@@ -2916,7 +2916,7 @@ dependencies = [
 [[package]]
 name = "dbx-sql-schema"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "dbx-sql-core",
  "dbx-sql-dialect",
@@ -2933,7 +2933,7 @@ dependencies = [
 [[package]]
 name = "dbx-sqlite-worker"
 version = "0.1.1"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "serde",
  "serde_json",
@@ -2942,7 +2942,7 @@ dependencies = [
 [[package]]
 name = "dbx-types"
 version = "0.1.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -5708,7 +5708,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -5945,6 +5945,8 @@ checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -7120,7 +7122,7 @@ dependencies = [
 [[package]]
 name = "mysql_async"
 version = "0.37.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "bytes",
  "crossbeam-queue",
@@ -9802,6 +9804,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmcp"
+version = "3.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
+dependencies = [
+ "base64 0.23.0",
+ "bytes",
+ "futures",
+ "http 1.5.0",
+ "indexmap",
+ "jiff 1.1.1",
+ "libc",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sse-stream",
+ "thiserror 2.0.19",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "ropey"
 version = "2.0.0-beta.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9861,7 +9891,7 @@ dependencies = [
 [[package]]
 name = "rumqttc"
 version = "0.24.0"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "async-tungstenite",
  "bytes",
@@ -10626,6 +10656,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_repr"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11079,6 +11120,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body 1.1.0",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]
@@ -11587,7 +11641,7 @@ dependencies = [
 [[package]]
 name = "tiberius"
 version = "0.12.3"
-source = "git+https://github.com/coimstark/dbx?rev=f1e30b7d9ff550962319ac298f80c522297b6ce3#f1e30b7d9ff550962319ac298f80c522297b6ce3"
+source = "git+https://github.com/coimstark/dbx?rev=b7a1b7cff095d71f50bacad138b788a9dcfc91b8#b7a1b7cff095d71f50bacad138b788a9dcfc91b8"
 dependencies = [
  "async-trait",
  "asynchronous-codec",
@@ -12309,6 +12363,12 @@ name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
+name = "unicode-general-category"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
 [[package]]
 name = "unicode-id"
@@ -13048,7 +13108,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

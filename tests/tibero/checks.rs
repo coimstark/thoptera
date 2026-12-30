@@ -318,6 +318,17 @@ async fn designer(site: Arc<Site>) {
     assert_eq!(keys.len(), 1, "{keys:?}");
     assert_eq!((keys[0].name.as_str(), keys[0].column.as_str()), (key_name.as_str(), "A, B2"));
     assert_eq!(keys[0].on_delete, "CASCADE");
+    // The suggestions of a query read the keys of the whole schema at once.
+    let started = Instant::now();
+    let (state, id) = (&site.state, &site.cfg.id);
+    let of_schema =
+        dbx_core::schema::list_foreign_keys_for_database_core(state, id, &site.database, &site.schema).await;
+    let of_schema = of_schema.expect("the keys of the schema");
+    println!("the keys of {} tables in {} ms", of_schema.len(), started.elapsed().as_millis());
+    let at_once = foreign_key_groups(&of_schema[&table]);
+    assert_eq!(at_once.len(), 1);
+    assert_eq!((&at_once[0].name, &at_once[0].column), (&keys[0].name, &keys[0].column));
+    assert_eq!((&at_once[0].ref_table, &at_once[0].ref_column), (&keys[0].ref_table, &keys[0].ref_column));
     assert!(site.refused(&format!("UPDATE {table} SET A = 5, B2 = 5")).await.contains("COIM_TEST"), "no such parent");
 
     // A check: added, changed under its name, and dropped.
