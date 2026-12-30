@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use dbx_core::data_compare::DataCompareFromTablesOptions;
@@ -24,7 +24,7 @@ use crate::app::{
 use crate::components::toast;
 use crate::components::{confirm_destructive_sql, install_secret_prompts, install_ssh_prompts, prompt_password};
 use crate::features::connections::ConnectionTestOutcome;
-use crate::features::data_grid::{DataGridViewState, PageTarget, ReferencedRow};
+use crate::features::data_grid::{DataGridViewState, GridLayout, PageTarget, ReferencedRow};
 use crate::features::diagrams::ErDiagramState;
 use crate::features::explorer::ExplorerQueryEntry;
 use crate::features::query::QueryTabState;
@@ -107,6 +107,7 @@ impl ThopteraWorkspace {
                     ws.groups = session.groups;
                     ws.safety_prefs = session.safety;
                     ws.grid_column_widths = session.grid_column_widths;
+                    ws.grid_layouts = session.grid_layouts;
                     ws.default_page_size = session.default_page_size.clamp(25, 1000);
                     ws.locale = session.locale;
                     let valid_active_id =
@@ -434,6 +435,7 @@ impl ThopteraWorkspace {
             locale: self.locale,
             safety: self.safety_prefs.clone(),
             grid_column_widths: self.grid_column_widths.clone(),
+            grid_layouts: self.current_grid_layouts(cx),
             default_page_size: self.default_page_size,
             snippets: self.snippets.clone(),
             updates: self.update_prefs.clone(),
@@ -1015,6 +1017,7 @@ impl ThopteraWorkspace {
             format!("{}:{}:{}.{}", cfg.id, database, schema, table)
         };
         let saved_widths = self.grid_column_widths.get(&table_key).cloned().unwrap_or_default();
+        let layout = self.current_grid_layouts(cx).remove(&table_key);
         let page_size = self.default_page_size;
 
         let grid = cx.new(|cx| {
@@ -1035,6 +1038,9 @@ impl ThopteraWorkspace {
             );
             st.loading = true;
             st.driver_profile = cfg.driver_profile.clone();
+            if let Some(layout) = layout {
+                st.table_state.update(cx, |table, _| table.delegate_mut().set_layout(layout));
+            }
             st
         });
         self.tabs.push(DocumentTab::DataGrid(grid.clone()));
@@ -2004,7 +2010,24 @@ impl ThopteraWorkspace {
         self.save_mcp_policy_action(pol, window, cx);
     }
 
+    /// The arrangement of the columns of every table, as the open tabs show it now.
+    fn current_grid_layouts(&self, cx: &App) -> HashMap<String, GridLayout> {
+        let mut layouts = self.grid_layouts.clone();
+        for tab in &self.tabs {
+            let DocumentTab::DataGrid(grid) = tab else { continue };
+            let grid = grid.read(cx);
+            let layout = grid.table_state.read(cx).delegate().layout();
+            if layout == GridLayout::default() {
+                layouts.remove(&grid.persistence_table_key());
+            } else {
+                layouts.insert(grid.persistence_table_key(), layout);
+            }
+        }
+        layouts
+    }
+
     pub fn close_tab_at(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.grid_layouts = self.current_grid_layouts(cx);
         if ix >= self.tabs.len() {
             return;
         }

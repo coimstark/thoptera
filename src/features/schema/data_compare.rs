@@ -5,12 +5,13 @@ use dbx_core::db::QueryResult;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::table::{DataTable, TableState};
+use gpui_kit::component::table::{TableState};
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 
 use crate::components::{ProviderIcon, disabled_dim};
 use crate::features::data_grid::GridTableDelegate;
+use crate::features::data_grid::selection::{new_table, render_result_table};
 use crate::features::schema::diff::ConnectionChoice;
 use crate::theme::NavicatPalette;
 
@@ -174,8 +175,9 @@ impl DataCompareState {
             elasticsearch_raw_body: None,
             messages: Vec::new(),
         };
-        let del = GridTableDelegate::from_result(&qr);
-        self.diff_table = Some(cx.new(|cx| TableState::new(del, window, cx).col_resizable(true)));
+        let mut del = GridTableDelegate::from_result(&qr).with_client_sort(true);
+        del.plain_menu = true;
+        self.diff_table = Some(new_table(del, window, cx));
         self.prep = Some(prep);
         cx.notify();
     }
@@ -271,12 +273,7 @@ pub fn render_data_compare_view(
         );
 
     let body: AnyElement = match &st.diff_table {
-        Some(tbl) => div()
-            .flex_1()
-            .min_h_0()
-            .p(px(space.xs))
-            .child(DataTable::new(tbl).stripe(true).bordered(true))
-            .into_any_element(),
+        Some(tbl) => div().flex_1().min_h_0().p(px(space.xs)).child(render_result_table(tbl)).into_any_element(),
         None => div()
             .flex_1()
             .child(EmptyState::new(IconName::Table, "Data Compare").message(

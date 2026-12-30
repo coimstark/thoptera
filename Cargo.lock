@@ -11679,6 +11679,7 @@ dependencies = [
  "lsp-types",
  "minisign",
  "minisign-verify",
+ "num-bigint 0.4.8",
  "prism-components",
  "prism-ui",
  "prism-visual",

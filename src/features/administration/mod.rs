@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use dbx_core::db::QueryResult;
 use dbx_types::models::connection::DatabaseType;
-use gpui_kit::component::table::{DataTable, TableEvent, TableState};
+use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 
@@ -12,6 +12,7 @@ use crate::app::{
 };
 use crate::components::ProviderIcon;
 use crate::features::data_grid::GridTableDelegate;
+use crate::features::data_grid::selection::{new_table, render_result_table};
 use crate::theme::NavicatPalette;
 
 /// The privileges of one account on the columns of one table, and how the user wants them.
@@ -80,8 +81,9 @@ impl AdministrationState {
         self.limited = limited;
         self.columns = None;
         self.selected_row = None;
-        let delegate = GridTableDelegate::from_result(&res).with_client_sort(true);
-        let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).sortable(true));
+        let mut delegate = GridTableDelegate::from_result(&res).with_client_sort(true);
+        delegate.plain_menu = true;
+        let table = new_table(delegate, window, cx);
         self._selection = Some(cx.subscribe(&table, |this, table, event, cx| {
             if let TableEvent::SelectRow(row) | TableEvent::SelectCell(row, _) = event {
                 // The values, not the position: sorting moves rows, and the actions below
@@ -269,12 +271,7 @@ pub fn render_administration_view(
             .flex_1()
             .child(EmptyState::new(IconName::Check, "No Blocked Sessions").message("No session waits for a lock."))
             .into_any_element(),
-        Some(table) => div()
-            .flex_1()
-            .min_h_0()
-            .p(px(6.0))
-            .child(DataTable::new(table).stripe(true).bordered(true))
-            .into_any_element(),
+        Some(table) => div().flex_1().min_h_0().p(px(6.0)).child(render_result_table(table)).into_any_element(),
         None => div().flex_1().child(EmptyState::new(IconName::Shield, "Nothing to show")).into_any_element(),
     };
 

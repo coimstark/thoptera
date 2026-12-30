@@ -803,6 +803,7 @@ pub fn build_fixture_workspace(
         settings_section: SettingsSection::General,
         safety_prefs: SafetyPreferences::default(),
         grid_column_widths: HashMap::new(),
+        grid_layouts: HashMap::new(),
         default_page_size: 200,
         tracker: TaskTracker::default(),
         updates: {

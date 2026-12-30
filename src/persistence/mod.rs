@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::features::data_grid::GridLayout;
 use crate::i18n::Locale;
 use crate::theme::ThemePreference;
 use crate::update::UpdatePreferences;
@@ -79,6 +80,9 @@ pub struct WorkspaceSession {
     pub locale: Locale,
     pub safety: SafetyPreferences,
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
+    /// Order, visibility and frozen columns of each table.
+    #[serde(default)]
+    pub grid_layouts: HashMap<String, GridLayout>,
     pub default_page_size: usize,
     pub snippets: Vec<Snippet>,
     pub updates: UpdatePreferences,
@@ -116,6 +120,7 @@ impl Default for WorkspaceSession {
             locale: Locale::default(),
             safety: SafetyPreferences::default(),
             grid_column_widths: HashMap::new(),
+            grid_layouts: HashMap::new(),
             default_page_size: 200,
             snippets: Vec::new(),
             updates: UpdatePreferences::default(),

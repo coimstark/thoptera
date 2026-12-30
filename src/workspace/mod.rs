@@ -35,7 +35,7 @@ use crate::features::backup::BackupWorkbenchState;
 use crate::features::connections::{
     ConnectionCenterCallbacks, ConnectionCenterState, ConnectionEditorState, render_connection_center,
 };
-use crate::features::data_grid::{DataGridCallbacks, DataGridViewState, render_data_grid_view};
+use crate::features::data_grid::{DataGridCallbacks, DataGridViewState, GridLayout, render_data_grid_view};
 use crate::features::diagrams::{ErDiagramCallbacks, ErDiagramState, render_er_diagram_view};
 use crate::features::explorer::{
     ExplorerCallbacks, ExplorerSidebarProps, ExplorerState, dialect_badge_name, render_explorer_sidebar,
@@ -182,6 +182,7 @@ pub struct ThopteraWorkspace {
     pub settings_section: SettingsSection,
     pub safety_prefs: SafetyPreferences,
     pub grid_column_widths: HashMap<String, HashMap<String, f32>>,
+    pub grid_layouts: HashMap<String, GridLayout>,
     pub default_page_size: usize,
     pub tracker: TaskTracker,
     pub updates: Entity<updates::Updates>,
@@ -260,6 +261,7 @@ impl ThopteraWorkspace {
             settings_section: SettingsSection::General,
             safety_prefs: SafetyPreferences::default(),
             grid_column_widths: HashMap::new(),
+            grid_layouts: HashMap::new(),
             default_page_size: 1000,
             tracker: TaskTracker::default(),
             updates: {
@@ -723,6 +725,7 @@ impl ThopteraWorkspace {
                 move |window, cx| {
                     let _ = this.update(cx, |ws, cx| {
                         ws.grid_column_widths.clear();
+                        ws.grid_layouts.clear();
                         ws.persist_session(cx);
                         toast(window, cx, Status::Info, "Reset saved column widths", None);
                         cx.notify();

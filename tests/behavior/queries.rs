@@ -145,9 +145,9 @@ fn a_result_is_copied(folder: &Path) {
     write(&mut app, "select 7 as nr, 'a \"b\", c' as text");
     app.press("main-enter");
     app.wait_for("Result (1)");
-    app.click("Export");
-    app.choose("Copy Result as CSV");
-    app.wait_for_message("Copied result as CSV");
+    app.click("Copy As");
+    app.choose("CSV");
+    app.wait_for_message("Copied as CSV");
     expect("the clipboard", app.clipboard().unwrap_or_default().trim(), "\"nr\",\"text\"\n\"7\",\"a \"\"b\"\", c\"");
 }
 

@@ -1,4 +1,5 @@
 mod cell_menu;
+pub mod selection;
 
 pub use cell_menu::{CellMenu, ReferencedRow};
 
@@ -16,7 +17,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{
     EditorState, Escape, IndentInline, Input, InputEvent, InputState, Textarea, TextareaState,
 };
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::{
@@ -48,6 +49,8 @@ pub enum TableDisplayMode {
     #[default]
     Grid,
     Form,
+    /// Every row as a column, only for reading.
+    Transposed,
 }
 
 pub const FILTER_OPERATORS: &[&str] = &[
@@ -211,6 +214,15 @@ pub enum CellEditEnd {
     Revert,
 }
 
+/// How a person arranged the columns of a table, by name, because their number can change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct GridLayout {
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+    pub frozen: usize,
+}
+
 pub struct GridTableDelegate {
     pub columns: Vec<String>,
     pub column_types: Vec<String>,
@@ -225,6 +237,10 @@ pub struct GridTableDelegate {
     pub show_row_numbers: bool,
     pub inserted_row_indices: HashSet<usize>,
     pub hidden_columns: HashSet<usize>,
+    /// The data columns in the order they are shown, hidden ones included.
+    column_order: Vec<usize>,
+    /// The arrangement of an earlier visit, until the columns are known.
+    saved_layout: Option<GridLayout>,
     /// How many visible columns stay in place while the rest scrolls sideways.
     pub frozen_columns: usize,
     pub col_widths: Vec<f32>,
@@ -236,6 +252,9 @@ pub struct GridTableDelegate {
     pub selected_cell: Option<(usize, usize)>,
     /// Several cells: the one where the selection began and the one it reaches to, as the table counts them.
     range: Option<((usize, usize), (usize, usize))>,
+    summary: std::cell::RefCell<Option<selection::SummaryOfRange>>,
+    /// The kind of server the values came from, which decides how they are written in SQL.
+    pub database: Option<DatabaseType>,
     /// Where the range begins that Shift or the pressed mouse button is about to extend.
     range_from: Option<(usize, usize)>,
     /// The cell being edited in place, and its input.
@@ -244,6 +263,8 @@ pub struct GridTableDelegate {
     pub on_end_edit: Option<crate::features::UiFn1<CellEditEnd>>,
     pub on_sort_request: Option<crate::features::UiFn2<usize, ColumnSort>>,
     pub on_cell_selected: Option<crate::features::UiFn2<usize, usize>>,
+    /// Whether a right-click offers the general commands of [`selection`].
+    pub plain_menu: bool,
 }
 
 impl GridTableDelegate {
@@ -270,6 +291,8 @@ impl GridTableDelegate {
             show_row_numbers: !result.columns.is_empty(),
             inserted_row_indices: HashSet::new(),
             hidden_columns: HashSet::new(),
+            column_order: (0..result.columns.len()).collect(),
+            saved_layout: None,
             frozen_columns: 0,
             col_widths,
             saved_widths,
@@ -278,11 +301,14 @@ impl GridTableDelegate {
             sort_col: None,
             selected_cell: None,
             range: None,
+            summary: std::cell::RefCell::default(),
+            database: None,
             range_from: None,
             editing: None,
             on_end_edit: None,
             on_sort_request: None,
             on_cell_selected: None,
+            plain_menu: false,
         }
     }
 
@@ -291,7 +317,48 @@ impl GridTableDelegate {
         self
     }
 
+    pub fn with_database(mut self, database: DatabaseType) -> Self {
+        self.database = Some(database);
+        self
+    }
+
+    pub fn layout(&self) -> GridLayout {
+        if let Some(layout) = &self.saved_layout {
+            return layout.clone();
+        }
+        let name = |ix: &usize| self.columns[*ix].clone();
+        let moved = self.column_order.iter().enumerate().any(|(place, ix)| place != *ix);
+        GridLayout {
+            order: if moved { self.column_order.iter().map(name).collect() } else { Vec::new() },
+            hidden: self.column_order.iter().filter(|ix| self.hidden_columns.contains(ix)).map(name).collect(),
+            frozen: self.frozen_columns,
+        }
+    }
+
+    /// Arranges the columns as before. Columns that are new since then follow at the end.
+    pub fn set_layout(&mut self, layout: GridLayout) {
+        if self.columns.is_empty() {
+            self.saved_layout = Some(layout);
+            return;
+        }
+        let place = |name: &String| self.columns.iter().position(|column| column == name);
+        let mut order: Vec<_> = layout.order.iter().filter_map(place).collect();
+        order.extend((0..self.columns.len()).filter(|ix| !order.contains(ix)).collect::<Vec<_>>());
+        self.hidden_columns = layout.hidden.iter().filter_map(place).collect();
+        if self.hidden_columns.len() == self.columns.len() {
+            self.hidden_columns.clear();
+        }
+        self.column_order = order;
+        self.frozen_columns = layout.frozen.min(self.columns.len());
+    }
+
     pub fn update_result(&mut self, result: &QueryResult) {
+        if self.columns != result.columns {
+            let layout = self.saved_layout.take().unwrap_or_else(|| self.layout());
+            self.columns = result.columns.clone();
+            self.column_order = (0..self.columns.len()).collect();
+            self.set_layout(layout);
+        }
         self.columns = result.columns.clone();
         self.column_types = result.column_types.clone();
         self.column_sortables = result.column_sortables.clone();
@@ -307,6 +374,7 @@ impl GridTableDelegate {
         self.editing = None;
         self.selected_cell = None;
         self.range = None;
+        self.summary.take();
     }
 
     /// The rows as they were read, for finding `changed` ones again: text and bytes are told apart.
@@ -352,6 +420,7 @@ impl GridTableDelegate {
 
     /// Drops every pending change, including rows that were added but not saved.
     pub fn discard_staged(&mut self) {
+        self.summary.take();
         self.editing = None;
         self.staged_edits.clear();
         self.deleted_rows.clear();
@@ -361,6 +430,7 @@ impl GridTableDelegate {
 
     /// Stages one cell. Re-entering the stored value removes the pending edit.
     pub fn stage_cell(&mut self, row: usize, col: usize, value: serde_json::Value) {
+        self.summary.take();
         let coord = CellCoord { row, col };
         let stored = self.rows.get(row).and_then(|r| r.get(col)).unwrap_or(&serde_json::Value::Null);
         if !self.inserted_row_indices.contains(&row) && same_cell_value(stored, &value) {
@@ -387,15 +457,16 @@ impl GridTableDelegate {
     }
 
     pub fn visible_col_indices(&self) -> Vec<usize> {
-        (0..self.columns.len()).filter(|i| !self.hidden_columns.contains(i)).collect()
+        self.column_order.iter().copied().filter(|ix| !self.hidden_columns.contains(ix)).collect()
     }
 
     pub fn actual_col(&self, visible_col: usize) -> usize {
-        if self.hidden_columns.is_empty() {
-            visible_col
-        } else {
-            self.visible_col_indices().get(visible_col).copied().unwrap_or(visible_col)
-        }
+        self.column_order
+            .iter()
+            .copied()
+            .filter(|ix| !self.hidden_columns.contains(ix))
+            .nth(visible_col)
+            .unwrap_or(visible_col)
     }
 
     /// Maps a table `visible_col_ix` (accounting for the leading `#` gutter column if enabled)
@@ -674,6 +745,7 @@ impl TableDelegate for GridTableDelegate {
         } else if self.client_sort {
             let numeric = self.column_types.get(col_ix).is_some_and(|ty| is_numeric_sql_type(ty));
             sort_delegate_rows(&mut self.rows, &self.original_rows, col_ix, sort, numeric);
+            self.summary.take();
         }
     }
 
@@ -769,6 +841,33 @@ impl TableDelegate for GridTableDelegate {
                 )
             })
             .into_any_element()
+    }
+
+    fn move_column(&mut self, from: usize, to: usize, _: &mut Window, _: &mut Context<TableState<Self>>) {
+        let (Some(moved), Some(target)) = (self.data_col_ix(from), self.data_col_ix(to)) else { return };
+        let place = |ix| self.column_order.iter().position(|col| *col == ix);
+        let (Some(from), Some(to)) = (place(moved), place(target)) else { return };
+        self.column_order.remove(from);
+        self.column_order.insert(to, moved);
+        self.range = None;
+        self.summary.take();
+    }
+
+    /// Only for grids without a menu of their own, such as query results.
+    fn context_menu(
+        &mut self,
+        _row: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        if !self.plain_menu {
+            return menu;
+        }
+        let table = cx.entity().downgrade();
+        selection::copy_items(menu, move |cx| {
+            table.upgrade().map(|table| table.read(cx).delegate().block_in_use()).unwrap_or_default()
+        })
     }
 
     /// A cell, which Shift and the pressed mouse button can make the end of a range.
@@ -870,6 +969,7 @@ pub struct DataGridViewState {
     pub on_open_referenced_row: Option<crate::features::UiFn1<ReferencedRow>>,
     pub foreign_keys: Vec<ForeignKeyInfo>,
     pub cell_menu: Option<CellMenu>,
+    transposed: Option<Entity<TableState<GridTableDelegate>>>,
     edit_subs: Vec<Subscription>,
     edit_restore: Option<serde_json::Value>,
     _subs: Vec<Subscription>,
@@ -982,13 +1082,8 @@ impl DataGridViewState {
                 }
             });
         }));
-        let table_state = cx.new(|cx| {
-            TableState::new(delegate, window, cx)
-                .cell_selectable(true)
-                .row_selectable(true)
-                .col_resizable(true)
-                .sortable(true)
-        });
+        delegate.database = Some(db_type);
+        let table_state = selection::new_table(delegate, window, cx);
 
         let inspected = table_state.read(cx).delegate().inspect_cell(0, 0);
         let cell_edit_kind = sync_inspector_editors(
@@ -1002,12 +1097,7 @@ impl DataGridViewState {
 
         let sub_table = cx.subscribe_in(&table_state, window, |this, tbl, event, window, cx| match event {
             TableEvent::SelectCell(row, col) | TableEvent::DoubleClickedCell(row, col) => {
-                let actual_col = tbl.update(cx, |table, _| {
-                    let del = table.delegate_mut();
-                    let to = (*row, *col);
-                    del.range = del.range_from.take().filter(|from| *from != to).map(|from| (from, to));
-                    del.data_col_ix(*col).unwrap_or(0)
-                });
+                let actual_col = tbl.read(cx).delegate().data_col_ix(*col).unwrap_or(0);
                 this.select_inspected_cell(*row, actual_col, window, cx);
                 if matches!(event, TableEvent::DoubleClickedCell(..)) {
                     this.begin_cell_edit(*row, actual_col, window, cx);
@@ -1021,7 +1111,6 @@ impl DataGridViewState {
                 }
             }
             TableEvent::SelectRow(row) => {
-                tbl.update(cx, |table, _| table.delegate_mut().range = None);
                 this.select_inspected_cell(*row, 0, window, cx);
             }
             TableEvent::ColumnWidthsChanged(widths) => {
@@ -1124,6 +1213,7 @@ impl DataGridViewState {
             on_open_referenced_row: None,
             foreign_keys: Vec::new(),
             cell_menu: None,
+            transposed: None,
             edit_subs: Vec::new(),
             edit_restore: None,
             _subs: vec![sub_table, sub_filter, sub_details_search, sub_page],
@@ -1350,6 +1440,19 @@ impl DataGridViewState {
     }
 
     /// Arrow keys go from cell to cell, not from column to column, once there is a cell to start from.
+    /// Shows the loaded rows as columns.
+    pub fn show_transposed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let turned = self.table_state.read(cx).delegate().whole_block().transposed();
+        let mut delegate = GridTableDelegate::from_result(&turned.into_result());
+        delegate.frozen_columns = 1;
+        delegate.database = Some(self.db_type);
+        delegate.plain_menu = true;
+        delegate.show_row_numbers = false;
+        self.transposed = Some(selection::new_table(delegate, window, cx));
+        self.display_mode = TableDisplayMode::Transposed;
+        cx.notify();
+    }
+
     pub fn select_first_cell(&mut self, cx: &mut Context<Self>) {
         self.table_state.update(cx, |table, cx| {
             if table.selected_cell().is_none() && table.selected_row().is_none() && !table.delegate().rows.is_empty() {
@@ -1381,22 +1484,7 @@ impl DataGridViewState {
 
     /// The selected cell, range, or row with its visible columns, for the clipboard.
     pub fn copy_selection(&self, cx: &App) -> Option<String> {
-        let table = self.table_state.read(cx);
-        let del = table.delegate();
-        let text = |row, col| self.cell_text(row, col, cx);
-        let line = |row, columns: &[usize]| {
-            let cells: Vec<_> = columns.iter().map(|col| clipboard_cell(text(row, *col))).collect();
-            cells.join("\t")
-        };
-        if let Some((rows, columns)) = del.block() {
-            let lines: Vec<_> = rows.map(|row| line(row, &columns)).collect();
-            return Some(lines.join("\n"));
-        }
-        if let Some((row, col)) = table.selected_cell().filter(|(_, col)| del.data_col_ix(*col).is_some()) {
-            return Some(text(row, del.data_col_ix(col)?));
-        }
-        let row = self.keyboard_cell(cx)?.row;
-        Some(line(row, &del.visible_col_indices()))
+        selection::selected_text(self.table_state.read(cx))
     }
 
     /// Stages tab-separated `text` from the selected cell to the right and down, adding
@@ -1470,25 +1558,8 @@ impl DataGridViewState {
             }
             return;
         }
-        let step = match key.key.as_str() {
-            "up" => (-1, 0),
-            "down" => (1, 0),
-            "left" => (0, -1),
-            "right" => (0, 1),
-            _ => (0, 0),
-        };
-        if step != (0, 0) && key.modifiers.shift && !key.modifiers.secondary(cx) && !key.modifiers.alt {
-            self.table_state.update(cx, |table, cx| {
-                let Some((row, col)) = table.selected_cell() else { return };
-                let del = table.delegate();
-                let columns = del.visible_col_indices().len() + usize::from(del.show_row_numbers);
-                let to = (row.saturating_add_signed(step.0), col.saturating_add_signed(step.1));
-                if to.0 < del.rows.len() && to.1 < columns && del.editing.is_none() {
-                    extend_range(table, to, cx);
-                    table.scroll_to_row(to.0, cx);
-                    table.scroll_to_col(to.1, cx);
-                }
-            });
+        let table = self.table_state.clone();
+        if !self.loading && selection::handle_key(&table, event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1499,10 +1570,6 @@ impl DataGridViewState {
             return;
         }
         match key.key.as_str() {
-            "c" => {
-                let Some(text) = self.copy_selection(cx) else { return };
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
             "v" => {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
                 if let Err(problem) = self.paste(&text, window, cx) {
@@ -1622,32 +1689,18 @@ impl DataGridViewState {
         del.staged_edits.len() + del.deleted_rows.len() + del.inserted_row_indices.len()
     }
 
-    pub fn format_rows_as_csv(&self, cx: &App) -> String {
-        let del = self.table_state.read(cx).delegate();
-        dbx_formats::csv_export::format_query_result_csv(&del.columns, &del.original_rows)
-    }
-
-    pub fn format_rows_as_json(&self, cx: &App) -> String {
-        let del = self.table_state.read(cx).delegate();
-        let data = QueryResultTextExportData {
-            title: Some(self.table.clone()),
-            columns: del.columns.clone(),
-            rows: del.original_rows.clone(),
-        };
-        format_json(&data).unwrap_or_else(|_| "[]".into())
-    }
-
-    pub fn format_rows_as_sql_inserts(&self, cx: &App) -> String {
-        let del = self.table_state.read(cx).delegate();
+    /// The selection, or the loaded rows, as statements for this table.
+    pub fn insert_statements(&self, cx: &App) -> String {
+        let block = self.table_state.read(cx).delegate().block_in_use();
         build_data_grid_copy_insert_statement(DataGridCopyInsertStatementOptions {
             database_type: Some(self.db_type),
             identifier_quote: None,
             compatibility_mode: None,
             table_meta: Some(self.table_meta()),
-            columns: del.columns.clone(),
-            column_types: Some(del.column_types.iter().map(|t| Some(t.clone()).filter(|t| !t.is_empty())).collect()),
+            column_types: Some(block.types.into_iter().map(|t| Some(t).filter(|t| !t.is_empty())).collect()),
+            columns: block.columns,
             source_columns: None,
-            rows: del.original_rows.clone(),
+            rows: block.rows,
             primary_key_mode: DataGridPrimaryKeyMode::Include,
             include_computed_columns: false,
             include_database_name: false,
@@ -2048,6 +2101,11 @@ pub fn render_data_grid_view(
         TableViewMode::Data if state.display_mode == TableDisplayMode::Form => {
             render_form_view_body(grid, &pal, &c, cx)
         }
+        TableViewMode::Data
+            if let (TableDisplayMode::Transposed, Some(table)) = (state.display_mode, &state.transposed) =>
+        {
+            div().flex_1().min_h_0().child(selection::render_result_table(table)).into_any_element()
+        }
         TableViewMode::Data => div()
             .flex_1()
             .min_h_0()
@@ -2087,27 +2145,19 @@ pub fn render_data_grid_view(
 
     let export_menu = MenuButton::new(
         "grid-export-menu",
-        IconButton::new("grid-export-btn", IconName::Download, "Export page").small().variant(ButtonVariant::Ghost),
+        IconButton::new("grid-export-btn", IconName::Copy, "Copy the selection or the page as…")
+            .small()
+            .variant(ButtonVariant::Ghost),
         {
-            let grid_csv = grid.clone();
-            let grid_json = grid.clone();
-            let grid_sql = grid.clone();
+            let grid = grid.clone();
             move |menu, _, _| {
-                let g1 = grid_csv.clone();
-                let g2 = grid_json.clone();
-                let g3 = grid_sql.clone();
-                menu.item(PopupMenuItem::new("Copy Page as CSV").on_click(move |_, window, cx| {
-                    let csv = g1.read(cx).format_rows_as_csv(cx);
-                    cx.write_to_clipboard(ClipboardItem::new_string(csv));
-                    toast(window, cx, Status::Info, "Copied rows as CSV", None);
-                }))
-                .item(PopupMenuItem::new("Copy Page as JSON").on_click(move |_, window, cx| {
-                    let json = g2.read(cx).format_rows_as_json(cx);
-                    cx.write_to_clipboard(ClipboardItem::new_string(json));
-                    toast(window, cx, Status::Info, "Copied rows as JSON", None);
-                }))
-                .item(PopupMenuItem::new("Copy as SQL INSERT").on_click(move |_, window, cx| {
-                    let sql = g3.read(cx).format_rows_as_sql_inserts(cx);
+                let block = grid.clone();
+                let menu = selection::copy_items(menu, move |cx| {
+                    block.read(cx).table_state.read(cx).delegate().block_in_use()
+                });
+                let grid = grid.clone();
+                menu.item(PopupMenuItem::new("INSERT Statements").on_click(move |_, window, cx| {
+                    let sql = grid.read(cx).insert_statements(cx);
                     cx.write_to_clipboard(ClipboardItem::new_string(sql));
                     toast(window, cx, Status::Info, "Copied INSERT statements", None);
                 }))
@@ -2303,7 +2353,12 @@ pub fn render_data_grid_view(
         )
         .child(div().flex_1().min_w_0().overflow_hidden().flex().justify_center().px(px(2.0)).child(audited_text(
             div().font_family(mono_font).text_size(px(11.0)).text_color(c.text_secondary.hsla()).truncate(),
-            if state.view_mode == TableViewMode::Data { preview_sql } else { status_summary.to_string() },
+            match state.view_mode {
+                TableViewMode::Data => {
+                    state.table_state.read(cx).delegate().summary().map_or(preview_sql, |summary| summary.to_string())
+                }
+                _ => status_summary.to_string(),
+            },
         )))
         .child(
             div()
@@ -2447,6 +2502,25 @@ pub fn render_data_grid_view(
                                 });
                             })
                             .child(NavIcon::new(NavIconKind::FormView).size(15.0)),
+                    )
+                    .child(
+                        IconButton::new("transposed-view-btn", IconName::RotateCw, "Show Rows as Columns")
+                            .small()
+                            .variant(ButtonVariant::Ghost)
+                            .selected(state.display_mode == TableDisplayMode::Transposed)
+                            .on_click({
+                                let grid = grid.clone();
+                                move |_, window, cx| {
+                                    grid.update(cx, |grid, cx| {
+                                        if grid.display_mode == TableDisplayMode::Transposed {
+                                            grid.display_mode = TableDisplayMode::Grid;
+                                            cx.notify();
+                                        } else {
+                                            grid.show_transposed(window, cx);
+                                        }
+                                    });
+                                }
+                            }),
                     )
                 }),
         );

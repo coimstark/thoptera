@@ -91,9 +91,9 @@ fn investigation(folder: &Path) {
     app.press("main-enter");
     app.wait_for_at("1666.50", below);
     app.wait_for_at("Zlata ribica", below);
-    app.click("Export");
-    app.choose("Copy Result as CSV");
-    app.wait_for_message("Copied result as CSV");
+    app.click("Copy As");
+    app.choose("CSV");
+    app.wait_for_message("Copied as CSV");
     let taken = app.clipboard().unwrap_or_default();
     expect("the answer", taken.lines().nth(1), Some("\"Zlata ribica\",\"2\",\"1666.50\""));
 

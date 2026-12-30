@@ -19,6 +19,7 @@ use crate::tasks::{DbRuntime, ensure_runtime};
 
 pub mod admin_ops;
 pub mod column_privileges;
+pub mod decimal;
 pub mod ext_ops;
 pub mod multi_model_ops;
 pub mod query_ops;

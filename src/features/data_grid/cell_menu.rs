@@ -12,6 +12,7 @@ use gpui_kit::{
 use prism_ui::prelude::*;
 
 use super::DataGridViewState;
+use super::selection::{copy_items, select_all, select_column};
 use crate::components::toast;
 use crate::features::schema::foreign_key_groups;
 
@@ -141,7 +142,8 @@ impl DataGridViewState {
         let open_row = self.on_open_referenced_row.clone();
         let grid = cx.entity();
 
-        let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
+        let table = self.table_state.clone();
+        let menu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
             if let Some(open_row) = open_row.filter(|_| !references.is_empty()) {
                 for target in references {
                     let open_row = open_row.clone();
@@ -156,6 +158,23 @@ impl DataGridViewState {
                 PopupMenuItem::new("Copy")
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))),
             );
+            let block = grid.clone();
+            menu = menu.submenu("Copy As", window, cx, move |menu, _, _| {
+                let from = block.clone();
+                let menu = copy_items(menu, move |cx| from.read(cx).table_state.read(cx).delegate().block_in_use());
+                let grid = block.clone();
+                menu.item(PopupMenuItem::new("INSERT Statements").on_click(move |_, _, cx| {
+                    let sql = grid.read(cx).insert_statements(cx);
+                    cx.write_to_clipboard(ClipboardItem::new_string(sql));
+                }))
+            });
+            for (label, column) in [("Select Column", Some(col)), ("Select All", None)] {
+                let table = table.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| match column {
+                    Some(column) => select_column(&table, column, cx),
+                    None => select_all(&table, cx),
+                }));
+            }
             let entity = grid.clone();
             menu = menu.item(PopupMenuItem::new("Set to NULL").disabled(!can_clear).on_click(move |_, window, cx| {
                 entity.update(cx, |grid, cx| grid.stage_value(row, col, serde_json::Value::Null, window, cx));

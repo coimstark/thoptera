@@ -6,20 +6,19 @@ use dbx_core::query::ExecuteMultiResult;
 use dbx_sql::data_grid_sql::qualified_table_name;
 use dbx_sql::query_execution_sql::supports_sql_query;
 use dbx_types::models::connection::DatabaseType;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{EditorState, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
-use gpui_kit::component::table::{DataTable, TableEvent, TableState};
+use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, MouseButton, Role, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, Context, Entity, MouseButton, Role, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use prism_ui::prelude::*;
 
 use crate::app::failed_statement;
-use crate::components::toast;
 use crate::components::{NavIcon, NavIconKind, ProviderIcon};
+use crate::features::data_grid::selection::{copy_items, new_table, render_result_table};
 use crate::features::data_grid::{GridTableDelegate, InspectedCell};
 use crate::features::explorer::{DraggedTables, dialect_badge_name};
 use crate::theme::NavicatPalette;
@@ -283,15 +282,10 @@ impl QueryTabState {
                 if first_with_rows.is_none() {
                     first_with_rows = Some(ix);
                 }
-                let delegate = GridTableDelegate::from_result(result).with_client_sort(true);
-                let tbl = cx.new(|cx| {
-                    TableState::new(delegate, window, cx)
-                        .cell_selectable(true)
-                        .row_selectable(true)
-                        .col_resizable(true)
-                        .sortable(true)
-                });
-                tables.push(Some(tbl));
+                let mut delegate = GridTableDelegate::from_result(result).with_client_sort(true);
+                delegate.database = Some(self.db_type);
+                delegate.plain_menu = true;
+                tables.push(Some(new_table(delegate, window, cx)));
             } else {
                 tables.push(None);
             }
@@ -357,8 +351,9 @@ impl QueryTabState {
             .join("\n");
         self.plan_text = Some(if text.is_empty() { "Empty execution plan returned by server.".into() } else { text });
         if !result.columns.is_empty() {
-            let delegate = GridTableDelegate::from_result(&result);
-            self.plan_table = Some(cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true)));
+            let mut delegate = GridTableDelegate::from_result(&result);
+            delegate.plain_menu = true;
+            self.plan_table = Some(new_table(delegate, window, cx));
         } else {
             self.plan_table = None;
         }
@@ -736,17 +731,7 @@ pub fn render_query_workspace(
                 .or(state.result_table.as_ref());
             let body = div().flex_1().min_h_0().flex().flex_col();
             match active_tbl {
-                Some(tbl) => body
-                    .child(
-                        div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
-                            DataTable::new(tbl)
-                                .with_size(crate::features::data_grid::GRID_ROW_SIZE)
-                                .header_row_height(px(36.0))
-                                .stripe(true)
-                                .bordered(true),
-                        ),
-                    )
-                    .into_any_element(),
+                Some(tbl) => body.child(div().flex_1().min_h_0().child(render_result_table(tbl))).into_any_element(),
                 None => div()
                     .flex_1()
                     .min_h_0()
@@ -789,12 +774,7 @@ pub fn render_query_workspace(
                     _ if !state.plan_steps.is_empty() && !state.plan_as_sent => {
                         plan::render_plan_steps(&state.plan_steps, cx)
                     }
-                    (Some(tbl), _) => DataTable::new(tbl)
-                        .with_size(crate::features::data_grid::GRID_ROW_SIZE)
-                        .header_row_height(px(36.0))
-                        .stripe(true)
-                        .bordered(true)
-                        .into_any_element(),
+                    (Some(tbl), _) => render_result_table(tbl),
                     (None, Some(plan)) => audited_text(
                         div()
                             .font_family(cx.prism().mono_font())
@@ -811,29 +791,21 @@ pub fn render_query_workspace(
             .into_any_element(),
     };
 
-    let active_res_opt = state.last_result.clone();
-    let export_menu = active_res_opt.filter(|r| !r.rows.is_empty()).map(|res| {
-        MenuButton::new(
-            "q-result-export",
-            Button::new("q-result-export-btn", "Export").ghost().small().icon(IconName::Download),
-            move |menu, _, _| {
-                let r1 = res.clone();
-                let r2 = res.clone();
-                menu.item(PopupMenuItem::new("Copy Result as CSV").on_click(move |_, window, cx| {
-                    let csv = crate::features::data_grid::format_query_result_csv(&r1);
-                    cx.write_to_clipboard(ClipboardItem::new_string(csv));
-                    toast(window, cx, Status::Info, "Copied result as CSV", None);
-                }))
-                .item(PopupMenuItem::new("Copy Result as JSON").on_click(move |_, window, cx| {
-                    let json = crate::features::data_grid::format_query_result_json(&r2);
-                    cx.write_to_clipboard(ClipboardItem::new_string(json));
-                    toast(window, cx, Status::Info, "Copied result as JSON", None);
-                }))
-            },
-        )
-    });
+    let export_menu =
+        state.result_table.clone().filter(|table| !table.read(cx).delegate().rows.is_empty()).map(|table| {
+            MenuButton::new(
+                "q-result-export",
+                Button::new("q-result-export-btn", "Copy As").ghost().small().icon(IconName::Copy),
+                move |menu, _, _| {
+                    let table = table.clone();
+                    copy_items(menu, move |cx| table.read(cx).delegate().block_in_use())
+                },
+            )
+        });
 
+    let selected = state.result_table.as_ref().and_then(|table| table.read(cx).delegate().summary());
     let metrics_text: SharedString = match (state.last_result.as_ref(), state.elapsed_ms) {
+        _ if selected.is_some() => selected.unwrap_or_default(),
         (Some(r), Some(ms)) => format!("{} rows · {ms} ms", r.rows.len()).into(),
         _ if state.running => "Running…".into(),
         _ => String::new().into(),
