@@ -34,7 +34,7 @@ pub use guide::{Guide, render_guide};
 pub use load::{load, with_keys};
 pub use templates::{Fields, Template, general as general_templates, parse as parse_template};
 pub use words::functions_of;
-use words::{Words, help, is_reserved};
+use words::{NOT_IN_MARIADB, Words, help, is_reserved};
 
 /// Something in the database that a suggestion needed and that was not known yet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +58,8 @@ pub enum Need {
 pub struct Catalog {
     /// Whether the schemas were read. Nothing else can be asked for before.
     pub known: bool,
+    /// The server is MariaDB, which lacks some functions of MySQL.
+    pub mariadb: bool,
     /// Schemas, or databases where a statement reaches those.
     pub schemas: Vec<String>,
     /// Where names without a schema belong.
@@ -834,7 +836,11 @@ impl SqlCompletionProvider {
             "LOCALTIMESTAMP",
             "CURRENT_CATALOG",
         ];
+        let mariadb = self.catalog.borrow().mariadb;
         for (name, parameters) in &self.words.functions {
+            if mariadb && NOT_IN_MARIADB.contains(name) {
+                continue;
+            }
             let call = parameters.is_empty() && !WITHOUT_PARENTHESES.contains(name) && !statement.is_called(place);
             let insert = if call { format!("{name}()") } else { name.to_string() };
             let detail = format!("({parameters})");

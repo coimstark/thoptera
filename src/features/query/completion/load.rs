@@ -10,14 +10,14 @@ use dbx_core::db::ForeignKeyInfo;
 
 use super::{Fields, Guide, Need};
 use crate::app::{
-    AppServices, NamedColumn, NamedObject, list_completion_columns, list_completion_keys, list_completion_names,
-    list_places,
+    AppServices, NamedColumn, NamedObject, Places, list_completion_columns, list_completion_keys,
+    list_completion_names, list_places,
 };
 use crate::features::query::QueryTabState;
 use crate::tasks::DbRuntime;
 
 enum Found {
-    Schemas(Vec<String>, String),
+    Schemas(Places),
     Objects(Vec<NamedObject>),
     Columns(Vec<NamedColumn>, Vec<ForeignKeyInfo>),
     Keys(HashMap<String, Vec<ForeignKeyInfo>>),
@@ -55,10 +55,7 @@ impl QueryTabState {
         };
         let reading = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| async move {
             Ok::<_, String>(match need {
-                Need::Schemas => {
-                    let places = list_places(&state, &connection, db_type, &database, &schema).await?;
-                    Found::Schemas(places.schemas, places.schema)
-                }
+                Need::Schemas => Found::Schemas(list_places(&state, &connection, db_type, &database, &schema).await?),
                 Need::Objects { schema } => {
                     Found::Objects(list_completion_names(state, connection, db_type, database, schema).await?)
                 }
@@ -92,9 +89,10 @@ impl QueryTabState {
     ) {
         let mut next = None;
         match (need, found) {
-            (_, Ok(Found::Schemas(schemas, home))) => {
+            (_, Ok(Found::Schemas(Places { schemas, schema: home, mariadb }))) => {
                 let mut catalog = self.completion_catalog.borrow_mut();
                 (catalog.known, catalog.schemas, catalog.home) = (true, schemas, home.clone());
+                catalog.mariadb = mariadb;
                 next = Some(Need::Objects { schema: home });
             }
             (Need::Objects { schema }, Ok(Found::Objects(objects))) => {

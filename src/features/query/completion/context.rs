@@ -115,9 +115,9 @@ pub fn tokens(text: &str, db_type: DatabaseType) -> Vec<Token> {
             (Kind::Comment, (rest.find('\n').unwrap_or(rest.len()), true))
         } else if rest.starts_with("/*") {
             (Kind::Comment, until(rest.find("*/").map(|end| end + 2)))
-        } else if let Some(end) = Some(rest).filter(|_| chooses_quotes).and_then(chosen_quotes) {
+        } else if let Some(end) = chooses_quotes.then(|| chosen_quotes(rest)).flatten() {
             (Kind::Text, until(end))
-        } else if let Some((end, _)) = Some(rest).filter(|_| dollars && c == '$').and_then(dollar_text) {
+        } else if let Some((end, _)) = (dollars && c == '$').then(|| dollar_text(rest)).flatten() {
             (Kind::Text, (end, false))
         } else if c == '\'' || (c == '"' && double_is_text) {
             (Kind::Text, until(closing(rest, c, backslash)))

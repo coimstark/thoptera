@@ -728,3 +728,15 @@ fn a_list_of_columns_is_written_when_it_is_certain() {
     let there = labels("INSERT INTO orders (id, p|)");
     assert!(there.iter().any(|l| l == "placed_on") && !there.iter().any(|l| l == "id"), "{there:?}");
 }
+
+/// What a server does not know is found by `tests/support/suggestions.rs`, which asks it.
+#[test]
+fn functions_of_another_server_are_left_out() {
+    let on = |mariadb| {
+        let catalog = Catalog { mariadb, ..catalog("shop") };
+        answer(Mysql, catalog, "SELECT regexp_l|").1.items.iter().any(|item| item.label == "REGEXP_LIKE")
+    };
+    assert!(on(false) && !on(true));
+    assert!(!functions_of(Sqlite, false).contains(&"GREATEST") && functions_of(Postgres, false).contains(&"GREATEST"));
+    assert!(!labels_on(Sqlite, "trun|").iter().any(|l| l == "TRUNCATE"));
+}

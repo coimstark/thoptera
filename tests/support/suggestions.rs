@@ -57,6 +57,7 @@ impl Server<'_> {
             Need::Schemas => {
                 let places = list_places(&state, &id, db_type, &database, "").await.expect("the schemas");
                 (self.catalog.known, self.catalog.schemas, self.catalog.home) = (true, places.schemas, places.schema);
+                self.catalog.mariadb = places.mariadb;
             }
             Need::Objects { schema } => {
                 let read = list_completion_names(state, id, db_type, database, schema.clone()).await;
@@ -175,12 +176,12 @@ pub async fn assert_suggestions_run(
             server.accepts("DROP TABLE made_by_template").await;
         }
     }
-    assert_functions_are_known(state, cfg, database).await;
+    assert_functions_are_known(state, cfg, database, server.catalog.mariadb).await;
 }
 
 /// Asks for every suggested function without parameters. Most refuse that, but an unknown one is
 /// refused in the words that a name which nobody uses gets.
-async fn assert_functions_are_known(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str) {
+async fn assert_functions_are_known(state: &Arc<AppState>, cfg: &ConnectionConfig, database: &str, mariadb: bool) {
     let from = if cfg.db_type == DatabaseType::Tibero { " FROM DUAL" } else { "" };
     let ask = async |name: &str| {
         let answer = refusal(state, cfg, database, &format!("SELECT {name}(){from}")).await;
@@ -189,7 +190,7 @@ async fn assert_functions_are_known(state: &Arc<AppState>, cfg: &ConnectionConfi
     let unknown = ask("COIM_NO_SUCH_NAME").await.expect("nobody has this function");
     assert_ne!(ask("COALESCE").await.as_ref(), Some(&unknown), "the answers tell nothing");
     let mut missing = Vec::new();
-    for name in functions_of(cfg.db_type) {
+    for name in functions_of(cfg.db_type, mariadb) {
         if ask(name).await.as_ref() != Some(&unknown) {
             continue;
         }

@@ -55,9 +55,59 @@ fn unknown(db_type: DatabaseType) -> &'static [&'static str] {
     match families(db_type).first() {
         Some(&"oracle") => &["LIMIT", "TEXT", "TIME", "BIGINT", "BIT", "BINARY", "RECURSIVE", "DEALLOCATE"],
         Some(&"sqlserver") => &["LIMIT", "RECURSIVE", "NULLS"],
+        Some(&"sqlite") => &[
+            "EXTRACT",
+            "GREATEST",
+            "LEAST",
+            "TRUNCATE",
+            "REVOKE",
+            "ROLE",
+            "CALL",
+            "PROCEDURE",
+            "FUNCTION",
+            "SCHEMA",
+            "LANGUAGE",
+            "RETURNS",
+            "ENUM",
+            "TYPE",
+            "MAXVALUE",
+            "ROLLUP",
+            "CUBE",
+            "GROUPING",
+            "LEVEL",
+            "VARYING",
+            "FETCH",
+            "ONLY",
+            "PREPARE",
+            "EXECUTE",
+            "DEALLOCATE",
+            "ISOLATION",
+            "SERIALIZABLE",
+            "REPEATABLE",
+            "READ",
+            "COMMITTED",
+            "UNCOMMITTED",
+            "START",
+        ],
         _ => &[],
     }
 }
+
+/// Functions of MySQL 8 that MariaDB does not have. It is connected as MySQL and says what it is.
+pub const NOT_IN_MARIADB: [&str; 12] = [
+    "ANY_VALUE",
+    "BIN_TO_UUID",
+    "FORMAT_BYTES",
+    "FORMAT_PICO_TIME",
+    "GROUPING",
+    "IS_UUID",
+    "JSON_SCHEMA_VALID",
+    "JSON_SCHEMA_VALIDATION_REPORT",
+    "JSON_STORAGE_FREE",
+    "JSON_STORAGE_SIZE",
+    "REGEXP_LIKE",
+    "UUID_TO_BIN",
+];
 
 fn section(title: &str) -> impl Iterator<Item = &'static str> {
     let title = format!("[{title}]");
@@ -80,6 +130,7 @@ impl Words {
             }
         }
         let mut seen: HashSet<&str> = unknown(db_type).iter().copied().collect();
+        functions.retain(|name, _| !seen.contains(name));
         let mut fresh = |word: &&'static str| !functions.contains_key(word) && seen.insert(word);
         let joins = ["LEFT JOIN", "INNER JOIN", "INSERT INTO", "DELETE FROM", "RIGHT JOIN", "FULL JOIN"];
         let mut keywords: Vec<_> = section("keywords frequent").chain(joins).filter(&mut fresh).collect();
@@ -104,8 +155,9 @@ impl Words {
 }
 
 /// The functions that are suggested for a kind of database.
-pub fn functions_of(db_type: DatabaseType) -> Vec<&'static str> {
-    Words::of(db_type).functions.into_keys().collect()
+pub fn functions_of(db_type: DatabaseType, mariadb: bool) -> Vec<&'static str> {
+    let all = Words::of(db_type).functions.into_keys();
+    all.filter(|name| !(mariadb && NOT_IN_MARIADB.contains(name))).collect()
 }
 
 /// Words that cannot name a table or a column without quotes, nor stand for an alias.

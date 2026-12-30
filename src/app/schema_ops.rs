@@ -24,7 +24,9 @@ use dbx_sql::schema_diff::{
 use dbx_sql::sql_dialect::DialectKind;
 use dbx_sql::table_structure_sql::TriggerChange;
 use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
+use tokio_util::sync::CancellationToken;
 
+use super::execute_sql;
 use crate::features::objects::{ObjectDetailItem, object_schema};
 
 /// A statement that changes one database object.
@@ -394,6 +396,8 @@ pub struct Places {
     pub schemas: Vec<String>,
     /// The one that names without a schema belong to.
     pub schema: String,
+    /// The server is MariaDB and not MySQL.
+    pub mariadb: bool,
 }
 
 /// Here a statement reaches the tables of every database of the server, and there are no schemas.
@@ -430,7 +434,15 @@ pub async fn list_places(
         .or_else(|| if by_database { known(database) } else { first_schema(cfg.as_ref(), &schemas) })
         .or(schemas.first())
         .cloned();
-    Ok(Places { schemas, schema: schema.unwrap_or_else(|| wanted.into()) })
+    let mariadb = db_type == DatabaseType::Mysql && {
+        let (state, id, database) = (state.clone(), connection_id.to_string(), database.to_string());
+        let version = execute_sql(state, id, database, None, "SELECT VERSION()".into(), None, CancellationToken::new());
+        // Without an answer it is what it was connected as.
+        let version =
+            version.await.ok().and_then(|version| version.rows.first()?.first()?.as_str().map(str::to_lowercase));
+        version.is_some_and(|version| version.contains("mariadb"))
+    };
+    Ok(Places { schemas, schema: schema.unwrap_or_else(|| wanted.into()), mariadb })
 }
 
 /// Something that a statement can name, for the suggestions.
@@ -618,7 +630,7 @@ pub async fn load_builder_catalog(
     database: String,
     wanted: String,
 ) -> Result<BuilderCatalog, String> {
-    let Places { schemas, schema } = list_places(&state, &connection_id, db_type, &database, &wanted).await?;
+    let Places { schemas, schema, .. } = list_places(&state, &connection_id, db_type, &database, &wanted).await?;
     let place = place_of(db_type, database, schema.clone());
     let (columns, mut problems) =
         get_all_columns(state.clone(), connection_id.clone(), place.0.clone(), place.1.clone()).await?;
