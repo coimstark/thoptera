@@ -2159,14 +2159,10 @@ impl ThopteraWorkspace {
                                     if !ws.objects_tab_active
                                         && let Some(DocumentTab::Query(q)) = ws.tabs.get(ws.active_tab).cloned()
                                     {
-                                        q.update(cx, |st, cx| {
-                                            // At the cursor, and undoable like typed text.
-                                            st.editor.update(cx, |ed, cx| ed.insert(sql, window, cx));
-                                            st.dirty = true;
-                                            cx.notify();
-                                        });
-                                    } else {
-                                        ws.open_new_query_tab(Some(sql), window, cx);
+                                        // At the cursor, and undoable like typed text.
+                                        q.update(cx, |st, cx| st.insert_template(&sql, window, cx));
+                                    } else if let Some(q) = ws.open_new_query_tab(Some(String::new()), window, cx) {
+                                        q.update(cx, |st, cx| st.insert_template(&sql, window, cx));
                                     }
                                 });
                             }
@@ -2191,6 +2187,7 @@ impl ThopteraWorkspace {
                                     move |_, cx| {
                                         let _ = this.update(cx, |ws, cx| {
                                             ws.snippets.retain(|s| *s != snippet);
+                                            ws.share_snippets(cx);
                                             cx.notify();
                                         });
                                     },

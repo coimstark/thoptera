@@ -713,14 +713,20 @@ mod tests {
 
         // 4. SQL Completion Provider
         let public = || "public".to_string();
-        let columns = vec![("id".into(), "INTEGER".into()), ("amount_usd".into(), "DECIMAL".into())];
+        let column =
+            |name: &str, kind: &str| NamedColumn { name: name.into(), kind: kind.into(), ..Default::default() };
+        let columns = vec![column("id", "INTEGER"), column("amount_usd", "DECIMAL")];
         let catalog = Rc::new(RefCell::new(Catalog {
             known: true,
             schemas: vec![public()],
             home: public(),
-            objects: HashMap::from([(public(), vec![("invoices".into(), "TABLE".into())])]),
+            objects: HashMap::from([(
+                public(),
+                vec![NamedObject { name: "invoices".into(), kind: "TABLE".into(), ..Default::default() }],
+            )]),
             columns: HashMap::from([((public(), "invoices".into()), columns)]),
             asked: HashSet::from([Need::Schemas]),
+            ..Default::default()
         }));
         let provider = SqlCompletionProvider::new(DatabaseType::Postgres, catalog, |_, _, _| {});
         let text = "SELECT invoices.am FROM invoices";

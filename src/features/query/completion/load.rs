@@ -1,18 +1,26 @@
 //! Reads what the suggestions need, without holding up the typing.
 
-use gpui_kit::component::input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp};
+use gpui_kit::component::input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline};
 use gpui_kit::{Context, Entity, Focusable as _, InteractiveElement, WeakEntity, Window};
 use tokio_util::sync::CancellationToken;
 
-use super::Need;
-use crate::app::{AppServices, list_completion_columns, list_completion_names, list_places};
+use std::collections::HashMap;
+
+use dbx_core::db::ForeignKeyInfo;
+
+use super::{Fields, Guide, Need};
+use crate::app::{
+    AppServices, NamedColumn, NamedObject, list_completion_columns, list_completion_keys, list_completion_names,
+    list_places,
+};
 use crate::features::query::QueryTabState;
 use crate::tasks::DbRuntime;
 
 enum Found {
     Schemas(Vec<String>, String),
-    Objects(Vec<(String, String)>),
-    Columns(Vec<(String, String)>),
+    Objects(Vec<NamedObject>),
+    Columns(Vec<NamedColumn>, Vec<ForeignKeyInfo>),
+    Keys(HashMap<String, Vec<ForeignKeyInfo>>),
 }
 
 /// Reads `needs` and shows the open list again with what they bring.
@@ -41,6 +49,10 @@ impl QueryTabState {
         let (epoch, wanted, db_type, database) =
             (self.completion_epoch, need.clone(), self.db_type, self.database.clone());
         let schema = self.schema.clone();
+        let tables = match &need {
+            Need::Keys { schema } => self.completion_catalog.borrow().objects.get(schema).map_or(0, Vec::len),
+            _ => 0,
+        };
         let reading = cx.global::<DbRuntime>().run(CancellationToken::new(), move |_| async move {
             Ok::<_, String>(match need {
                 Need::Schemas => {
@@ -51,7 +63,12 @@ impl QueryTabState {
                     Found::Objects(list_completion_names(state, connection, db_type, database, schema).await?)
                 }
                 Need::Columns { schema, table } => {
-                    Found::Columns(list_completion_columns(state, connection, db_type, database, schema, table).await?)
+                    let read = list_completion_columns(state, connection, db_type, database, schema, table);
+                    let (columns, keys) = read.await?;
+                    Found::Columns(columns, keys)
+                }
+                Need::Keys { schema } => {
+                    Found::Keys(list_completion_keys(state, connection, db_type, database, schema, tables).await?)
                 }
             })
         });
@@ -83,14 +100,23 @@ impl QueryTabState {
             (Need::Objects { schema }, Ok(Found::Objects(objects))) => {
                 self.completion_catalog.borrow_mut().objects.insert(schema, objects);
             }
-            (Need::Columns { schema, table }, Ok(Found::Columns(columns))) => {
-                self.completion_catalog.borrow_mut().columns.insert((schema, table), columns);
+            (Need::Columns { schema, table }, Ok(Found::Columns(columns, keys))) => {
+                let mut catalog = self.completion_catalog.borrow_mut();
+                catalog.keys.insert((schema.clone(), table.clone()), keys);
+                catalog.columns.insert((schema, table), columns);
+            }
+            (Need::Keys { schema }, Ok(Found::Keys(keys))) => {
+                let mut catalog = self.completion_catalog.borrow_mut();
+                for (table, keys) in keys {
+                    catalog.keys.insert((schema.clone(), table), keys);
+                }
             }
             (need, Err(error)) => {
                 let what = match need {
                     Need::Schemas => "the schemas".to_string(),
                     Need::Objects { schema } => format!("the names in {schema}"),
                     Need::Columns { table, .. } => format!("the columns of {table}"),
+                    Need::Keys { schema } => format!("the foreign keys in {schema}"),
                 };
                 self.log_warning(format!("Suggestions lack {what}: {error}"), cx);
             }
@@ -123,12 +149,102 @@ impl QueryTabState {
     }
 }
 
+impl QueryTabState {
+    /// Follows the text and the cursor: the fields of a template, and what the guide says.
+    pub(in crate::features::query) fn follow_editor(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let (text, cursor) = (editor.text().clone(), editor.cursor());
+        let selected = editor.selected_range();
+        let now = (text.len(), cursor);
+        let before = std::mem::replace(&mut self.seen, now);
+        let change = now.0 as isize - before.0 as isize;
+        let mut select = None;
+        if change != 0 {
+            let offers = self.completion.offers.borrow();
+            let accepted = offers.iter().find(|offer| {
+                let start = cursor.checked_sub(offer.text.len());
+                change == offer.text.len() as isize - offer.replaces as isize
+                    && start
+                        .is_some_and(|start| text.is_char_boundary(start) && text.slice(start..cursor) == *offer.text)
+            });
+            if let Some(offer) = accepted {
+                let fields = Fields::new(offer.fields.clone(), cursor - offer.text.len());
+                select = Some(fields.current());
+                self.fields = Some(fields);
+            }
+        }
+        if select.is_some() {
+            self.completion.offers.borrow_mut().clear();
+        } else if self.fields.as_mut().is_some_and(|fields| !fields.follow(change, selected.end)) {
+            self.fields = None;
+        }
+        self.guide_after_fields(cx);
+        if let Some(range) = select {
+            self.select_field(range, cx);
+        }
+    }
+
+    fn guide_after_fields(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let guide = match &self.fields {
+            Some(fields) if !fields.is_done() => {
+                let (at, of) = fields.progress();
+                Guide::Field(at, of)
+            }
+            _ => self.completion.guide(editor.text(), editor.cursor()),
+        };
+        if guide != self.guide {
+            self.guide = guide;
+            cx.notify();
+        }
+    }
+
+    fn select_field(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| editor.set_selected_range(range, cx));
+    }
+
+    /// Goes to the next field of the template, or the one before. `false` if there is none.
+    fn step_field(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(fields) = &mut self.fields else { return false };
+        let Some(range) = fields.step(forward) else { return true };
+        if fields.is_done() {
+            self.fields = None;
+        }
+        self.guide_after_fields(cx);
+        self.select_field(range, cx);
+        cx.notify();
+        true
+    }
+
+    /// Writes a template at the cursor and goes to its first field.
+    pub fn insert_template(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, ranges) = super::parse_template(body);
+        self.editor.update(cx, |editor, cx| {
+            editor.replace(text.clone(), window, cx);
+            editor.focus(window, cx);
+        });
+        self.dirty = true;
+        let editor = self.editor.read(cx);
+        self.seen = (editor.text().len(), editor.cursor());
+        let start = editor.cursor() - text.len();
+        self.fields = (!ranges.is_empty()).then(|| Fields::new(ranges, start));
+        self.guide_after_fields(cx);
+        if let Some(range) = self.fields.as_ref().map(Fields::current) {
+            self.select_field(range, cx);
+        }
+        cx.notify();
+    }
+}
+
 /// What the keys mean while the list is open, beyond what the editor does with them.
 pub fn with_keys<E: InteractiveElement>(element: E, query: &Entity<QueryTabState>) -> E {
     fn touch(query: &Entity<QueryTabState>, cx: &gpui_kit::App) {
-        query.read(cx).completion.waiting.take();
+        let completion = &query.read(cx).completion;
+        completion.waiting.take();
+        completion.unasked.set(false);
     }
     let (tab, up, down, escape, delete) = (query.clone(), query.clone(), query.clone(), query.clone(), query.clone());
+    let (back, line) = (query.clone(), query.clone());
     element
         .capture_action(move |_: &IndentInline, window, cx| {
             let editor = tab.read(cx).editor.clone();
@@ -136,11 +252,32 @@ pub fn with_keys<E: InteractiveElement>(element: E, query: &Entity<QueryTabState
                 let enter = Enter { secondary: false, shift: false };
                 editor.update(cx, |editor, cx| editor.route_overlay_action(Box::new(enter), window, cx));
                 cx.stop_propagation();
+            } else if tab.update(cx, |tab, cx| tab.step_field(true, cx)) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_action(move |_: &OutdentInline, _, cx| {
+            if back.update(cx, |tab, cx| tab.step_field(false, cx)) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_action(move |enter: &Enter, _, cx| {
+            // A list that nobody asked for does not take a new line away from the user.
+            let tab = line.read(cx);
+            if !enter.secondary && tab.completion.unasked.take() {
+                tab.editor.clone().update(cx, |editor, cx| editor.dismiss_completion_overlay(cx));
             }
         })
         .capture_action(move |_: &MoveUp, _, cx| touch(&up, cx))
         .capture_action(move |_: &MoveDown, _, cx| touch(&down, cx))
-        .capture_action(move |_: &Escape, _, cx| touch(&escape, cx))
+        .capture_action(move |_: &Escape, _, cx| {
+            touch(&escape, cx);
+            escape.update(cx, |tab, cx| {
+                if !tab.editor.read(cx).completion_menu_state().open && tab.fields.take().is_some() {
+                    tab.guide_after_fields(cx);
+                }
+            });
+        })
         .capture_action(move |_: &Backspace, _, cx| {
             let tab = delete.read(cx);
             tab.completion.deleting.set(tab.editor.read(cx).completion_menu_state().open);

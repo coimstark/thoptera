@@ -27,6 +27,16 @@ pub const SCENARIOS: &[Scenario] = &[
     sql("completion::nothing_disturbs_text_comments_and_pasting", nothing_disturbs_text_comments_and_pasting),
     sql("completion::a_shortcut_opens_the_list", a_shortcut_opens_the_list),
     sql("completion::a_statement_is_written_and_run", a_statement_is_written_and_run),
+    sql("completion::a_first_query_is_written_with_the_guide", a_first_query_is_written_with_the_guide),
+    sql("completion::unknown_names_are_found_and_explained", unknown_names_are_found_and_explained),
+    sql("completion::a_join_follows_the_foreign_key", a_join_follows_the_foreign_key),
+    sql("completion::groups_are_counted_with_the_parameters_shown", groups_are_counted),
+    sql("completion::a_slip_is_corrected_only_when_asked", a_slip_is_corrected_only_when_asked),
+    sql("completion::a_template_is_filled_in_field_by_field", a_template_is_filled_in),
+    sql("completion::a_table_brings_its_own_statements", a_table_brings_its_own_statements),
+    sql("completion::a_wrong_statement_is_corrected_and_run", a_wrong_statement_is_corrected_and_run),
+    sql("completion::whoever_types_everything_is_not_disturbed", whoever_types_everything_is_not_disturbed),
+    sql("completion::a_long_script_does_not_slow_the_keys", a_long_script_does_not_slow_the_keys),
     sql("completion::any_accepted_word_replaces_only_itself", any_accepted_word_replaces_only_itself),
 ];
 
@@ -216,13 +226,267 @@ fn nothing_disturbs_text_comments_and_pasting(folder: &Path) {
 
 fn a_shortcut_opens_the_list(folder: &Path) {
     let mut app = Shop::new(folder).query();
-    app.type_text("select * from ");
-    expect("a space opens nothing", app.suggestions(), Vec::<String>::new());
+    app.type_text("select ");
+    expect("a space before a value opens nothing", app.suggestions(), Vec::<String>::new());
     app.press("ctrl-space");
-    app.wait_for_suggestion("customers");
+    app.until("a list", |app| app.chosen_suggestion());
     app.press("enter");
     let sql = app.sql();
-    assert!(sql.starts_with("select * from ") && sql.len() > "select * from ".len(), "{sql}");
+    assert!(sql.starts_with("select ") && sql.len() > "select ".len(), "a list that was asked for takes Enter: {sql}");
+
+    // Where only a name can follow, the list comes by itself, and Enter is still a new line.
+    app.replace_text("select * from ");
+    app.wait_for_suggestion("customers");
+    app.press("enter");
+    expect("a new line", app.sql(), "select * from \n");
+    expect("the list", app.suggestions(), Vec::<String>::new());
+    app.type_text("cust");
+    app.wait_for_suggestion("customers");
+    app.press("enter");
+    expect("a typed word is completed", app.sql(), "select * from \ncustomers");
+    app.replace_text("select * from ");
+    app.wait_for_suggestion("customers");
+    app.press("down");
+    app.press("up");
+    app.press("enter");
+    let sql = app.sql();
+    assert!(sql.starts_with("select * from ") && !sql.ends_with('\n'), "a chosen name is accepted: {sql}");
+}
+
+/// Somebody who has never written SQL: every step is on the screen before it is needed.
+fn a_first_query_is_written_with_the_guide(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    app.wait_for_part("Write SELECT to read rows");
+    app.type_text("sel");
+    app.wait_for_suggestion("SELECT");
+    app.press("tab");
+    app.type_text(" * ");
+    app.wait_for_part("Next: FROM");
+    app.type_text("fr");
+    app.press("tab");
+    app.type_text(" ");
+    app.wait_for_part("Next: the name of a table or view");
+    app.wait_for_suggestion("customers");
+    app.wait_for_suggestion("products");
+    choose(&mut app, "products");
+    app.type_text(" ");
+    app.wait_for_part("Next: WHERE");
+    expect("the statement", app.sql(), "SELECT * FROM products ");
+    app.press("main-enter");
+    app.wait_for_part("Result (");
+}
+
+/// Goes down the list to `label` and accepts it.
+#[track_caller]
+fn choose(app: &mut crate::screen::Screen, label: &str) {
+    app.wait_for_suggestion(label);
+    for _ in 0..60 {
+        if app.chosen_suggestion().as_deref() == Some(label) {
+            app.press("enter");
+            app.settle();
+            return;
+        }
+        app.press("down");
+    }
+    fail("choosing with the arrow keys", label, &format!("{:?}", app.suggestions()));
+}
+
+fn unknown_names_are_found_and_explained(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    app.type_text("select * from orders where ");
+    app.wait_for_suggestion("status");
+    let names = app.suggestions();
+    for column in ["id", "customer_id", "ordered", "status"] {
+        assert!(names.iter().any(|name| name == column), "{column} among {names:?}");
+    }
+    while app.chosen_suggestion().as_deref() != Some("customer_id") {
+        app.press("down");
+    }
+    app.press("enter");
+    app.type_text(" = 1 and sta");
+    app.wait_for_suggestion("status");
+    app.press("tab");
+    expect("two columns", app.sql(), "select * from orders where customer_id = 1 and status");
+}
+
+fn a_join_follows_the_foreign_key(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.query();
+    app.type_text("select c.name, o.status from customers c join ");
+    // The database knows it from the other table's side.
+    app.wait_for_suggestion("orders ON orders.customer_id = c.id");
+    app.type_text("ord");
+    app.wait_for_suggestion("orders");
+    expect("the table with a key comes first", app.chosen_suggestion().as_deref(), Some("orders"));
+    app.press("enter");
+    app.type_text(" o on ");
+    app.wait_for_suggestion("o.customer_id = c.id");
+    expect("the key comes first", app.chosen_suggestion().as_deref(), Some("o.customer_id = c.id"));
+    app.press("tab");
+    let sql = "select c.name, o.status from customers c join orders o on o.customer_id = c.id";
+    expect("the statement", app.sql(), sql);
+    app.press("main-enter");
+    let rows = shop.ask("select count(*) from orders");
+    app.wait_for_part(&format!("Result ({rows})"));
+}
+
+fn groups_are_counted(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    app.type_text("select category, round(avg(price), ");
+    app.wait_for_part("Rounds a number");
+    app.wait_for_part("decimals");
+    app.type_text("2) as average from products group ");
+    app.type_text("by ");
+    app.wait_for_suggestion("category");
+    app.type_text("cat");
+    app.press("tab");
+    app.type_text(" order by ave");
+    app.wait_for_suggestion("average");
+    app.press("tab");
+    let sql = "select category, round(avg(price), 2) as average from products group by category order by average";
+    expect("the statement", app.sql(), sql);
+    app.press("main-enter");
+    app.wait_for_part("Result (");
+}
+
+fn a_slip_is_corrected_only_when_asked(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    app.type_text("selcet");
+    app.wait_for_suggestion("SELECT");
+    app.press("enter");
+    expect("Enter corrects nothing", app.sql(), "selcet\n");
+    app.replace_text("selcet");
+    app.wait_for_suggestion("SELECT");
+    app.press("tab");
+    app.type_text(" * from prodcuts");
+    app.wait_for_suggestion("products");
+    app.press("tab");
+    expect("Tab does", app.sql(), "SELECT * from products");
+}
+
+fn a_template_is_filled_in(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.query();
+    app.type_text("upd");
+    choose(&mut app, "UPDATE some rows");
+    expect("the template", app.sql(), "UPDATE table\nSET column = value\nWHERE condition;");
+    app.wait_for_part("Field 1 of 4");
+    app.press("main-z");
+    expect("one step back", app.sql(), "upd");
+    app.press("escape");
+    app.replace_text("upd");
+    choose(&mut app, "UPDATE some rows");
+    // The names of the database are there in a field, too.
+    app.type_text("prod");
+    app.wait_for_suggestion("products");
+    app.press("tab");
+    expect("a table", app.sql(), "UPDATE products\nSET column = value\nWHERE condition;");
+    app.press("tab");
+    app.wait_for_part("Field 2 of 4");
+    app.type_text("price");
+    app.press("tab");
+    app.type_text("300");
+    app.press("tab");
+    app.type_text("id = 2");
+    app.press("shift-tab");
+    app.wait_for_part("Field 3 of 4");
+    app.type_text("290");
+    app.press("tab");
+    app.press("tab");
+    expect("filled in", app.sql(), "UPDATE products\nSET price = 290\nWHERE id = 2;");
+    app.type_text(" -- done");
+    assert!(app.sql().ends_with("id = 2; -- done"), "Tab ends behind the template");
+    app.press("tab");
+    assert!(app.sql().trim_end().ends_with("-- done"), "and indents again");
+    app.press("up"); // What runs is the statement at the cursor.
+    app.press("main-enter");
+    shop.wait_for("select price from products where id in (1, 2) order by id", "289;290");
+}
+
+fn a_table_brings_its_own_statements(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = shop.query();
+    app.type_text("custo");
+    app.wait_for_suggestion("customers: delete a row");
+    choose(&mut app, "customers: insert a row");
+    expect("its columns", app.sql(), "INSERT INTO customers (name, city, joined)\nVALUES (name, city, joined);");
+    for value in ["'Fern House'", "'Oslo'", "'2026-01-02'"] {
+        app.type_text(value);
+        app.press("tab");
+    }
+    let values = "VALUES ('Fern House', 'Oslo', '2026-01-02');";
+    expect("filled in", app.sql().lines().last(), Some(values));
+    app.press("main-enter");
+    shop.wait_for("select name, city from customers where id = 9", "Fern House,Oslo");
+}
+
+fn a_wrong_statement_is_corrected_and_run(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    app.type_text("select nme from products where price > 200");
+    app.press("main-enter");
+    app.wait_for_part("nme");
+    app.wait_for_part("no such column");
+    app.press("main-a");
+    app.type_text("select na");
+    app.press("escape");
+    app.replace_text("select  from products where price > 200");
+    for _ in " from products where price > 200".chars() {
+        app.press("left");
+    }
+    app.type_text("na");
+    app.wait_for_suggestion("name");
+    app.press("tab");
+    expect("corrected", app.sql(), "select name from products where price > 200");
+    app.press("main-enter");
+    app.wait_for_part("Result (");
+    app.wait_for_at("Two-person tent", |at| at.y > px(600.));
+}
+
+/// Fast, over several lines, with short aliases, and with keys that a list could take away.
+fn whoever_types_everything_is_not_disturbed(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    let text = "select b.id, s.total from \norders b join \n(select order_id, sum(quantity) as total from order_items i \n\
+                group by order_id) s on \ns.order_id = b.id\nwhere \nb.id > 3 and exists (select 1 from customers c where \
+                c.id = b.customer_id)\norder by \nb.id;";
+    for fast in [true, false] {
+        app.replace_text("");
+        if fast {
+            app.type_fast(text)
+        } else {
+            app.type_text(text)
+        }
+        // The editor indents a new line like the one before, which begins at the margin here.
+        expect("every key in its place", app.sql(), text);
+        app.press("escape");
+    }
+    app.press("main-enter");
+    app.wait_for_part("Result (");
+    // Dismissed is dismissed, until something else is typed.
+    app.replace_text("select * from ");
+    app.wait_for_suggestion("orders");
+    app.press("escape");
+    app.settle();
+    expect("closed", app.suggestions(), Vec::<String>::new());
+    app.press("tab");
+    expect("Tab indents", app.sql().trim_end(), "select * from");
+}
+
+fn a_long_script_does_not_slow_the_keys(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    let script: String = (0..6000).map(|n| format!("select name, price from products where id = {n};\n")).collect();
+    app.put_on_clipboard(&script);
+    app.press("main-v");
+    let start = std::time::Instant::now();
+    let keys = "select * from products p where p.pr";
+    app.type_text(keys);
+    let each = start.elapsed() / keys.len() as u32;
+    crate::screen::measure("a key in a long script, ms", each.as_secs_f64() * 1000.);
+    app.wait_for_suggestion("price");
+    app.press("enter");
+    assert!(app.sql().ends_with("where p.price"));
+    // About 30 ms when nothing else runs, unoptimized and drawn. The limit leaves room for a busy
+    // computer, and is far below what a list or a guide that reads the whole text again would take.
+    assert!(each.as_millis() < 250, "{each:?} for each key in a text of {} KB", script.len() / 1024);
 }
 
 fn a_statement_is_written_and_run(folder: &Path) {
@@ -269,6 +533,10 @@ fn any_accepted_word_replaces_only_itself(folder: &Path) {
         let text = app.sql();
         let plain = text.strip_prefix(before).and_then(|rest| rest.strip_suffix(after));
         let plain = plain.unwrap_or_else(|| fail("the text around", &format!("{before}{label}{after}"), &text));
+        // A template is longer than its label. Everything around it is still there.
+        if label.contains(' ') && plain.contains('\n') {
+            continue;
+        }
         // A table can need quotes, and a keyword of several words can use one that is there.
         expect("the word", plain.trim_end_matches("()").trim_matches('"'), label.as_str());
         accepted += 1;

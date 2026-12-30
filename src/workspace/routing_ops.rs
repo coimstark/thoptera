@@ -29,6 +29,7 @@ use crate::features::backup::{BackupCallbacks, BackupWorkbenchState, render_back
 use crate::features::explorer::{DraggedTables, DropPlace, ExplorerFamily};
 use crate::features::monitoring::{MonitoringCallbacks, MonitoringState, render_monitoring_view};
 use crate::features::objects::ObjectDetailItem;
+use crate::features::query::completion::OwnSnippets;
 use crate::features::transfer::{TransferCallbacks, TransferWorkbenchState, render_transfer_view};
 use crate::persistence::Snippet;
 use crate::platform::background_backup;
@@ -62,11 +63,17 @@ impl ThopteraWorkspace {
                     return Err(format!("There is already a snippet named {name}."));
                 }
                 ws.snippets.push(Snippet { name, sql });
+                ws.share_snippets(cx);
                 cx.notify();
                 Ok(())
             })
             .unwrap_or_else(|_| Err("The workspace was closed.".into()))
         });
+    }
+
+    /// The suggestions of every editor offer the snippets, too.
+    pub(super) fn share_snippets(&self, cx: &mut Context<Self>) {
+        cx.set_global(OwnSnippets(std::rc::Rc::new(self.snippets.clone())));
     }
 
     /// Asks for a name and copies a table inside its schema.

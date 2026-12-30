@@ -4,13 +4,29 @@ use super::*;
 
 /// Two schemas with a few tables. Everything was read before.
 fn catalog(home: &str) -> Catalog {
-    let pairs = |names: &[(&str, &str)]| names.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    let objects = |names: &[(&str, &str)]| {
+        let object = |(name, kind): &(&str, &str)| NamedObject {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            comment: String::new(),
+        };
+        names.iter().map(object).collect::<Vec<_>>()
+    };
+    let columns = |names: &[(&str, &str)]| {
+        let column = |(name, kind): &(&str, &str)| NamedColumn {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            primary: *name == "id",
+            ..NamedColumn::default()
+        };
+        names.iter().map(column).collect::<Vec<_>>()
+    };
     let mut catalog = Catalog { known: true, home: home.into(), ..Catalog::default() };
     catalog.schemas = vec![home.into(), "stock".into()];
     catalog.objects = HashMap::from([
         (
             home.into(),
-            pairs(&[
+            objects(&[
                 ("orders", "BASE TABLE"),
                 ("products", "BASE TABLE"),
                 ("Big Sale", "BASE TABLE"),
@@ -18,13 +34,13 @@ fn catalog(home: &str) -> Catalog {
                 ("order_price", "FUNCTION"),
             ]),
         ),
-        ("stock".into(), pairs(&[("shelves", "BASE TABLE")])),
+        ("stock".into(), objects(&[("shelves", "BASE TABLE")])),
     ]);
     let key = |schema: &str, table: &str| (schema.to_string(), table.to_string());
     catalog.columns = HashMap::from([
-        (key(home, "orders"), pairs(&[("id", "int"), ("product_id", "int"), ("placed_on", "date")])),
-        (key(home, "products"), pairs(&[("id", "int"), ("price", "numeric"), ("Größe", "text")])),
-        (key("stock", "shelves"), pairs(&[("height", "int")])),
+        (key(home, "orders"), columns(&[("id", "int"), ("product_id", "int"), ("placed_on", "date")])),
+        (key(home, "products"), columns(&[("id", "int"), ("price", "numeric"), ("Größe", "text")])),
+        (key("stock", "shelves"), columns(&[("height", "int")])),
     ]);
     let known = |schema: &str| Need::Objects { schema: schema.into() };
     catalog.asked = HashSet::from([Need::Schemas, known(home), known("stock")]);
@@ -279,4 +295,231 @@ fn any_text_is_survived() {
             assert!(start <= cursor && cursor <= end && end <= text.len(), "{marked}: {start}..{end}");
         }
     }
+}
+
+fn key(name: &str, column: &str, table: &str, ref_column: &str) -> ForeignKeyInfo {
+    let (on_update, on_delete, ref_schema) = Default::default();
+    let (name, column) = (name.into(), column.into());
+    ForeignKeyInfo {
+        name,
+        column,
+        ref_schema,
+        ref_table: table.into(),
+        ref_column: ref_column.into(),
+        on_update,
+        on_delete,
+    }
+}
+
+/// The shop, whose orders refer to its products.
+fn linked() -> Catalog {
+    let mut catalog = catalog("shop");
+    let orders = ("shop".to_string(), "orders".to_string());
+    catalog.keys = HashMap::from([(orders, vec![key("orders_product", "product_id", "products", "id")])]);
+    catalog.asked.insert(Need::Keys { schema: "shop".into() });
+    catalog
+}
+
+fn first_of(db_type: DatabaseType, catalog: Catalog, marked: &str) -> (String, String) {
+    let item =
+        answer(db_type, catalog, marked).1.items.into_iter().next().unwrap_or_else(|| panic!("{marked}: nothing"));
+    (item.label, item.detail.unwrap_or_default())
+}
+
+#[test]
+fn a_foreign_key_gives_the_condition_of_a_join() {
+    let known = |label: &str| (label.to_string(), "foreign key".to_string());
+    // In both directions, with the names that the statement uses.
+    for (marked, condition) in [
+        ("SELECT * FROM orders JOIN products ON |", "products.id = orders.product_id"),
+        ("SELECT * FROM products p JOIN orders o ON |", "o.product_id = p.id"),
+        ("SELECT * FROM products p JOIN orders o ON prod|", "o.product_id = p.id"),
+        ("SELECT * FROM orders o LEFT JOIN |", "products ON products.id = o.product_id"),
+        ("SELECT * FROM products p JOIN |", "orders ON orders.product_id = p.id"),
+    ] {
+        assert_eq!(first_of(Mysql, linked(), marked), known(condition), "{marked}");
+    }
+    // Who types the name gets the table alone first.
+    assert_eq!(first_of(Mysql, linked(), "SELECT * FROM orders o JOIN pr|").0, "products");
+    let columns = answer(Mysql, linked(), "SELECT o.product_id| FROM orders o").1;
+    assert!(columns.items.is_empty());
+    let (_, detail) = first_of(Mysql, linked(), "SELECT o.product| FROM orders o");
+    assert_eq!(detail, "FK int");
+}
+
+#[test]
+fn a_key_of_two_columns_is_one_condition() {
+    let mut catalog = linked();
+    let orders = ("shop".to_string(), "orders".to_string());
+    let keys = vec![key("both", "product_id", "products", "id"), key("both", "placed_on", "products", "price")];
+    catalog.keys.insert(orders, keys);
+    let (label, _) = first_of(Mysql, catalog, "SELECT * FROM orders o JOIN products p ON |");
+    assert_eq!(label, "p.id = o.product_id AND p.price = o.placed_on");
+}
+
+#[test]
+fn a_guess_is_called_a_guess() {
+    let marked = "SELECT * FROM orders o JOIN products p ON |";
+    let guess = ("p.id = o.product_id".to_string(), "guess by name".to_string());
+    assert_eq!(first_of(Mysql, catalog("shop"), marked), guess);
+    // Nothing is made up where not even the names fit.
+    let labels = labels("SELECT * FROM shop.orders o JOIN stock.shelves s ON |");
+    assert!(!labels.iter().any(|label| label.contains(" = ")), "{labels:?}");
+}
+
+#[test]
+fn a_space_before_a_name_opens_the_list_and_enter_stays_a_new_line() {
+    for marked in [
+        "SELECT * FROM |",
+        "SELECT * FROM orders o JOIN |",
+        "UPDATE |",
+        "INSERT INTO |",
+        "SELECT * FROM orders WHERE |",
+        "SELECT * FROM orders ORDER BY |",
+        "UPDATE products SET |",
+    ] {
+        let answer = answer(Mysql, linked(), marked).1;
+        assert!(answer.unasked && !answer.items.is_empty(), "{marked}");
+        let kinds = [Some(CompletionItemKind::KEYWORD), Some(CompletionItemKind::FUNCTION)];
+        assert!(!answer.items.iter().any(|item| kinds.contains(&item.kind)), "{marked}: only names");
+    }
+    // Between words, after a value and at the start nobody waits for a name.
+    for marked in ["SELECT * FROM |orders", "SELECT |", "SELECT * |", "SELECT * FROM orders |", "SELECT 1; |", "|"] {
+        assert!(labels(marked).is_empty(), "{marked}: {:?}", labels(marked));
+    }
+    assert!(!answer(Mysql, linked(), "SELECT * FROM or|").1.unasked, "a typed word is completed with Enter");
+}
+
+#[test]
+fn one_slip_is_forgiven() {
+    for (marked, label) in [
+        ("SELCET|", "SELECT"),
+        ("SELECT * FORM|", "FROM"),
+        ("SELECT * FROM prodcuts|", "products"),
+        ("SELECT * FROM prduct|", "products"),
+        ("SELECT * FROM ordwrs|", "orders"),
+        ("SELECT * FROM orders WHERE plaaced|", "placed_on"),
+    ] {
+        let answer = answer(Mysql, catalog("shop"), marked).1;
+        assert!(answer.items.iter().any(|item| item.label == label), "{marked}: {label}");
+        // It may have been right: Enter does not correct it unasked, except where letters in order fit.
+        assert!(answer.unasked || marked.contains("prduct"), "{marked}");
+    }
+    assert!(labels("SELECT * FROM customers|").is_empty(), "another word is no slip");
+}
+
+#[test]
+fn templates_are_made_for_the_language_and_the_table() {
+    let has = |db_type, marked: &str, label: &str| labels_on(db_type, marked).iter().any(|l| l == label);
+    assert!(has(Mysql, "del|", "DELETE some rows"));
+    assert_eq!(labels("sel|")[0], "SELECT", "the keyword stays first");
+    assert!(accept("sel|", "SELECT a page of rows").ends_with("ORDER BY column\nLIMIT 100 OFFSET 0;"));
+    assert!(accept_on(Tibero, "sel|", "SELECT a page of rows").contains("ROWNUM <= 100"));
+    assert!(accept_on(SqlServer, "sel|", "SELECT a page of rows").contains("OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY"));
+    assert!(accept_on(Tibero, "cre|", "CREATE TABLE with a key").contains("VARCHAR2(100)"));
+    assert!(!has(Hive, "cre|", "CREATE TABLE with a key"), "no template where it was not checked");
+    // From the real columns and the real key.
+    assert_eq!(accept("prod|", "products: select rows"), "SELECT id, price, `Größe`\nFROM products\nWHERE condition;");
+    assert_eq!(accept("prod|", "products: delete a row"), "DELETE FROM products\nWHERE id = id;");
+    assert_eq!(accept("prod|", "products: update a row"), "UPDATE products\nSET price = value\nWHERE id = id;");
+    assert!(!has(Mysql, "order_t|", "order_totals: insert a row"), "a view is only read");
+    assert!(!has(Mysql, "SELECT * FROM prod|", "products: select rows"), "only where a statement starts");
+}
+
+#[test]
+fn no_template_changes_every_row() {
+    for db_type in [Postgres, Mysql, Sqlite, SqlServer, Tibero, DuckDb] {
+        let mut all = templates::general(db_type);
+        let columns = &catalog("shop").columns[&("shop".to_string(), "products".to_string())];
+        all.extend(templates::of_table(db_type, "products", true, columns));
+        for template in all {
+            let (text, fields) = parse_template(&template.body);
+            assert!(!text.contains("${") && fields.len() > 1, "{}: {text}", template.label);
+            let changes = text.starts_with("UPDATE") || text.starts_with("DELETE");
+            assert!(!changes || text.contains("WHERE"), "{}: {text}", template.label);
+        }
+        // Without a key nothing names one row.
+        let keyless: Vec<_> = columns.iter().map(|c| NamedColumn { primary: false, ..c.clone() }).collect();
+        let labels: Vec<_> = templates::of_table(db_type, "t", true, &keyless).into_iter().map(|t| t.label).collect();
+        assert_eq!(labels, ["t: select rows", "t: insert a row"]);
+    }
+}
+
+#[test]
+fn fields_follow_what_is_written_in_them() {
+    let (text, ranges) = parse_template("UPDATE ${table} SET ${a} = ${b};");
+    assert_eq!(text, "UPDATE table SET a = b;");
+    let mut fields = Fields::new(ranges, 10);
+    assert_eq!((fields.current(), fields.progress()), (17..22, (1, 3)));
+    assert!(fields.follow(-2, 20), "`cat` instead of `table`");
+    assert_eq!(fields.step(true), Some(25..26));
+    assert!(!fields.follow(1, 3), "written elsewhere");
+    assert_eq!(fields.step(false), Some(17..20));
+    assert_eq!(fields.step(false), None);
+    fields.step(true);
+    fields.step(true);
+    assert!(fields.step(true) == Some(31..31) && fields.is_done(), "behind the end of the template");
+    assert_eq!(parse_template("SELECT '${'"), ("SELECT '${'".into(), Vec::new()), "not a field");
+}
+
+#[test]
+fn names_of_select_can_be_used_where_the_database_allows_it() {
+    let has = |db_type, marked| labels_on(db_type, marked).iter().any(|l| l == "total");
+    assert!(has(Tibero, "SELECT count(*) AS total FROM orders ORDER BY to|"));
+    assert!(has(Mysql, "SELECT count(*) AS total FROM orders GROUP BY to|"));
+    assert!(!has(Tibero, "SELECT count(*) AS total FROM orders GROUP BY to|"));
+    assert!(!has(Mysql, "SELECT count(*) AS total FROM orders WHERE to|"));
+}
+
+#[test]
+fn what_is_suggested_is_explained() {
+    let about = |db_type, catalog: Catalog, marked: &str, label: &str| {
+        let items = answer(db_type, catalog, marked).1.items;
+        let item = items.into_iter().find(|item| item.label == label).expect(label);
+        match item.documentation {
+            Some(Documentation::MarkupContent(text)) => text.value,
+            other => panic!("{label}: {other:?}"),
+        }
+    };
+    assert!(about(Mysql, linked(), "SELECT * FROM a le|", "LEFT JOIN").contains("Keeps every row of the first table"));
+    let count = about(Mysql, linked(), "SELECT cou|", "COUNT");
+    assert!(count.starts_with("**COUNT\\(expression\\)** Counts rows"), "{count}");
+    let column = about(Mysql, linked(), "SELECT product| FROM orders", "product_id");
+    assert!(column.contains("Foreign key to products.id"), "{column}");
+    // Whatever a comment holds, it stays text.
+    let mut catalog = linked();
+    catalog.objects.get_mut("shop").expect("objects")[0].comment = "![x](http://a.b/c) *now*".into();
+    let table = about(Mysql, catalog, "SELECT * FROM ord|", "orders");
+    assert!(table.contains(r"\!\[x\]\(http:\//a\.b/c\) \*now\*") || table.contains(r"\!\[x\]\("), "{table}");
+}
+
+#[test]
+fn the_guide_tells_what_comes_next() {
+    let guide = |db_type, marked: &str| {
+        let cursor = marked.find('|').expect("a cursor");
+        let provider = SqlCompletionProvider::new(db_type, Rc::default(), |_, _, _| {});
+        provider.guide(&Rope::from(marked.replacen('|', "", 1).as_str()), cursor)
+    };
+    let next = |marked| match guide(Mysql, marked) {
+        Guide::Next(text) => text,
+        other => panic!("{marked}: {other:?}"),
+    };
+    assert_eq!(guide(Mysql, "  |"), Guide::Empty);
+    assert!(next("SELECT * FROM orders |").starts_with("WHERE"));
+    assert!(next("SELECT * FROM orders JOIN products |").starts_with("ON"));
+    assert!(next("SELECT * FROM orders WHERE id |").contains("LIKE"));
+    assert!(next("SELECT * FROM orders WHERE id = 1 |").starts_with("AND"));
+    assert!(next("UPDATE products |").starts_with("SET"));
+    assert_eq!(next("DELETE FROM products |"), "WHERE");
+    assert!(next("SELECT * FROM orders ORDER BY id |").starts_with("ASC"));
+    let Guide::Next(tibero) = guide(Tibero, "SELECT * FROM orders |") else { panic!("nothing") };
+    assert!(!tibero.contains("LIMIT"), "a word that Tibero does not know");
+    let call = |marked| match guide(Mysql, marked) {
+        Guide::Call { name, current, .. } => (name, current),
+        other => panic!("{marked}: {other:?}"),
+    };
+    assert_eq!(call("SELECT round(price, |"), ("ROUND".into(), 1));
+    assert_eq!(call("SELECT round((price + |"), ("ROUND".into(), 0));
+    assert_eq!(call("SELECT concat(a, 'x, y', b, |"), ("CONCAT".into(), 1), "the last one repeats");
+    assert!(matches!(guide(Mysql, "SELECT round(price, 1) |"), Guide::Next(_)));
 }

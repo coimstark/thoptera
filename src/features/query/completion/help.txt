@@ -1,0 +1,145 @@
+# What a word means: WORD | meaning | example. True for every database that suggests the word.
+SELECT | Reads rows from tables and views. | SELECT name, price FROM products
+SELECT DISTINCT | Reads each different row once. | SELECT DISTINCT city FROM customers
+FROM | Names the tables to read from. | SELECT * FROM products
+WHERE | Keeps only the rows for which a condition is true. | WHERE price > 100
+AND | Both conditions have to be true. | WHERE price > 10 AND price < 20
+OR | One of the conditions has to be true. | WHERE city = 'Oslo' OR city = 'Bergen'
+NOT | Turns a condition around. | WHERE NOT price > 100
+IN | The value is one of a list or of a query's results. | WHERE city IN ('Oslo', 'Bergen')
+LIKE | Compares text with a pattern: % stands for any text, _ for one character. | WHERE name LIKE 'A%'
+ILIKE | Like LIKE, without a difference between capital and small letters. | WHERE name ILIKE 'a%'
+BETWEEN | The value lies in a range, both ends included. | WHERE price BETWEEN 10 AND 20
+IS NULL | The value is missing. = NULL never finds it. | WHERE shipped_on IS NULL
+IS NOT NULL | There is a value. | WHERE shipped_on IS NOT NULL
+IS | Tests for NULL. | WHERE shipped_on IS NULL
+NULL | A missing value. It is not 0 and not an empty text. | WHERE shipped_on IS NULL
+EXISTS | True if a query returns at least one row. | WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+JOIN | Puts the matching rows of two tables together. Rows without a match are left out. | FROM orders o JOIN customers c ON c.id = o.customer_id
+INNER JOIN | Puts the matching rows of two tables together. Rows without a match are left out. | FROM orders o INNER JOIN customers c ON c.id = o.customer_id
+LEFT JOIN | Keeps every row of the first table, with NULL where the second has no match. | FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+RIGHT JOIN | Keeps every row of the second table, with NULL where the first has no match. | FROM orders o RIGHT JOIN customers c ON c.id = o.customer_id
+FULL JOIN | Keeps every row of both tables, with NULL where there is no match. | FROM a FULL JOIN b ON b.id = a.id
+CROSS JOIN | Combines every row of one table with every row of the other. | FROM sizes CROSS JOIN colours
+ON | Says which rows of two tables belong together. | JOIN customers c ON c.id = o.customer_id
+USING | Joins by columns that have the same name in both tables. | JOIN customers USING (customer_id)
+AS | Gives a column or table another name. | SELECT price * 2 AS doubled
+GROUP BY | Makes one row of all rows with the same values, to count or sum them. | SELECT city, COUNT(*) FROM customers GROUP BY city
+HAVING | Keeps only the groups for which a condition is true. | GROUP BY city HAVING COUNT(*) > 5
+ORDER BY | Sorts the result. | ORDER BY price DESC
+ASC | Sorts from small to large, which is usual. | ORDER BY price ASC
+DESC | Sorts from large to small. | ORDER BY price DESC
+LIMIT | Returns at most this many rows. | LIMIT 100
+OFFSET | Leaves out the first rows. Sort the result, or it can be different ones each time. | ORDER BY id OFFSET 20
+FETCH | Returns at most this many rows. | FETCH FIRST 100 ROWS ONLY
+TOP | Returns at most this many rows. | SELECT TOP 100 * FROM products
+ROWNUM | The number of a row as it is read, before sorting. | WHERE ROWNUM <= 100
+DUAL | A table with one row, for queries that need no table. | SELECT SYSDATE FROM DUAL
+DISTINCT | Returns each different row once. | SELECT DISTINCT city FROM customers
+ALL | Keeps rows that are the same. | SELECT city FROM a UNION ALL SELECT city FROM b
+UNION | Puts the rows of two queries under each other, and each different row once. | SELECT city FROM a UNION SELECT city FROM b
+UNION ALL | Puts the rows of two queries under each other and keeps all of them. | SELECT city FROM a UNION ALL SELECT city FROM b
+INTERSECT | Returns the rows that both queries have. | SELECT city FROM a INTERSECT SELECT city FROM b
+EXCEPT | Returns the rows of the first query that the second does not have. | SELECT city FROM a EXCEPT SELECT city FROM b
+MINUS | Returns the rows of the first query that the second does not have. | SELECT city FROM a MINUS SELECT city FROM b
+CASE | Chooses a value by conditions. | CASE WHEN price > 100 THEN 'high' ELSE 'low' END
+WHEN | A condition of CASE. | CASE WHEN price > 100 THEN 'high' END
+THEN | The value if the condition before it is true. | CASE WHEN price > 100 THEN 'high' END
+ELSE | The value if no condition of CASE is true. | CASE WHEN price > 100 THEN 'high' ELSE 'low' END
+END | Closes CASE. | CASE WHEN price > 100 THEN 'high' ELSE 'low' END
+WITH | Gives a query a name that the statement after it can read like a table. | WITH big AS (SELECT * FROM orders WHERE total > 100) SELECT * FROM big
+OVER | Computes over rows around this one, without grouping them. | SUM(total) OVER (ORDER BY placed_on)
+PARTITION BY | Starts a window function anew for each value. | RANK() OVER (PARTITION BY city ORDER BY total DESC)
+INSERT INTO | Adds rows to a table. | INSERT INTO cities (id, name) VALUES (1, 'Oslo')
+VALUES | The values of the new row, in the order of the columns. | INSERT INTO cities (id, name) VALUES (1, 'Oslo')
+UPDATE | Changes rows. Without WHERE it changes every row of the table. | UPDATE products SET price = 12 WHERE id = 1
+SET | Gives columns new values. | UPDATE products SET price = 12 WHERE id = 1
+DELETE FROM | Removes rows. Without WHERE it removes every row of the table. | DELETE FROM products WHERE id = 1
+DELETE | Removes rows. Without WHERE it removes every row of the table. | DELETE FROM products WHERE id = 1
+TRUNCATE | Removes every row of a table at once. Many databases cannot take it back. | TRUNCATE TABLE imports
+MERGE | Changes the rows that are there and adds the ones that are missing. | MERGE INTO stock s USING delivery d ON (s.id = d.id) WHEN MATCHED THEN UPDATE SET s.amount = d.amount
+RETURNING | Returns values of the rows that were changed. | DELETE FROM jobs WHERE done = 1 RETURNING id
+CREATE TABLE | Makes a new table. | CREATE TABLE cities (id INTEGER PRIMARY KEY, name VARCHAR(100))
+CREATE VIEW | Keeps a query under a name that can be read like a table. | CREATE VIEW cheap AS SELECT * FROM products WHERE price < 10
+ALTER TABLE | Changes the structure of a table. | ALTER TABLE cities ADD country VARCHAR(100)
+DROP TABLE | Removes a table with all its rows. | DROP TABLE old_cities
+PRIMARY | PRIMARY KEY names the columns that identify a row. | id INTEGER PRIMARY KEY
+FOREIGN | FOREIGN KEY names columns whose values have to exist in another table. | FOREIGN KEY (customer_id) REFERENCES customers (id)
+REFERENCES | The table and column in which the values have to exist. | customer_id INTEGER REFERENCES customers (id)
+UNIQUE | No two rows may have the same value. | email VARCHAR(200) UNIQUE
+DEFAULT | The value if none is given. | created DATE DEFAULT CURRENT_DATE
+CHECK | A condition that every row has to meet. | CHECK (price > 0)
+COMMIT | Keeps the changes of the transaction. | COMMIT
+ROLLBACK | Takes back the changes of the transaction. | ROLLBACK
+EXPLAIN | Shows how the database would run a statement. | EXPLAIN SELECT * FROM products
+CONNECT BY | Follows a tree from row to row. | START WITH parent_id IS NULL CONNECT BY PRIOR id = parent_id
+COUNT | Counts rows. With a column it counts the rows that have a value there. | SELECT COUNT(*) FROM orders
+SUM | Adds up the values of a column. | SELECT SUM(total) FROM orders
+AVG | The average of a column. Missing values are left out. | SELECT AVG(price) FROM products
+MIN | The smallest value. | SELECT MIN(price) FROM products
+MAX | The largest value. | SELECT MAX(price) FROM products
+CONCAT | Puts texts together. | CONCAT(first_name, last_name)
+CONCAT_WS | Puts texts together with a separator between them. | CONCAT_WS(', ', street, city)
+SUBSTRING | A part of a text. The first character has the number 1. | 
+SUBSTR | A part of a text. The first character has the number 1. | SUBSTR(name, 1, 3)
+REPLACE | Replaces a text inside another one. | REPLACE(phone, ' ', '')
+TRIM | Removes spaces from both ends. | TRIM(name)
+LTRIM | Removes spaces from the beginning. | LTRIM(name)
+RTRIM | Removes spaces from the end. | RTRIM(name)
+UPPER | The text in capital letters. | UPPER(name)
+LOWER | The text in small letters. | WHERE LOWER(name) = 'oslo'
+LENGTH | How long a text is. | LENGTH(name)
+LEN | How long a text is, without the spaces at its end. | LEN(name)
+CHAR_LENGTH | How many characters a text has. | CHAR_LENGTH(name)
+INITCAP | The text with a capital letter at the start of each word. | INITCAP(name)
+INSTR | Where a text begins inside another one, or 0. | INSTR(email, '@')
+LPAD | Fills a text up to a length from the left. | LPAD(code, 6, '0')
+RPAD | Fills a text up to a length from the right. | RPAD(code, 6, ' ')
+EXTRACT | A part of a date, such as the year. | EXTRACT(YEAR FROM placed_on)
+ROUND | Rounds a number. | ROUND(price, 2)
+TRUNC | Cuts off digits, or the time of a date. | TRUNC(price)
+FLOOR | The next whole number below. | FLOOR(price)
+CEIL | The next whole number above. | CEIL(price)
+CEILING | The next whole number above. | CEILING(price)
+ABS | The number without its sign. | ABS(balance)
+MOD | What is left after a division. | MOD(id, 2)
+POWER | A number raised to a power. | POWER(2, 10)
+SQRT | The square root. | SQRT(area)
+SIGN | -1, 0 or 1 for negative, zero and positive. | SIGN(balance)
+COALESCE | The first value that is not NULL. | COALESCE(nickname, name)
+NVL | The second value if the first is NULL. | NVL(nickname, name)
+NVL2 | The second value if the first is there, or the third if it is NULL. | NVL2(shipped_on, 'sent', 'open')
+IFNULL | The second value if the first is NULL. | IFNULL(nickname, name)
+ISNULL | Deals with a value that is NULL. | 
+NULLIF | NULL if both values are the same. | total / NULLIF(amount, 0)
+CAST | Turns a value into another type. | CAST(code AS INTEGER)
+CONVERT | Turns a value into another type. | 
+GREATEST | The largest of the values. | GREATEST(price, 10)
+LEAST | The smallest of the values. | LEAST(price, 10)
+ROW_NUMBER | Numbers the rows. | ROW_NUMBER() OVER (ORDER BY price)
+RANK | The place of a row. Equal rows share it, and places after them are left out. | RANK() OVER (ORDER BY total DESC)
+DENSE_RANK | The place of a row. Equal rows share it, and no place is left out. | DENSE_RANK() OVER (ORDER BY total DESC)
+LAG | The value of a row before this one. | LAG(total) OVER (ORDER BY placed_on)
+LEAD | The value of a row after this one. | LEAD(total) OVER (ORDER BY placed_on)
+FIRST_VALUE | The value of the first row. | FIRST_VALUE(price) OVER (ORDER BY placed_on)
+LAST_VALUE | The value of the last row of the window. | 
+NTILE | Divides the rows into groups of the same size. | NTILE(4) OVER (ORDER BY total)
+NOW | The date and time now. | SELECT NOW()
+GETDATE | The date and time now. | SELECT GETDATE()
+SYSDATE | The date and time of the server now. | 
+CURRENT_DATE | The date today. | WHERE placed_on = CURRENT_DATE
+CURRENT_TIMESTAMP | The date and time now. | 
+TO_CHAR | Writes a date or number as text. | TO_CHAR(placed_on, 'YYYY-MM-DD')
+TO_DATE | Reads a date from a text. | TO_DATE('2026-01-31', 'YYYY-MM-DD')
+TO_NUMBER | Reads a number from a text. | 
+ADD_MONTHS | Adds months to a date. | ADD_MONTHS(placed_on, 1)
+MONTHS_BETWEEN | How many months lie between two dates. | MONTHS_BETWEEN(SYSDATE, placed_on)
+LAST_DAY | The last day of the month of a date. | LAST_DAY(placed_on)
+DATE_TRUNC | Sets the smaller parts of a date to their beginning. | DATE_TRUNC('month', placed_on)
+DATE_FORMAT | Writes a date as text. | 
+DATEDIFF | The difference between two dates. | 
+DECODE | Compares or converts a value. | 
+STRING_AGG | Puts the texts of a group together. | STRING_AGG(name, ', ')
+GROUP_CONCAT | Puts the texts of a group together. | GROUP_CONCAT(name)
+LISTAGG | Puts the texts of a group together. | LISTAGG(name, ', ') WITHIN GROUP (ORDER BY name)
+AGGR_CONCAT | Puts the texts of a group together. | AGGR_CONCAT(name, ', ')

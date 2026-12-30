@@ -6,7 +6,12 @@ use std::path::Path;
 use gpui_kit::px;
 use tokio_util::sync::CancellationToken;
 
-use thoptera_desktop::app::{AppServices, connect_connection, execute_sql, home_schema, list_schemas, save_connection};
+use dbx_types::models::connection::DatabaseType;
+use thoptera_desktop::app::{
+    AppServices, connect_connection, execute_sql, home_schema, list_completion_keys, list_schemas, load_connections,
+    save_connection,
+};
+use thoptera_desktop::features::query::completion::{general_templates, parse_template};
 use thoptera_desktop::tasks::DbRuntime;
 
 use crate::Scenario;
@@ -92,6 +97,35 @@ fn accept(app: &mut Screen, label: &str) {
     panic!("the name cannot be chosen");
 }
 
+/// The template for a page of rows, filled in with a query of `DUAL`, runs as it is offered, and the
+/// foreign keys of the login's schema can be read. Only how many there are is printed.
+fn templates_run() {
+    let runtime = DbRuntime::new().expect("runtime");
+    let services = AppServices::open_real(&runtime).expect("the test profile");
+    let state = services.app_state().expect("a profile");
+    runtime.block_on(async {
+        let connections = load_connections(state.clone()).await.expect("the connections");
+        let connection = connections.into_iter().find(|c| c.name == NAME).expect("the connection");
+        connect_connection(state.clone(), connection.clone()).await.expect("connect");
+        let database = connection.database.clone().unwrap_or_default();
+        let page = general_templates(DatabaseType::Tibero).into_iter().find(|t| t.label == "SELECT a page of rows");
+        let (sql, _) = parse_template(&page.expect("a template").body);
+        let sql = sql.replace("FROM table", "FROM (SELECT LEVEL AS n FROM DUAL CONNECT BY LEVEL <= 30)");
+        let sql = sql.replace("column", "n DESC").replace("100", "20").replace("> 0", "> 15").replace(';', "");
+        let (id, cancel) = (connection.id.clone(), CancellationToken::new());
+        let rows =
+            execute_sql(state.clone(), id, database.clone(), None, sql, None, cancel).await.expect("a page").rows;
+        let first = rows.iter().map(|row| row[0].to_string().trim_matches('"').to_string()).collect::<Vec<_>>();
+        assert_eq!(first, ["15", "14", "13", "12", "11"], "the rows 16 to 20 of 30, from the largest");
+        let schemas = list_schemas(state.clone(), connection.id.clone(), database.clone()).await.expect("schemas");
+        let home = home_schema(&connection, &schemas).expect("a schema of the login").clone();
+        let start = std::time::Instant::now();
+        let keys = list_completion_keys(state.clone(), connection.id.clone(), DatabaseType::Tibero, database, home, 0);
+        let keys = keys.await.expect("the foreign keys");
+        println!("{} tables with foreign keys, read in {} ms", keys.len(), start.elapsed().as_millis());
+    });
+}
+
 fn names(_: &Path) {
     let catalog = catalog();
     let mut app = Screen::start();
@@ -99,6 +133,7 @@ fn names(_: &Path) {
     app.double_click(NAME);
     let schema = app.until("the tree", |app| app.texts_at(|at| at.x < px(TREE)).get(4).cloned());
     drop(schema);
+    templates_run();
     app.press("main-n");
     app.press("main-a");
     app.press("backspace");

@@ -1,11 +1,22 @@
 //! The keywords and functions of each kind of database.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use dbx_types::models::connection::DatabaseType;
 
 const WORDS: &str = include_str!("words.txt");
+
+/// What a word means, and an example that can be empty.
+static HELP: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
+    let lines = include_str!("help.txt").lines().filter(|line| !line.starts_with('#'));
+    let parts = lines.filter_map(|line| line.split_once(" | "));
+    parts.map(|(word, rest)| (word, rest.split_once(" |").map_or((rest, ""), |(a, b)| (a, b.trim())))).collect()
+});
+
+pub fn help(word: &str) -> Option<(&'static str, &'static str)> {
+    HELP.get(word).copied()
+}
 
 pub struct Words {
     /// Most used first.
@@ -73,7 +84,17 @@ impl Words {
         let joins = ["LEFT JOIN", "INNER JOIN", "INSERT INTO", "DELETE FROM", "RIGHT JOIN", "FULL JOIN"];
         let mut keywords: Vec<_> = section("keywords frequent").chain(joins).filter(&mut fresh).collect();
         let frequent = keywords.len();
-        let more = ["CREATE TABLE", "ALTER TABLE", "DROP TABLE", "CREATE VIEW", "UNION ALL", "IS NULL", "IS NOT NULL"];
+        let more = [
+            "SELECT DISTINCT",
+            "CROSS JOIN",
+            "CREATE TABLE",
+            "ALTER TABLE",
+            "DROP TABLE",
+            "CREATE VIEW",
+            "UNION ALL",
+            "IS NULL",
+            "IS NOT NULL",
+        ];
         keywords.extend(more.into_iter().filter(&mut fresh));
         for family in lists {
             keywords.extend(section(&format!("keywords {family}")).filter(&mut fresh));

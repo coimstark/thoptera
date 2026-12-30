@@ -84,6 +84,7 @@ impl ThopteraWorkspace {
                     ws.favorites = session.favorites.into_iter().collect();
                     ws.recents = session.recent_connections;
                     ws.snippets = session.snippets;
+                    ws.share_snippets(cx);
                     ws.sidebar_collapsed = session.sidebar_collapsed;
                     if session.sidebar_width >= 180.0 {
                         ws.sidebar_width = session.sidebar_width;

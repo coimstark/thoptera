@@ -1,4 +1,4 @@
-use dbx_types::models::connection::ConnectionConfig;
+use dbx_types::models::connection::{ConnectionConfig, DatabaseType};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
@@ -12,6 +12,7 @@ use crate::components::{NavIcon, NavIconKind, ProviderIcon};
 use crate::features::data_grid::{DataGridViewState, InspectedCell, render_details_panel_body};
 use crate::features::explorer::{ExplorerQueryEntry, ExplorerState};
 use crate::features::objects::ObjectDetailItem;
+use crate::features::query::completion::general_templates;
 use crate::persistence::Snippet;
 use crate::theme::NavicatPalette;
 
@@ -394,44 +395,6 @@ pub fn render_info_pane(props: InfoPaneProps<'_>, cb: InfoPaneCallbacks, cx: &Ap
             }
         }
         InfoPaneTab::Snippets => {
-            let built_in: [(&str, &str, &str, &str); 6] = [
-                (
-                    "SELECT Syntax",
-                    "DML",
-                    "Retrieve selected rows with filter & sort",
-                    "SELECT * FROM table_name WHERE condition ORDER BY id DESC LIMIT 100;",
-                ),
-                (
-                    "INSERT Syntax",
-                    "DML",
-                    "Insert new row into an existing table",
-                    "INSERT INTO table_name (col1, col2) VALUES ('val1', 'val2');",
-                ),
-                (
-                    "UPDATE Syntax",
-                    "DML",
-                    "Update filtered rows safely inside a transaction",
-                    "UPDATE table_name SET col1 = 'value' WHERE id = 1;",
-                ),
-                (
-                    "CTE Query",
-                    "Query",
-                    "Common table expression with aggregation",
-                    "WITH summary AS (\n  SELECT group_id, COUNT(*) AS item_count\n  FROM table_name\n  GROUP BY group_id\n)\nSELECT * FROM summary ORDER BY item_count DESC LIMIT 50;",
-                ),
-                (
-                    "CREATE TABLE",
-                    "DDL",
-                    "Create normalized table with primary key",
-                    "CREATE TABLE new_table (\n  id BIGINT PRIMARY KEY,\n  name TEXT NOT NULL,\n  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP\n);",
-                ),
-                (
-                    "EXPLAIN ANALYZE",
-                    "Plan",
-                    "Inspect query execution plan and timings",
-                    "EXPLAIN SELECT * FROM table_name WHERE status <> 'archived';",
-                ),
-            ];
             let mut list = div()
                 .id("info-snippets-scroll")
                 .flex_1()
@@ -452,10 +415,10 @@ pub fn render_info_pane(props: InfoPaneProps<'_>, cb: InfoPaneCallbacks, cx: &Ap
                 let line = s.sql.split_whitespace().collect::<Vec<_>>().join(" ");
                 (s.name.clone(), "Own", line, s.sql.clone(), Some(s.clone()))
             });
-            let built_in = built_in
-                .into_iter()
-                .map(|(title, cat, desc, sql)| (title.to_string(), cat, desc.to_string(), sql.to_string(), None));
-            for (ix, (title, cat, desc, sql_s, own)) in own.chain(built_in).enumerate() {
+            let templates =
+                general_templates(props.connection.map_or(DatabaseType::Postgres, |c| c.db_type)).into_iter();
+            let templates = templates.map(|t| (t.label, "Template", t.about, t.body, None));
+            for (ix, (title, cat, desc, sql_s, own)) in own.chain(templates).enumerate() {
                 let on_ins = cb.on_insert_snippet.clone();
                 list = list.child(
                     div()

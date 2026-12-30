@@ -45,6 +45,11 @@ pub struct QueryTabState {
     pub completion_catalog: Rc<RefCell<completion::Catalog>>,
     /// Counts how often the catalog was started anew: what was read for an earlier one is dropped.
     completion_epoch: u64,
+    /// The template that is being filled in.
+    fields: Option<completion::Fields>,
+    guide: completion::Guide,
+    /// The length of the text and the cursor when they were last looked at.
+    seen: (usize, usize),
     pub execution_seq: u64,
     pub executed_sql: Option<String>,
     pub executed_connection_id: Option<String>,
@@ -77,6 +82,7 @@ pub struct QueryTabState {
     pub builder: Option<Entity<QueryBuilderState>>,
     pub builder_open: bool,
     _result_sub: Option<Subscription>,
+    _editor_sub: Subscription,
 }
 
 impl QueryTabState {
@@ -107,6 +113,8 @@ impl QueryTabState {
             ed.lsp_mut().completion_provider = Some(provider);
             ed.lsp_mut().set_completion_highlighter(Rc::new(|_, item| completion::matched(item)));
         });
+        let editor_sub = cx.observe(&editor, |tab: &mut Self, _, cx| tab.follow_editor(cx));
+        let guide = completion.guide(editor.read(cx).text(), editor.read(cx).cursor());
         let details_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search for field…"));
         Self {
             title: title.into(),
@@ -118,6 +126,9 @@ impl QueryTabState {
             completion,
             completion_catalog,
             completion_epoch: 0,
+            fields: None,
+            guide,
+            seen: (initial_sql.len(), 0),
             execution_seq: 0,
             executed_sql: Some(initial_sql.clone()),
             executed_connection_id: connection_id,
@@ -146,6 +157,7 @@ impl QueryTabState {
             builder: None,
             builder_open: false,
             _result_sub: None,
+            _editor_sub: editor_sub,
         }
     }
 
@@ -914,6 +926,12 @@ pub fn render_query_workspace(
         })
         .child(CodeEditor::new(&state.editor));
     let text = completion::with_keys(text, query);
+    let text = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(div().flex_1().min_h_0().child(text))
+        .child(completion::render_guide(query, cx));
     let body = match builder {
         Some(builder) => builder_view::render_query_builder(query, &builder, callbacks.on_builder_load, cx),
         None => v_resizable("query-vsplit")

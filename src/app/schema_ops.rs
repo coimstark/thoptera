@@ -433,26 +433,75 @@ pub async fn list_places(
     Ok(Places { schemas, schema: schema.unwrap_or_else(|| wanted.into()) })
 }
 
-/// The names and kinds of everything in a schema that a statement can name.
+/// Something that a statement can name, for the suggestions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NamedObject {
+    pub name: String,
+    pub kind: String,
+    pub comment: String,
+}
+
+/// A column, for the suggestions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NamedColumn {
+    pub name: String,
+    pub kind: String,
+    pub primary: bool,
+    /// It takes no `NULL`.
+    pub required: bool,
+    /// The database gives the value itself.
+    pub generated: bool,
+    pub comment: String,
+}
+
+impl From<db::ColumnInfo> for NamedColumn {
+    fn from(column: db::ColumnInfo) -> Self {
+        let extra = column.extra.unwrap_or_default().to_lowercase();
+        let default = column.column_default.unwrap_or_default().to_lowercase();
+        let generated = ["auto_increment", "autoincrement", "identity", "generated", "computed", "virtual", "stored"]
+            .iter()
+            .any(|word| extra.contains(word))
+            || default.starts_with("nextval(");
+        Self {
+            name: column.name,
+            kind: column.data_type,
+            primary: column.is_primary_key,
+            required: !column.is_nullable,
+            generated,
+            comment: column.comment.unwrap_or_default(),
+        }
+    }
+}
+
+/// Everything in a schema that a statement can name.
 pub async fn list_completion_names(
     state: Arc<AppState>,
     connection_id: String,
     db_type: DatabaseType,
     database: String,
     schema: String,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<NamedObject>, String> {
     let (database, schema) = place_of(db_type, database, schema);
     let tables = list_tables(state.clone(), connection_id.clone(), database.clone(), schema.clone()).await?;
-    let mut names: Vec<_> = tables.into_iter().map(|table| (table.name, table.table_type)).collect();
+    let table = |table: db::TableInfo| NamedObject {
+        name: table.name,
+        kind: table.table_type,
+        comment: table.comment.unwrap_or_default(),
+    };
+    let mut names: Vec<_> = tables.into_iter().map(table).collect();
     // Tables matter most, and not every server tells about the others.
     match dbx_core::schema::list_completion_objects_core(&state, &connection_id, &database, &schema).await {
-        Ok(others) => names.extend(others.into_iter().map(|object| (object.name, object.object_type))),
+        Ok(others) => names.extend(others.into_iter().map(|object| NamedObject {
+            name: object.name,
+            kind: object.object_type,
+            comment: String::new(),
+        })),
         Err(error) => tracing::warn!("no functions for the suggestions: {error}"),
     }
     Ok(names)
 }
 
-/// The names and types of the columns of a table.
+/// The columns of a table and its foreign keys.
 pub async fn list_completion_columns(
     state: Arc<AppState>,
     connection_id: String,
@@ -460,10 +509,41 @@ pub async fn list_completion_columns(
     database: String,
     schema: String,
     table: String,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<(Vec<NamedColumn>, Vec<db::ForeignKeyInfo>), String> {
     let (database, schema) = place_of(db_type, database, schema);
-    let columns = get_columns(state, connection_id, database, schema, table).await?;
-    Ok(columns.into_iter().map(|column| (column.name, column.data_type)).collect())
+    let columns =
+        get_columns(state.clone(), connection_id.clone(), database.clone(), schema.clone(), table.clone()).await?;
+    // Views have none, and not every server has such keys.
+    let keys = list_foreign_keys(state, connection_id, database, schema, table).await.unwrap_or_else(|error| {
+        tracing::warn!("no foreign keys for the suggestions: {error}");
+        Vec::new()
+    });
+    Ok((columns.into_iter().map(NamedColumn::from).collect(), keys))
+}
+
+/// Most servers tell the foreign keys of one table at a time. With more tables than this only the
+/// keys of the tables in the statement are known.
+const TABLES_READ_FOR_KEYS: usize = 40;
+
+/// The foreign keys of a schema, by table: they tell which tables refer to the one in a statement.
+pub async fn list_completion_keys(
+    state: Arc<AppState>,
+    connection_id: String,
+    db_type: DatabaseType,
+    database: String,
+    schema: String,
+    tables: usize,
+) -> Result<HashMap<String, Vec<db::ForeignKeyInfo>>, String> {
+    let (database, schema) = place_of(db_type, database, schema);
+    if tables > TABLES_READ_FOR_KEYS {
+        let all = dbx_core::schema::list_foreign_keys_for_database_core(&state, &connection_id, &database, &schema);
+        return Ok(all.await.unwrap_or_default());
+    }
+    let (keys, unread) = list_foreign_keys_for_database(state, connection_id, database, schema).await?;
+    if !unread.is_empty() {
+        tracing::warn!("no foreign keys of {} tables for the suggestions", unread.len());
+    }
+    Ok(keys)
 }
 
 pub async fn get_table_ddl(

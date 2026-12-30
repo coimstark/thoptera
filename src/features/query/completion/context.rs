@@ -105,6 +105,15 @@ pub enum Expects {
     Name,
 }
 
+/// What a word in a `JOIN` can bring with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    /// The table to join: it can come with its condition.
+    Table,
+    /// The condition after `ON`.
+    Condition,
+}
+
 /// A table that a statement names, or a query in its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -115,6 +124,8 @@ pub struct Source {
     /// Names given to the columns of `body`.
     pub columns: Vec<String>,
     group: usize,
+    /// The word before it: `FROM`, `JOIN`, a comma…
+    at: usize,
 }
 
 impl Source {
@@ -149,6 +160,8 @@ pub struct Place {
     /// The words before and after, for keywords of several words.
     before: usize,
     after: usize,
+    /// The first word of the name, with what qualifies it.
+    start: usize,
 }
 
 const SET_OPERATORS: [&str; 4] = ["UNION", "INTERSECT", "EXCEPT", "MINUS"];
@@ -286,6 +299,7 @@ impl<'a> Statement<'a> {
             group,
             before,
             after,
+            start,
         })
     }
 
@@ -459,7 +473,7 @@ impl<'a> Statement<'a> {
             }
             at += usize::from(self.is(at, "AS"));
             let alias = (self.is_name(at) && !skip(at)).then(|| self.unquoted(at));
-            sources.push(Source { path, alias, body, columns: Vec::new(), group: token.group });
+            sources.push(Source { path, alias, body, columns: Vec::new(), group: token.group, at: ix });
         }
         (self.sources, self.named) = (sources, named);
     }
@@ -475,7 +489,7 @@ impl<'a> Statement<'a> {
         }
         let body = Some(at + 2..self.closing(at + 1));
         let group = self.tokens[at].group;
-        self.is_name(name).then(|| Source { path: vec![self.unquoted(name)], alias: None, body, columns, group })
+        self.is_name(name).then(|| Source { path: vec![self.unquoted(name)], alias: None, body, columns, group, at })
     }
 
     /// The parenthesis that closes the one at `open`, or the end.
@@ -553,10 +567,123 @@ impl<'a> Statement<'a> {
         (range, there)
     }
 
+    /// Whether the word at the cursor belongs to a `JOIN`.
+    pub fn join(&self, place: &Place) -> Option<Join> {
+        let last = place.start.checked_sub(1)?;
+        if self.is(last, "JOIN") && !self.any(place.after, &["ON", "USING", "."]) {
+            Some(Join::Table)
+        } else {
+            self.is(last, "ON").then_some(Join::Condition)
+        }
+    }
+
+    /// The table of the `JOIN` that the cursor is in, and the ones before it.
+    pub fn joined(&self, place: &Place) -> Option<(&Source, Vec<&Source>)> {
+        let mut before: Vec<_> = self.sources.iter().filter(|s| s.group == place.group && s.at < place.start).collect();
+        let last = before.pop()?;
+        Some((last, before))
+    }
+
+    /// The tables of the same `FROM` that stand before the cursor.
+    pub fn before(&self, place: &Place) -> Vec<&Source> {
+        self.sources.iter().filter(|s| s.group == place.group && s.at + 1 < place.start).collect()
+    }
+
+    /// Whether the word at the cursor is all there is behind the last one: a space was just typed.
+    pub fn is_open(&self, place: &Place) -> bool {
+        let next = self.tokens.get(place.after);
+        place.typed.is_empty() && next.is_none_or(|next| next.range.start > place.range.end)
+    }
+
+    /// Whether a list helps after the word before the cursor even if nothing was typed: a name of
+    /// the database follows there, and nobody can guess it.
+    pub fn asks_for_name(&self, place: &Place) -> bool {
+        let last = place.start.checked_sub(1);
+        place.expects == Expects::Table || last.is_some_and(|ix| self.any(ix, &["ON", "WHERE", "BY", "SET"]))
+    }
+
+    /// The names that `SELECT` gave to its columns, where they can be used.
+    pub fn aliases(&self, place: &Place, in_groups: bool) -> Vec<String> {
+        let mut mine = (0..place.start).rev().filter(|ix| self.tokens[*ix].group == place.group);
+        let Some(by) = mine.find(|ix| self.any(*ix, &["BY", "HAVING", "WHERE", "FROM"])) else { return Vec::new() };
+        if !self.is(by, "BY") || !(in_groups || (by > 0 && self.is(by - 1, "ORDER"))) {
+            return Vec::new();
+        }
+        let mine = |ix: &usize| self.tokens[*ix].group == place.group;
+        let Some(select) = (0..by).filter(mine).find(|ix| self.is(*ix, "SELECT")) else { return Vec::new() };
+        let from = (select..by).filter(mine).find(|ix| self.is(*ix, "FROM")).unwrap_or(by);
+        let named = |ix: &usize| self.is_name(*ix) && self.is(*ix - 1, "AS");
+        (select + 1..from).filter(mine).filter(named).map(|ix| self.unquoted(ix)).collect()
+    }
+
+    /// The keywords that usually go on from the cursor, the likeliest first.
+    pub fn next(&self, place: &Place) -> &'static [&'static str] {
+        match place.expects {
+            Expects::Statement => return &["SELECT", "INSERT INTO", "UPDATE", "DELETE FROM", "CREATE TABLE"],
+            Expects::Table | Expects::Value => return &[],
+            Expects::Keyword | Expects::Name => {}
+        }
+        let clause = self.clause(place.start, place.group).to_ascii_uppercase();
+        let mine = |ix: &usize| self.tokens[*ix].group == place.group;
+        let changes = (0..place.start).filter(mine).any(|ix| self.any(ix, &["UPDATE", "DELETE"]));
+        // Whether the condition at the cursor compares something already.
+        let compares = || {
+            let mut part = (0..place.start)
+                .rev()
+                .filter(mine)
+                .take_while(|ix| !self.any(*ix, &["AND", "OR", "ON", "WHERE", "HAVING", "WHEN"]));
+            part.any(|ix| {
+                self.any(ix, &["=", "<", ">", "!", "~", "IN", "LIKE", "ILIKE", "IS", "BETWEEN", "EXISTS", "REGEXP"])
+            })
+        };
+        match clause.as_str() {
+            "SELECT" => &["FROM", "AS"],
+            "FROM" if changes => &["WHERE"],
+            "FROM" => &["WHERE", "JOIN", "LEFT JOIN", "GROUP BY", "ORDER BY", "LIMIT"],
+            "JOIN" => &["ON", "USING"],
+            "ON" | "WHERE" | "HAVING" if !compares() => &["IN", "LIKE", "BETWEEN", "IS NULL", "IS NOT NULL"],
+            "ON" => &["AND", "WHERE", "JOIN", "LEFT JOIN", "GROUP BY", "ORDER BY"],
+            "WHERE" if changes => &["AND", "OR"],
+            "WHERE" => &["AND", "OR", "GROUP BY", "ORDER BY", "LIMIT"],
+            "HAVING" => &["AND", "OR", "ORDER BY", "LIMIT"],
+            "BY" if self.sorts(place) => &["ASC", "DESC", "LIMIT"],
+            "BY" => &["HAVING", "ORDER BY"],
+            "SET" => &["WHERE"],
+            "INTO" => &["VALUES", "SELECT"],
+            "" if changes => &["SET"],
+            _ => &[],
+        }
+    }
+
+    fn sorts(&self, place: &Place) -> bool {
+        let mut mine = (1..place.start).rev().filter(|ix| self.tokens[*ix].group == place.group);
+        mine.find(|ix| self.is(*ix, "BY")).is_some_and(|by| self.is(by - 1, "ORDER"))
+    }
+
     /// Whether a parenthesis follows already.
     pub fn is_called(&self, place: &Place) -> bool {
         self.str(place.after) == "("
     }
+}
+
+/// The function whose parentheses the cursor is in, and which of its parameters is written there.
+pub fn call_at(text: &str, cursor: usize, db_type: DatabaseType) -> Vec<(String, usize)> {
+    let mut open: Vec<(Option<String>, usize)> = Vec::new();
+    let mut before: Option<&str> = None;
+    for token in tokens(text, db_type).iter().take_while(|token| token.range.start < cursor) {
+        let word = &text[token.range.clone()];
+        match (token.kind, word) {
+            (Kind::Comment, _) => continue,
+            (Kind::Symbol, ";") => open.clear(),
+            (Kind::Symbol, "(") => open.push((before.map(str::to_ascii_uppercase), 0)),
+            (Kind::Symbol, ")") => _ = open.pop(),
+            (Kind::Symbol, ",") => _ = open.last_mut().map(|call| call.1 += 1),
+            _ => {}
+        }
+        before = (token.kind == Kind::Word).then_some(word);
+    }
+    // The innermost first: around it there can be plain parentheses.
+    open.into_iter().rev().filter_map(|(name, at)| Some((name?, at))).collect()
 }
 
 /// Whether a text creates, changes or drops something, so that what is known may be wrong.
