@@ -7,6 +7,8 @@ Your databases, one workspace. Thoptera is an open-source database manager for m
 - It opens by itself where a name belongs: after `FROM`, `JOIN`, `ON`, `WHERE`, `BY` and `SET`, and as you type anywhere else. Tab accepts, Escape closes, and whoever types everything is not disturbed.
 - Beside the list stands what a word or function does, with an example. Columns show their type, their table, whether they are a key, and their comment. Under the editor stand the parameters of the function you are in, or what can follow next.
 - After `JOIN`, tables that a foreign key links come first, with the condition written for you. A condition guessed from names says that it is a guess.
+- What nobody likes to type is written for you: the columns of a table inside `INSERT INTO table (`, all that `GROUP BY` needs, and with Ctrl+Space the column names in place of a `*`.
+- Suggestions know where they are: a query in `FROM` or `WITH` is offered only what it can use, and names are written so that your server accepts them.
 - Templates bring whole statements, for the language of your server and with the real columns of a table. Tab goes from field to field. Your own snippets are suggested too.
 - One slip, such as `FORM`, is forgiven and corrected with Tab.
 
@@ -18,14 +20,14 @@ All of it works on your computer, without AI.
 - Copying PostgreSQL tables to MySQL or MariaDB refused tables with some defaults, stored bytes as text, and lost decimals and fractions of a second.
 - A MySQL view restored into a database with another name could read the wrong rows, when it also used a table of the same name from another database or a `WITH` query of that name.
 - Changing a MySQL index with a descending column could make the column ascending without a word. It is refused now.
+- Memory grew with every list of suggestions that opened, by about 50 KB each time, until you quit.
+- On Tibero, Oracle and PostgreSQL some accepted suggestions put quotes around a short name such as `o` in `FROM orders o`, and the server then refused the statement.
 - *Stop* ended the statements of every tab, and running twice in a row did the work twice. Closing a tab while a statement runs asks first.
 - Opening another connection closed the tree of the first one. New queries could use the wrong database after another one was chosen.
 - Redis: a value shown only in part can no longer be saved over the whole one, and saving refuses when another program changed the key.
 - MongoDB: databases and collections in the tree did not open.
 
 **Also new:** tree, object list and grid work with the keyboard; several cells can be marked, copied and pasted; Ctrl+Shift+Z redoes on Linux and Windows.
-
-**Known:** each time the list of suggestions opens, about 50 KB of memory stay until you quit. The defect is in a library and is already corrected there; Thoptera will take that version as soon as it can.
 
 Saved connections, passwords and open tabs stay as they are.
 

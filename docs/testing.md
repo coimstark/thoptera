@@ -30,10 +30,23 @@ Results belong in [`ledger.md`](ledger.md) with their date and host. This file s
 | default | All but the ones below | PostgreSQL, Redis and MariaDB binaries. `THOPTERA_TEST_MYSQL_BIN` names the folder of `mariadbd` |
 | `--profile files` | What needs only a SQLite file. The CI runs it on macOS and Windows | |
 | `--profile containers` | MySQL 8.4 and MongoDB 8.0. The CI runs it on Linux | Docker |
-| `--profile long` | A million rows, a long result, 1,500 steps in one window. It prints how long things took and how memory grew: [`performance.md`](performance.md) | Some minutes |
+| `--profile long` | A million rows, a long result, 1,500 steps in one window, 240 tabs that come and go. The last one fails if closed tabs stay in memory. It prints how long things took and how memory grew: [`performance.md`](performance.md) | Some minutes |
 | `--profile live` | Suggestions on a real Tibero server, read-only. It prints counts, never names | `DBX_TIBERO_ENV_FILE` |
 
 nextest is used for these because each scenario gets its own process and they run at the same time. For the unit tests it gains nothing. Install it with `cargo install cargo-nextest --locked`; the CI uses 0.9.144.
+
+## Long runs and live checks without building here
+
+The workflow `long-runs.yml` runs by hand, or for a branch `long/…`. On macOS it runs `--profile long` and keeps the test programs for three days as `tests-macos-arm64`. On Linux it builds GPUI with `GPUI_LEAK_DETECTION=1`, which counts every handle, and demands that no tab leaves one behind.
+
+A build of all tests needs several gigabytes. With the programs of the workflow a check against a server that only you can reach needs a few hundred megabytes and no build:
+
+```bash
+gh run download RUN --name tests-macos-arm64 --dir DIR
+cargo nextest run --archive-file DIR/tests-macos-arm64.tar.zst --workspace-remap . -E 'test(=tibero::tibero_writes)' --run-ignored only
+```
+
+`tests/support/suggestions.rs` takes the catalog of a real server, accepts suggestions and lets the server run each statement; it also asks for every suggested function. It is part of the integration tests of SQLite, PostgreSQL, MariaDB and MySQL, and of `tibero::tibero_writes`.
 
 ## Native journeys
 

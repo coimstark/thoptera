@@ -35,7 +35,7 @@ binary(behavior) & (
   + test(=compare::the_rows_of_two_tables_are_made_equal)
   + test(=designer::a_column_and_an_index_are_added)
   + test(=keyboard::objects_are_chosen_and_opened)
-  + test(/^grid::(rows_are_sorted|a_draft|cells|tables|any_text)/)
+  + test(/^grid::(rows_are_sorted|a_draft|cells|tables|text_and_bytes|any_text)/)
   + test(/^query::(unsaved|a_statement|a_mistake|a_batch|a_plan|a_result|only|the_history)/)
   + test(/^workspace::(nothing|tabs|two|commands)/)
 )

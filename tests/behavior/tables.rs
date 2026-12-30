@@ -23,6 +23,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "grid::a_draft_is_kept_until_it_is_decided", feature: EDITS, run: draft },
     Scenario { name: "grid::cells_are_copied_and_pasted_with_keys", feature: EDITS, run: copy_and_paste },
     Scenario { name: "grid::tables_opened_in_a_hurry_stay_apart", feature: PAGES, run: hurry },
+    Scenario { name: "grid::text_and_bytes_are_told_apart", feature: EDITS, run: text_and_bytes },
     Scenario { name: "grid::any_text_arrives_as_it_was_typed", feature: EDITS, run: any_text },
 ];
 
@@ -236,6 +237,29 @@ fn hurry(folder: &Path) {
     app.press("main-shift-[");
     app.wait_for("Alder & Finch");
     expect("another table", app.sees("quantity"), false);
+}
+
+/// SQLite keeps text and bytes in one column, and the grid shows these two alike.
+fn text_and_bytes(folder: &Path) {
+    let shop = Shop::new(folder);
+    shop.change("create table marks (id blob primary key, note text not null)");
+    shop.change("insert into marks values (x'00ab', 'bytes'), ('0x00ab', 'text')");
+    let mut app = shop.open();
+    let table = app.wait_for_at("marks", |at| at.x < px(TREE));
+    app.double_click_at(table);
+    app.wait_for("bytes");
+    app.double_click("text");
+    app.replace_text("changed text");
+    app.press("enter");
+    app.press("main-s");
+    let marks = "select typeof(id), note from marks order by typeof(id)";
+    shop.wait_for(marks, "blob,bytes;text,changed text");
+    app.wait_until_gone("1 staged change(s)");
+    app.double_click("bytes");
+    app.replace_text("changed bytes");
+    app.press("enter");
+    app.press("main-s");
+    shop.wait_for(marks, "blob,changed bytes;text,changed text");
 }
 
 /// Changes, kept or thrown away in any order, against a list that says what the table must hold.

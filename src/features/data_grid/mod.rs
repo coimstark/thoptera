@@ -11,6 +11,7 @@ use dbx_sql::data_grid_sql::{
     prepare_data_grid_save_for_driver_profile,
 };
 use dbx_types::models::connection::DatabaseType;
+use dbx_types::types::{RawBlobCell, SQLITE_BLOB_CELL_KEY, SQLITE_TEXT_CELL_KEY};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{
     EditorState, Escape, IndentInline, Input, InputEvent, InputState, Textarea, TextareaState,
@@ -217,6 +218,9 @@ pub struct GridTableDelegate {
     pub primary_key_cols: HashSet<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
     pub original_rows: Vec<Vec<serde_json::Value>>,
+    /// Which cells of `original_rows` hold bytes. Only SQLite says it: there text and bytes that look
+    /// the same can stand in one column.
+    blobs: Option<Vec<RawBlobCell>>,
     pub client_sort: bool,
     pub show_row_numbers: bool,
     pub inserted_row_indices: HashSet<usize>,
@@ -261,6 +265,7 @@ impl GridTableDelegate {
             primary_key_cols,
             rows: result.rows.clone(),
             original_rows: result.rows.clone(),
+            blobs: result.raw_blob_cells.clone(),
             client_sort: false,
             show_row_numbers: !result.columns.is_empty(),
             inserted_row_indices: HashSet::new(),
@@ -292,6 +297,7 @@ impl GridTableDelegate {
         self.column_sortables = result.column_sortables.clone();
         self.rows = result.rows.clone();
         self.original_rows = result.rows.clone();
+        self.blobs = result.raw_blob_cells.clone();
         self.show_row_numbers = !self.columns.is_empty();
         self.col_widths =
             compute_initial_column_widths(&self.columns, &self.column_types, &self.rows, &self.saved_widths);
@@ -301,6 +307,23 @@ impl GridTableDelegate {
         self.editing = None;
         self.selected_cell = None;
         self.range = None;
+    }
+
+    /// The rows as they were read, for finding `changed` ones again: text and bytes are told apart.
+    fn rows_to_find(&self, changed: impl Iterator<Item = usize>) -> Vec<Vec<serde_json::Value>> {
+        let mut rows = self.original_rows.clone();
+        let Some(blobs) = &self.blobs else { return rows };
+        for row in changed {
+            for (column, cell) in rows.get_mut(row).into_iter().flatten().enumerate() {
+                let blob = blobs.iter().find(|blob| (blob.row_index, blob.column_index) == (row, column));
+                match blob {
+                    Some(blob) => *cell = serde_json::json!({ SQLITE_BLOB_CELL_KEY: blob.hex }),
+                    None if cell.is_string() => *cell = serde_json::json!({ SQLITE_TEXT_CELL_KEY: cell.take() }),
+                    None => {}
+                }
+            }
+        }
+        rows
     }
 
     /// The rows and data columns of the selected range. The numbers of the rows stand for all columns.
@@ -1686,7 +1709,7 @@ impl DataGridViewState {
                 table_meta: self.table_meta(),
                 columns: del.columns.clone(),
                 source_columns: None,
-                rows: del.original_rows.clone(),
+                rows: del.rows_to_find(dirty.keys().chain(&deleted).copied()),
                 dirty_rows: dirty.into_iter().collect(),
                 deleted_rows: deleted,
                 new_rows,

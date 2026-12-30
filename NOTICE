@@ -52,6 +52,15 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 -------------------------------------------------------------------------------
+gpui-component (Thoptera native desktop application)
+
+vendor/gpui-component is gpui-component 0.13.0 from
+https://github.com/longbridge/gpui-kit with the changes of its pull request
+4877, used under the Apache License, Version 2.0. The license is in
+vendor/gpui-component/LICENSE-APACHE, the changes are named in
+vendor/gpui-component/THOPTERA.md.
+
+-------------------------------------------------------------------------------
 Microsoft Fluent UI System Icons (Thoptera native desktop application)
 
 Icons under assets/icons/fluent come from
