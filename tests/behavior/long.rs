@@ -21,6 +21,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "long::a_long_result", feature: "SQL editor, run, cancel, snippets", run: result },
     Scenario { name: "long::hours_in_one_window", feature: WINDOW, run: sessions::long },
     Scenario { name: "long::tabs_come_and_go", feature: WINDOW, run: tabs },
+    Scenario { name: "long::closed_tabs_are_given_back", feature: WINDOW, run: closed_tabs },
 ];
 
 const MILLION: &str = "
@@ -92,8 +93,7 @@ fn result(folder: &Path) {
     expect("the text", app.sql(), "select * from readings where station = 'station 5' and value > 100".to_owned());
 }
 
-/// Shows what closed tabs leave behind. Every list of suggestions that opened leaves about 50 KB, a
-/// defect of gpui-component 0.13.0 that its later versions do not have; see docs/performance.md.
+/// Shows how memory goes while tables and queries come and go.
 fn tabs(folder: &Path) {
     let shop = Shop::new(folder);
     let mut app = shop.open();
@@ -126,5 +126,51 @@ fn tabs(folder: &Path) {
             }
         }
         measure_memory("memory after a round");
+    }
+}
+
+/// Every list of suggestions that opened once stayed in memory until the app was quit: about 50 KB
+/// each, some 250 KB for each tab here. See vendor/gpui-component/THOPTERA.md.
+fn closed_tabs(folder: &Path) {
+    let mut app = Shop::new(folder).open();
+    let one = |app: &mut Screen, n: usize| {
+        app.press("main-n");
+        app.press("main-a");
+        app.type_text("sel");
+        app.wait_for_suggestion("SELECT");
+        app.press("enter");
+        app.type_text(&format!(" {n} + 1000 as total fr"));
+        app.wait_for_suggestion("FROM");
+        app.press("enter");
+        app.type_text(" prod");
+        app.wait_for_suggestion("products");
+        app.press("enter");
+        app.type_text(" limit 1");
+        app.press("escape");
+        app.press("main-enter");
+        app.wait_for(&format!("{}", n + 1000));
+        app.press("main-w");
+        app.settle();
+        if app.sees("Discard and Close") {
+            app.click("Discard and Close");
+            app.wait_until_gone("Discard and Close");
+        }
+    };
+    // Caches, fonts and the history of the first tabs are kept on purpose.
+    for n in 0..80 {
+        one(&mut app, n);
+    }
+    let before = measure_memory("memory after 80 tabs");
+    app.gives_back(|app| {
+        for n in 80..240 {
+            one(app, n);
+            if (n + 1) % 40 == 0 {
+                measure_memory("memory after 40 more tabs");
+            }
+        }
+    });
+    if let (Some(before), Some(after)) = (before, measure_memory("memory after 240 tabs")) {
+        // The defect left 40 MB here.
+        assert!(after - before < 15., "160 closed tabs left {:.0} MB", after - before);
     }
 }

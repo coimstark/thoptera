@@ -64,13 +64,15 @@ pub fn timed<T>(what: &str, act: impl FnOnce() -> T) -> T {
 }
 
 /// The memory of this process that is in use, as the system counts it.
-pub fn measure_memory(what: &str) {
-    if cfg!(unix) {
+/// Returns the megabytes, where the system can be asked.
+pub fn measure_memory(what: &str) -> Option<f64> {
+    cfg!(unix).then(|| {
         let process = std::process::id().to_string();
         let output = std::process::Command::new("ps").args(["-o", "rss=", "-p", &process]).output().expect("ps");
         let kilobytes: f64 = String::from_utf8_lossy(&output.stdout).trim().parse().expect("a number");
         measure(&format!("{what}, MB"), kilobytes / 1024.);
-    }
+        kilobytes / 1024.
+    })
 }
 
 /// `assert_eq!` that puts both sides into the report.
@@ -201,6 +203,18 @@ impl Screen {
 
     fn update<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         self.cx.update_window(self.window(), |_, window, cx| f(window, cx)).expect("the window is open")
+    }
+
+    /// Does something and demands that everything it made is released afterwards. GPUI counts what is
+    /// held only when it was built with `GPUI_LEAK_DETECTION=1`; otherwise the report says so.
+    pub fn gives_back(&mut self, act: impl FnOnce(&mut Self)) {
+        self.settle();
+        let before = self.cx.update(|cx| cx.leak_detector_snapshot());
+        act(self);
+        self.settle();
+        self.cx.update(|cx| cx.assert_no_new_leaks(&before));
+        let counted = option_env!("GPUI_LEAK_DETECTION").is_some_and(|value| !value.is_empty());
+        measure("what is still held was counted (1) or not (0)", f64::from(u8::from(counted)));
     }
 
     pub fn frame(&mut self) -> Vec<TextFact> {

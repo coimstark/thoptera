@@ -1,0 +1,85 @@
+name: Thoptera long runs
+
+# By hand, or by pushing a branch `long/…` to try a change before it reaches main. What takes minutes and is not needed for every change: how memory goes in a long
+# session, whether everything a closed tab made is released, and test programs for macOS that a
+# person runs against a server which only they can reach.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["long/**"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_TOOLCHAIN: "1.100.0"
+
+jobs:
+  run:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Memory of long sessions and programs for live checks, os: macos-15, programs: true }
+          # GPUI counts every handle in this build, so its memory and speed say nothing.
+          - { name: What is still held, os: ubuntu-24.04, count: "1" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install the libraries GPUI links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libwayland-dev libvulkan-dev libssl-dev libdbus-1-dev pkg-config \
+            mold mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+          save-if: false
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: nextest@0.9.144
+      # Not set at all in the other job: an empty value would build GPUI again there.
+      - name: Count what is held
+        if: matrix.count
+        run: echo "GPUI_LEAK_DETECTION=${{ matrix.count }}" >> "$GITHUB_ENV"
+      # The same command as in the CI, so that its cache is used.
+      - name: Build
+        run: ${{ runner.os == 'Linux' && 'mold -run' || '' }} cargo test --locked --no-run --lib --test integration --test behavior
+      - name: Test programs for macOS
+        if: matrix.programs
+        run: cargo nextest archive --locked --lib --test integration --test behavior --archive-file "$RUNNER_TEMP/tests-macos-arm64.tar.zst"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: matrix.programs
+        with:
+          name: tests-macos-arm64
+          path: ${{ runner.temp }}/tests-macos-arm64.tar.zst
+          retention-days: 3
+          compression-level: 0
+      - name: Long sessions
+        if: matrix.programs
+        run: cargo nextest run --locked --test behavior --profile long
+      - name: What closed tabs still hold
+        if: matrix.count
+        run: mold -run cargo nextest run --locked --test behavior --profile long long::closed_tabs_are_given_back
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: ${{ !cancelled() }}
+        with:
+          name: behaviour-long-${{ matrix.os }}
+          path: target/behavior
+          retention-days: 7
+          if-no-files-found: ignore
