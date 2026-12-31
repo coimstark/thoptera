@@ -2,6 +2,7 @@
 use std::path::Path;
 
 use gpui_kit::{Role, point, px};
+use thoptera_desktop::features::tools::{OpenTool, ToolKind};
 
 use crate::Scenario;
 use crate::rentals::TREE;
@@ -13,6 +14,8 @@ const BACKUP: &str = "Backup, restore, schedules";
 
 pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "files::a_table_goes_out_and_comes_back", feature: IMPORT, run: csv },
+    Scenario { name: "files::formats_go_out_and_come_back", feature: IMPORT, run: formats },
+    Scenario { name: "files::parquet_goes_out_and_comes_back", feature: "Parquet and local DuckDB", run: parquet },
     Scenario { name: "files::a_file_that_does_not_fit_changes_nothing", feature: IMPORT, run: refused },
     Scenario { name: "files::a_script_is_run_after_a_question", feature: IMPORT, run: script },
     Scenario { name: "files::a_backup_brings_the_rows_back", feature: BACKUP, run: backup },
@@ -77,6 +80,110 @@ fn csv(folder: &Path) {
     app.click("Import");
     app.wait_for("Imported 4 rows.");
     expect("the rows", shop.ask(&format!("{ROWS} labels_again")), shop.ask(&format!("{ROWS} labels")));
+}
+
+/// Chooses from one of the lists of a tool, which says what is chosen now.
+fn pick(app: &mut Screen, list: &str, now: &str, item: &str) {
+    app.click_control(Role::Button, &format!("{list}: {now}"));
+    app.choose(item);
+}
+
+fn opened(shop: &Shop) -> Screen {
+    shop.change(LABELS);
+    let mut app = shop.open();
+    app.double_click("labels");
+    app.wait_for("9007199254740993");
+    app
+}
+
+fn export_to(app: &mut Screen, file: &Path) {
+    app.answer_dialog(Some(file));
+    app.click("Export…");
+    app.wait_for("4 rows were exported.");
+    expect("the file", file.exists(), true);
+}
+
+fn import_from(app: &mut Screen, file: &Path, table: &str) {
+    app.run(OpenTool(ToolKind::Import));
+    app.fill("Into table", table);
+    app.answer_dialog(Some(file));
+    app.click("Choose File…");
+}
+
+fn formats(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = opened(&shop);
+    let app = &mut app;
+    let all = shop.ask(&format!("{ROWS} labels"));
+    app.run(OpenTool(ToolKind::Export));
+    app.wait_for("All rows of labels");
+    let mut now = "CSV";
+    for (format, extension) in [("JSON Lines", "jsonl"), ("Excel (.xlsx)", "xlsx"), ("TSV", "tsv")] {
+        pick(app, "Format", now, format);
+        now = format;
+        if format == "TSV" {
+            app.fill("NULL as", "\\N");
+        }
+        let file = folder.join(format!("labels.{extension}"));
+        export_to(app, &file);
+        let table = format!("from_{extension}");
+        import_from(app, &file, &table);
+        app.wait_for_part("is a new table");
+        if format == "TSV" {
+            app.click_control(Role::Switch, "Empty is NULL");
+            app.click("Read Again");
+            app.wait_for_part("is a new table");
+        }
+        app.click_control(Role::Button, "Import");
+        app.wait_for("4 of 4 rows were imported.");
+        let back = shop.ask(&format!("{ROWS} {table}"));
+        // A workbook has no empty text beside an empty cell.
+        let expected = if extension == "xlsx" { all.replace("2||say", "2|NULL|say") } else { all.clone() };
+        expect(format, back, expected);
+        app.press("main-w");
+        app.wait_for("4 rows were exported.");
+    }
+
+    // The same rows once more are refused, left out, or replace what is there.
+    let file = folder.join("labels.tsv");
+    import_from(app, &file, "labels");
+    app.wait_for_part("Into the table labels.");
+    app.click_control(Role::Button, "Import");
+    app.wait_for_part("UNIQUE");
+    pick(app, "Same key", "Stop at a row that is there", "Leave out rows that are there");
+    app.click_control(Role::Button, "Import");
+    app.wait_for_part("rows were imported.");
+    expect("the rows", shop.ask("SELECT count(*) FROM labels"), "4");
+
+    // From a spreadsheet, over the clipboard.
+    app.press("main-w");
+    app.run(OpenTool(ToolKind::Import));
+    app.fill("Into table", "pasted");
+    app.put_on_clipboard("name\tprice\nTarp\t60.50\nStove\t46\n");
+    app.click("From Clipboard");
+    app.wait_for_part("is a new table");
+    app.click_control(Role::Button, "Import");
+    app.wait_for("2 of 2 rows were imported.");
+    expect("the pasted rows", shop.ask("SELECT sum(price) FROM pasted"), "106.5");
+}
+
+/// DuckDB is fetched when it is needed for the first time, and not before somebody agrees.
+fn parquet(folder: &Path) {
+    let shop = Shop::new(folder);
+    let mut app = opened(&shop);
+    let app = &mut app;
+    app.run(OpenTool(ToolKind::Export));
+    pick(app, "Format", "CSV", "Parquet");
+    app.click("Install DuckDB");
+    app.until("DuckDB", |app| (!app.sees("Install DuckDB") && !app.sees("Cancel")).then_some(()));
+    let file = folder.join("labels.parquet");
+    export_to(app, &file);
+    import_from(app, &file, "from_parquet");
+    app.wait_for_part("is a new table");
+    app.click_control(Role::Button, "Import");
+    app.wait_for("4 of 4 rows were imported.");
+    let back = shop.ask(&format!("{ROWS} from_parquet"));
+    expect("the rows", back, shop.ask(&format!("{ROWS} labels")));
 }
 
 fn refused(folder: &Path) {

@@ -125,7 +125,7 @@ impl ProfileView {
             move |state, events, cancel| async move {
                 let (from, filter, types) = match &source {
                     Source::None => return Err("There are no rows to look at.".to_string()),
-                    Source::Table { name, filter } => {
+                    Source::Table { name, filter, .. } => {
                         let (id, database, schema) = (cfg.id.clone(), database.clone(), schema.clone());
                         if !all_rows {
                             let page = TablePageQuery {
@@ -268,8 +268,8 @@ impl Render for ProfileView {
         let this = cx.entity().downgrade();
         let is_query = matches!(self.place.source, Source::Query { .. });
         let what = match &self.place.source {
-            Source::Table { name, filter } if filter.is_empty() => name.clone(),
-            Source::Table { name, filter } => format!("{name} where {filter}"),
+            Source::Table { name, filter, .. } if filter.is_empty() => name.clone(),
+            Source::Table { name, filter, .. } => format!("{name} where {filter}"),
             Source::Query { title, .. } => format!("The result of {title}"),
             Source::None => String::new(),
         };

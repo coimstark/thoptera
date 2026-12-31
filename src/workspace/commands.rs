@@ -67,6 +67,8 @@ impl ThopteraWorkspace {
                     ("Plugins & Extensions Manager", "", IconName::Blocks, Box::new(OpenPlugins)),
                     ("Find in Database", "Search", IconName::Search, Box::new(OpenTool(ToolKind::Search))),
                     ("Data Profile", "Analyze Columns", IconName::ChartBar, Box::new(OpenTool(ToolKind::Profile))),
+                    ("Export", "Rows to a File", IconName::Upload, Box::new(OpenTool(ToolKind::Export))),
+                    ("Import", "File to a Table", IconName::Download, Box::new(OpenTool(ToolKind::Import))),
                     ("Check for Updates", "New Version", IconName::Download, Box::new(CheckForUpdates)),
                     ("About Thoptera", "", IconName::Info, Box::new(OpenAbout)),
                 ],

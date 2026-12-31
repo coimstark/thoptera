@@ -10,6 +10,8 @@ use crate::app::profile::relation_of_query;
 use crate::app::search::Hit;
 use crate::components::toast;
 use crate::features::data_grid::ReferencedRow;
+use crate::features::tools::export::ExportView;
+use crate::features::tools::import::ImportView;
 use crate::features::tools::profile::ProfileView;
 use crate::features::tools::search::SearchView;
 use crate::features::tools::{Source, ToolKind, ToolPlace, ToolTab};
@@ -33,7 +35,13 @@ impl ThopteraWorkspace {
         match self.front_document() {
             Some(DocumentTab::DataGrid(grid)) => {
                 let grid = grid.read(cx);
-                Source::Table { name: grid.table.clone(), filter: grid.effective_where_clause(cx) }
+                let rows = grid.table_state.read(cx).delegate();
+                Source::Table {
+                    name: grid.table.clone(),
+                    filter: grid.effective_where_clause(cx),
+                    block: rows.block_in_use(),
+                    selected: rows.selected_block().is_some(),
+                }
             }
             Some(DocumentTab::Query(query)) => {
                 let query = query.read(cx);
@@ -43,6 +51,7 @@ impl ThopteraWorkspace {
                     title: query.title.trim_end_matches(".sql").to_string(),
                     sql,
                     block: table.read(cx).delegate().block_in_use(),
+                    selected: table.read(cx).delegate().selected_block().is_some(),
                     cut: query.last_result.as_ref().is_some_and(|result| result.truncated || result.has_more),
                 }
             }
@@ -83,6 +92,12 @@ impl ThopteraWorkspace {
                 let tab = match kind {
                     ToolKind::Search => {
                         ToolTab::new(kind, &place, cx.new(|cx| SearchView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Export => {
+                        ToolTab::new(kind, &place, cx.new(|cx| ExportView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Import => {
+                        ToolTab::new(kind, &place, cx.new(|cx| ImportView::new(place.clone(), window, cx)))
                     }
                     ToolKind::Profile => {
                         ToolTab::new(kind, &place, cx.new(|cx| ProfileView::new(place.clone(), window, cx)))

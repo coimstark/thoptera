@@ -24,21 +24,23 @@ use dbx_sql::table_structure_sql::{
 };
 use serde_json::json;
 use tempfile::TempDir;
+use thoptera_desktop::app::export::{ExportOptions, FileFormat, Rows, Statement, export_rows};
 use thoptera_desktop::app::parameters::{Parameter, ParameterType, bind, value_of};
 use thoptera_desktop::app::{
-    Account, AccountChange, AdminTab, ColumnPrivilege, DocumentQuery, MongoIndexDraft, ObjectStatement, SessionAction,
-    TablePageQuery, TransferEndpoint, account_sql, apply_dml_statements, apply_grid_save, backup_sqlite_connection,
-    begin_manual_tx, build_table_page_sql, change_objects, column_privileges_sql, commit_manual_tx, compare_schemas,
-    completed, connect_connection, default_connection_config, deploy_schema_diff, doc_find, doc_insert,
-    duplicate_table, ensure_dialects_registered, execute_bound_sql, execute_in_manual_tx, execute_multi_sql,
-    execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page, full_backup_config,
-    get_all_columns, get_columns, get_table_ddl, granted_cells, grants_sql, has_default_roles, home_schema,
-    import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys, list_foreign_keys_for_database,
-    list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog, load_connections, load_table_structure,
-    load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete, mongo_drop_index, mongo_replace,
-    mongo_stats_and_indexes, plan_import, read_column_privileges, redis_delete_key, redis_exec, redis_get, redis_scan,
-    redis_set_string, redis_slowlog, restore_sqlite_connection, rollback_manual_tx, run_backup_now,
-    run_database_transfer, run_import, save_connection, session_result, session_sql, start_backup_worker,
+    Account, AccountChange, AdminTab, ColumnPrivilege, DocumentQuery, ImportSettings, MongoIndexDraft, ObjectStatement,
+    SessionAction, TablePageQuery, TransferEndpoint, account_sql, apply_dml_statements, apply_grid_save,
+    backup_sqlite_connection, begin_manual_tx, build_table_page_sql, change_objects, column_privileges_sql,
+    commit_manual_tx, compare_schemas, completed, connect_connection, default_connection_config, deploy_schema_diff,
+    doc_find, doc_insert, duplicate_table, ensure_dialects_registered, execute_bound_sql, execute_in_manual_tx,
+    execute_multi_sql, execute_sql, explain_sql, export_table_csv, failed_statement, fetch_table_page,
+    full_backup_config, get_all_columns, get_columns, get_table_ddl, granted_cells, grants_sql, has_default_roles,
+    home_schema, import_sql_file, list_column_privileges_sql, list_constraints, list_foreign_keys,
+    list_foreign_keys_for_database, list_indexes, list_schemas, list_sql, list_tables, load_builder_catalog,
+    load_connections, load_table_structure, load_transfer_columns, mongo_aggregate, mongo_create_index, mongo_delete,
+    mongo_drop_index, mongo_replace, mongo_stats_and_indexes, plan_import, plan_import_with, read_column_privileges,
+    redis_delete_key, redis_exec, redis_get, redis_scan, redis_set_string, redis_slowlog, restore_sqlite_connection,
+    rollback_manual_tx, run_backup_now, run_database_transfer, run_import, run_import_watched, save_connection,
+    session_result, session_sql, start_backup_worker,
 };
 use thoptera_desktop::features::connections::{CertificateCheck, with_certificate_files};
 use thoptera_desktop::features::objects::{ObjectDetailItem, drop_object_sql};
@@ -1437,6 +1439,7 @@ fn postgres_values_saves_and_edited_connections_round_trip() {
         assert!(plan.rows.iter().any(|r| r[0].as_str().is_some_and(|l| l.contains("Plan"))), "{:?}", plan.rows);
 
         assert_import_keeps_values(&state, &cfg, "postgres", "public", &import_dir).await;
+        assert_files_go_out_and_in(&state, &cfg, "postgres", "public", &import_dir).await;
 
         // A backup must run without any other DBX process and contain the rows.
         let data_dir = backup_dir.join("profile");
@@ -2092,6 +2095,113 @@ async fn assert_import_keeps_values(
     assert_eq!(mapped, ["zip", "id", ""], "headings match without regard to case; unknown ones are left out");
     assert_eq!(run_import(state.clone(), plan).await.expect("append").rows_imported, 1);
     assert_eq!(value("SELECT zip FROM imported WHERE id = 3").await, json!("00100"));
+}
+
+/// A table with more rows than one page goes out in every format, and comes back the same.
+async fn assert_files_go_out_and_in(
+    state: &Arc<AppState>,
+    cfg: &ConnectionConfig,
+    database: &str,
+    schema: &str,
+    dir: &Path,
+) {
+    let place = |table: &str, filter: &str| {
+        Rows::Statement(Statement::table(cfg.clone(), database.into(), schema.into(), table, filter))
+    };
+    let export = async |rows: Rows, format: FileFormat, name: &str| {
+        let options = ExportOptions { format, null_text: "\\N".into(), table: "gone_out".into(), ..Default::default() };
+        let path = dir.join(format!("{name}.{}", format.extension()));
+        let done = export_rows(state.clone(), rows, options, path.clone(), |_| {}, CancellationToken::new());
+        done.await.map(|done| (done.rows, path))
+    };
+    let postgres = cfg.db_type == DatabaseType::Postgres;
+    let create = |name: &str| {
+        let time = if postgres { "TIMESTAMP(6)" } else { "DATETIME(6)" };
+        format!("CREATE TABLE {name} (id BIGINT PRIMARY KEY, price DECIMAL(30,10), note TEXT, day DATE, moment {time})")
+    };
+    let numbers = if postgres {
+        "generate_series(1, 5000) AS n(i)".to_string()
+    } else {
+        let digit = "(SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 \
+                      UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+        format!(
+            "(SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS i FROM {digit} a, {digit} b, {digit} c, {digit} e \
+             WHERE e.d < 5) AS n"
+        )
+    };
+    let setup = format!(
+        "{}; {}; INSERT INTO gone_out SELECT i, i + 0.0000000001, concat('row ', i), DATE '2024-02-29', NULL FROM {numbers}; \
+         INSERT INTO gone_out VALUES (9007199254740993, 12345678901234567890.0123456789, \
+         'a;b,\t\"c\" | ''d'' ☂', NULL, '2026-12-31 23:59:59.123456'), (9007199254740994, NULL, '', NULL, NULL), \
+         (9007199254740995, -0.5, NULL, NULL, NULL)",
+        create("gone_out"),
+        create("come_back")
+    );
+    assert_eq!(failed_statement(&run_all(state, cfg, database, &setup).await), None);
+    let sums = async |table: &str| {
+        let sql = format!(
+            "SELECT count(*), sum(id), sum(price), count(note), count(DISTINCT note), count(day), count(moment), \
+             min(CASE WHEN id = 9007199254740993 THEN note END), min(CASE WHEN id = 9007199254740994 THEN note END), \
+             max(moment) FROM {table}"
+        );
+        let found = run_all(state, cfg, database, &sql).await;
+        assert_eq!(failed_statement(&found), None);
+        found[0].result.rows[0].iter().map(cell_text).collect::<Vec<_>>()
+    };
+    let expected = sums("gone_out").await;
+    assert_eq!(expected[0], "5003");
+    for format in [FileFormat::Csv, FileFormat::Tsv, FileFormat::Json, FileFormat::JsonLines, FileFormat::Xlsx] {
+        let (rows, path) = export(place("gone_out", ""), format, "all").await.expect(format.title());
+        assert_eq!(rows, 5003, "{format:?}");
+        let target =
+            TransferEndpoint { connection_id: cfg.id.clone(), database: database.into(), schema: schema.into() };
+        let settings = ImportSettings { empty_is_null: false, replace: true, ..Default::default() };
+        let (plan, first) =
+            plan_import_with(state.clone(), target, "come_back".into(), path, settings).await.expect("plan");
+        assert!(plan.table_exists && plan.columns.iter().all(|column| column.source == column.target), "{plan:?}");
+        assert_eq!(first.columns.len(), 5);
+        let seen = std::sync::atomic::AtomicU64::new(0);
+        let watch = |rows, _| seen.store(rows, std::sync::atomic::Ordering::SeqCst);
+        let done = run_import_watched(state.clone(), plan, watch, CancellationToken::new()).await;
+        assert_eq!(done.unwrap_or_else(|error| panic!("{format:?}: {error}")).rows_imported, 5003);
+        assert!(seen.into_inner() > 0, "the progress is told");
+        let mut back = sums("come_back").await;
+        if format == FileFormat::Xlsx {
+            // A workbook has no empty text beside an empty cell.
+            back[3..5].clone_from_slice(&expected[3..5]);
+            back[8].clone_from(&expected[8]);
+        }
+        assert_eq!(back, expected, "{format:?}");
+    }
+    let (_, script) = export(place("gone_out", ""), FileFormat::Sql, "script").await.expect("sql");
+    assert_eq!(failed_statement(&run_all(state, cfg, database, "DELETE FROM gone_out").await), None);
+    let place_of = Some(schema.to_string()).filter(|schema| !schema.is_empty());
+    let run =
+        import_sql_file(state.clone(), cfg.id.clone(), database.into(), place_of, script, CancellationToken::new());
+    run.await.expect("the script runs");
+    assert_eq!(sums("gone_out").await, expected);
+
+    // Some rows and columns only, and a filter that ends in a comment.
+    let Rows::Statement(some) = place("gone_out", "id <= 3 -- the first") else { unreachable!() };
+    let some = Rows::Statement(some.with_columns(&["note".into(), "id".into()]));
+    let (rows, path) = export(some, FileFormat::Csv, "some").await.expect("some rows");
+    let mut lines: Vec<_> = std::fs::read_to_string(path).expect("the file").lines().map(str::to_string).collect();
+    lines.sort();
+    assert_eq!((rows, lines.join("|").as_str()), (3, "note,id|row 1,1|row 2,2|row 3,3"));
+
+    // A statement that fails, and one that is cancelled, leave nothing behind.
+    let bad = export(place("gone_out", "missing = 1"), FileFormat::Csv, "bad").await;
+    assert!(bad.is_err() && !dir.join("bad.csv").exists());
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let path = dir.join("stopped.csv");
+    let stopped = export_rows(state.clone(), place("gone_out", ""), Default::default(), path.clone(), |_| {}, cancel);
+    assert!(stopped.await.is_err() && !path.exists());
+    let left = std::fs::read_dir(dir).expect("the folder").flatten();
+    let left: Vec<_> = left.filter(|file| file.file_name().to_string_lossy().starts_with('.')).collect();
+    assert!(left.is_empty(), "{left:?}");
+    let drop = "DROP TABLE gone_out; DROP TABLE come_back";
+    assert_eq!(failed_statement(&run_all(state, cfg, database, drop).await), None);
 }
 
 /// Opening a table in the designer must propose nothing, and changing one column must
@@ -3017,6 +3127,9 @@ fn mariadb_values_saves_and_structure_round_trip() {
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_values_are_bound(&state, &cfg, "shop", "").await;
+        let files_dir = tmp_path.join("files");
+        std::fs::create_dir_all(&files_dir).expect("a folder");
+        assert_files_go_out_and_in(&state, &cfg, "shop", "", &files_dir).await;
         suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;
@@ -3097,6 +3210,9 @@ fn container_mysql_values_saves_and_structure_round_trip() {
         assert_related_objects_can_be_dropped(&state, &cfg, "shop", "").await;
         assert_built_query_runs(&state, &cfg, "shop", "").await;
         assert_values_are_bound(&state, &cfg, "shop", "").await;
+        let files_dir = tmp_path.join("files");
+        std::fs::create_dir_all(&files_dir).expect("a folder");
+        assert_files_go_out_and_in(&state, &cfg, "shop", "", &files_dir).await;
         suggestions::assert_suggestions_run_on_new_tables(&state, &cfg, "shop").await;
         assert_sessions_and_accounts(&state, &cfg, "shop", "").await;
         assert_mariadb_backup_can_be_restored(&state, &cfg, &tmp_path).await;

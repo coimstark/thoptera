@@ -1,6 +1,9 @@
 //! Tools that work on a whole database, each in a tab of its own. They share how they are opened,
 //! how they run in the background and how their pages look.
 
+pub mod engine;
+pub mod export;
+pub mod import;
 pub mod profile;
 pub mod search;
 
@@ -30,15 +33,19 @@ use crate::workspace::ThopteraWorkspace;
 pub enum ToolKind {
     Search,
     Profile,
+    Export,
+    Import,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 2] = [Self::Search, Self::Profile];
+    pub const ALL: [Self; 4] = [Self::Search, Self::Profile, Self::Export, Self::Import];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Search => "Find in Database",
             Self::Profile => "Data Profile",
+            Self::Export => "Export",
+            Self::Import => "Import",
         }
     }
 
@@ -46,12 +53,14 @@ impl ToolKind {
         match self {
             Self::Search => NavIconKind::Others,
             Self::Profile => NavIconKind::Monitor,
+            Self::Export => NavIconKind::Export,
+            Self::Import => NavIconKind::Import,
         }
     }
 
     /// It works on the rows of one document, so that each of them can have its own tab.
     pub fn is_about_rows(self) -> bool {
-        matches!(self, Self::Profile)
+        matches!(self, Self::Profile | Self::Export)
     }
 
     /// Whether it needs an open connection to begin with.
@@ -84,6 +93,10 @@ pub enum Source {
         name: String,
         /// The filter of the grid, without `WHERE`.
         filter: String,
+        /// The rows that are loaded, or the selected ones.
+        block: Block,
+        /// Something is selected.
+        selected: bool,
     },
     Query {
         title: String,
@@ -91,6 +104,7 @@ pub enum Source {
         sql: Option<String>,
         /// The rows that are loaded, or the selected ones.
         block: Block,
+        selected: bool,
         /// The result was cut.
         cut: bool,
     },
@@ -114,6 +128,8 @@ pub trait Tool: Render {
     }
 }
 
+type Busy = Rc<dyn Fn(&App) -> Option<&'static str>>;
+
 /// A tab with a tool in it.
 #[derive(Clone)]
 pub struct ToolTab {
@@ -122,7 +138,7 @@ pub struct ToolTab {
     pub connection_id: Option<String>,
     pub database: String,
     pub view: AnyView,
-    busy: Rc<dyn Fn(&App) -> Option<&'static str>>,
+    busy: Busy,
 }
 
 impl ToolTab {

@@ -20,6 +20,7 @@ pub fn all(site: &Arc<Site>) -> Vec<(&'static str, Check)> {
         ("suggestions", Box::pin(suggested(site()))),
         ("objects", Box::pin(objects(site()))),
         ("csv", Box::pin(csv(site()))),
+        ("files", Box::pin(files(site()))),
         ("sql file", Box::pin(sql_file(site()))),
         ("transfer with postgres", Box::pin(postgres(site()))),
         ("transfer with mariadb", Box::pin(mariadb(site()))),
@@ -517,6 +518,56 @@ async fn csv(site: Arc<Site>) {
     for part in ["1234567890123456.78", "00731", "\"two\nlines, \"\"q\"\" \\ 'x' 東京\"", "01500"] {
         assert!(written.contains(part), "{part} is missing:\n{}", &written[..300]);
     }
+}
+
+/// More rows than one page go out through one cursor, and come back the same.
+async fn files(site: Arc<Site>) {
+    let columns = "(ID NUMBER PRIMARY KEY, PRICE NUMBER, NOTE VARCHAR2(200), DAY DATE, MOMENT TIMESTAMP(6))";
+    let source = site.create("TABLE", "OUT", &format!("CREATE TABLE $ {columns}")).await;
+    let target = site.create("TABLE", "BACK", &format!("CREATE TABLE $ {columns}")).await;
+    site.run(&format!(
+        "INSERT INTO {source} SELECT LEVEL, LEVEL + 0.0000000001, 'row ' || LEVEL, DATE '2024-02-29', NULL \
+         FROM DUAL CONNECT BY LEVEL <= 5000; \
+         INSERT INTO {source} VALUES (9007199254740993, {AMOUNT}, 'a;b, \"c\" | ''d'' 東京', NULL, \
+         TIMESTAMP '2026-12-31 23:59:59.123456')"
+    ))
+    .await;
+    let sums = async |table: &str| {
+        let sql = format!(
+            "SELECT COUNT(*), TO_CHAR(SUM(ID)), TO_CHAR(SUM(PRICE)), COUNT(DISTINCT NOTE), \
+             TO_CHAR(MIN(DAY), 'YYYY-MM-DD HH24:MI:SS'), COUNT(DAY), TO_CHAR(MAX(MOMENT), 'YYYY-MM-DD HH24:MI:SS.FF6') \
+             FROM {table}"
+        );
+        site.seen(&sql).await.concat()
+    };
+    let expected = sums(&source).await;
+    assert_eq!(expected[0], "5001");
+    let read = |filter: &str| {
+        let (cfg, schema) = (site.cfg.clone(), site.schema.clone());
+        Statement::table(cfg, site.database.clone(), schema, &source, filter)
+    };
+    for format in [FileFormat::Csv, FileFormat::JsonLines, FileFormat::Xlsx] {
+        let path = site.dir.join(format!("all.{}", format.extension()));
+        let options = ExportOptions { format, null_text: "\\N".into(), ..Default::default() };
+        let rows = Rows::Statement(read(""));
+        let done = export_rows(site.state.clone(), rows, options, path.clone(), |_| {}, CancellationToken::new()).await;
+        assert_eq!(done.expect("export").rows, 5001);
+        let settings = ImportSettings { replace: true, ..Default::default() };
+        let plan =
+            plan_import_with(site.state.clone(), site.end(), target.clone(), path, settings).await.expect("plan").0;
+        assert!(plan.table_exists);
+        let done = run_import(site.state.clone(), plan).await.unwrap_or_else(|error| panic!("{format:?}: {error}"));
+        assert_eq!(done.rows_imported, 5001);
+        assert_eq!(sums(&target).await, expected, "{format:?}");
+    }
+    let some = Rows::Statement(read("ID <= 2 -- the first").with_columns(&["NOTE".into(), "ID".into()]));
+    let path = site.dir.join("some.csv");
+    let done =
+        export_rows(site.state.clone(), some, Default::default(), path.clone(), |_| {}, CancellationToken::new());
+    assert_eq!(done.await.expect("export").rows, 2);
+    let mut lines: Vec<_> = std::fs::read_to_string(path).expect("read").lines().map(str::to_string).collect();
+    lines.sort();
+    assert_eq!(lines, ["NOTE,ID", "row 1,1", "row 2,2"]);
 }
 
 async fn sql_file(site: Arc<Site>) {

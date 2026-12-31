@@ -17,8 +17,9 @@ use dbx_core::sql::{SqlFileEncoding, SqlFileRequest, SqlFileStatus};
 use dbx_core::sql_file_import::execute_sql_file_path;
 use dbx_core::sqlite_backup::{SqliteBackupOptions, backup_sqlite_database, restore_sqlite_database};
 use dbx_core::table_import::{
-    ParsedImportFile, TableImportColumnMapping, TableImportMode, TableImportParseOptions, TableImportRequest,
-    TableImportSummary, build_import_create_table_plan, import_table_file_core, parse_import_file_with_options,
+    ParsedImportFile, TableImportColumnMapping, TableImportConflictPolicy, TableImportMode, TableImportParseOptions,
+    TableImportProgress, TableImportRequest, TableImportSummary, TableImportTextEncoding,
+    build_import_create_table_plan, import_table_file_core, parse_import_file_with_options,
 };
 use dbx_core::transfer::{
     TransferColumnNameCase, TransferContent, TransferMode, TransferOwnershipPolicy, TransferProgress, TransferRequest,
@@ -27,6 +28,7 @@ use dbx_core::transfer::{
 use dbx_core::transfer_runner::run_transfer;
 use tokio_util::sync::CancellationToken;
 
+use super::local_engine::{self, LocalEngine, Workplace};
 use super::{get_columns, list_tables};
 
 pub async fn collect_driver_runtimes(state: Arc<AppState>) -> DriverRuntimeSummary {
@@ -83,12 +85,136 @@ pub struct ImportColumn {
 #[derive(Clone, Debug)]
 pub struct ImportPlan {
     pub path: PathBuf,
+    /// What is read: the file itself, or one made of it.
+    source: ImportSource,
+    pub settings: ImportSettings,
     pub target: TransferEndpoint,
     pub db_type: DatabaseType,
     pub table: String,
     /// The table is already there, so its own column types apply.
     pub table_exists: bool,
     pub columns: Vec<ImportColumn>,
+}
+
+/// How a file is read, and what happens with rows that do not fit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ImportSettings {
+    /// Of CSV and text files. Empty for what is usual.
+    pub delimiter: String,
+    /// The first line has the names of the columns.
+    pub header: bool,
+    pub encoding: TableImportTextEncoding,
+    /// What stands for `NULL` in a text file.
+    pub null_text: String,
+    /// An empty field is `NULL` too.
+    pub empty_is_null: bool,
+    /// Of an Excel file. Empty for the first.
+    pub sheet: String,
+    pub conflict: TableImportConflictPolicy,
+    /// Leaves out the rows the database refuses, and lists them.
+    pub continue_on_error: bool,
+    /// Deletes the rows of the table before.
+    pub replace: bool,
+}
+
+impl Default for ImportSettings {
+    fn default() -> Self {
+        Self {
+            delimiter: String::new(),
+            header: true,
+            encoding: TableImportTextEncoding::Auto,
+            null_text: "\\N".into(),
+            empty_is_null: true,
+            sheet: String::new(),
+            conflict: TableImportConflictPolicy::Error,
+            continue_on_error: false,
+            replace: false,
+        }
+    }
+}
+
+impl ImportSettings {
+    fn parse_options(&self) -> TableImportParseOptions {
+        let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        TableImportParseOptions {
+            delimiter: given(&self.delimiter),
+            has_header: Some(self.header),
+            encoding: Some(self.encoding),
+            null_literal: Some(self.null_text.clone()),
+            empty_string_as_null: Some(self.empty_is_null),
+            sheet_name: given(self.sheet.trim()),
+            ..Default::default()
+        }
+    }
+}
+
+/// The file an import reads, and how.
+#[derive(Clone, Debug)]
+struct ImportSource {
+    path: PathBuf,
+    options: TableImportParseOptions,
+    /// Removes a file that was made for this import when the last copy of the plan is gone.
+    _made_in: Option<Arc<Workplace>>,
+}
+
+/// Parquet and JSON Lines become a file the import of DBX reads, value by value.
+async fn import_source(state: &AppState, path: &Path, settings: &ImportSettings) -> Result<ImportSource, String> {
+    let extension = path.extension().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "parquet" => {
+            let engine = LocalEngine::start(state, &[path.to_path_buf()]).await?;
+            let folder = Workplace::new()?;
+            let made = engine.folder().join("rows.csv");
+            // Something no value of the file is.
+            let null = format!("NULL-{}", uuid::Uuid::new_v4());
+            let sql = format!(
+                "COPY (SELECT * FROM read_parquet({})) TO {} (FORMAT csv, HEADER, FORCE_QUOTE *, NULLSTR {})",
+                local_engine::file(path),
+                local_engine::text(&made.to_string_lossy().replace('\\', "/").replace("//?/", "")),
+                local_engine::text(&null)
+            );
+            engine.run(&sql, None, &CancellationToken::new()).await?;
+            let kept = folder.path().join("rows.csv");
+            std::fs::copy(&made, &kept).map_err(|error| error.to_string())?;
+            engine.stop().await;
+            let options = TableImportParseOptions {
+                null_literal: Some(null),
+                empty_string_as_null: Some(false),
+                ..Default::default()
+            };
+            Ok(ImportSource { path: kept, options, _made_in: Some(Arc::new(folder)) })
+        }
+        "jsonl" | "ndjson" => {
+            let folder = Workplace::new()?;
+            let kept = folder.path().join("rows.json");
+            json_array_of_lines(path, &kept)?;
+            Ok(ImportSource { path: kept, options: settings.parse_options(), _made_in: Some(Arc::new(folder)) })
+        }
+        _ => Ok(ImportSource { path: path.to_path_buf(), options: settings.parse_options(), _made_in: None }),
+    }
+}
+
+/// One JSON value for each line becomes one array. A line that is no JSON is named.
+fn json_array_of_lines(from: &Path, to: &Path) -> Result<(), String> {
+    use std::io::{BufRead, Write};
+    let failed = |error: std::io::Error| error.to_string();
+    let lines = std::io::BufReader::new(std::fs::File::open(from).map_err(failed)?).lines();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to).map_err(failed)?);
+    out.write_all(b"[").map_err(failed)?;
+    let mut first = true;
+    for (ix, line) in lines.enumerate() {
+        let line = line.map_err(failed)?;
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() {
+            continue;
+        }
+        serde_json::from_str::<serde::de::IgnoredAny>(line).map_err(|error| format!("Line {}: {error}", ix + 1))?;
+        out.write_all(if first { b"\n" } else { b",\n" }).map_err(failed)?;
+        out.write_all(line.as_bytes()).map_err(failed)?;
+        first = false;
+    }
+    out.write_all(b"\n]\n").and_then(|()| out.flush()).map_err(failed)
 }
 
 /// Enough rows that a stray value deep in a column still widens its type.
@@ -125,11 +251,27 @@ pub async fn plan_import(
     table: String,
     path: PathBuf,
 ) -> Result<ImportPlan, String> {
+    plan_import_with(state, target, table, path, ImportSettings::default()).await.map(|(plan, _)| plan)
+}
+
+/// The first rows of a file, as they are read with the settings.
+pub type FirstRows = ParsedImportFile;
+
+pub async fn plan_import_with(
+    state: Arc<AppState>,
+    target: TransferEndpoint,
+    table: String,
+    path: PathBuf,
+    settings: ImportSettings,
+) -> Result<(ImportPlan, FirstRows), String> {
+    let source = import_source(&state, &path, &settings).await?;
     let db_type = {
         let configs = state.configs.read().await;
         configs.get(&target.connection_id).map(|c| c.db_type).ok_or("Target connection not found")?
     };
-    let mut parsed = preview_import_file(path.clone(), IMPORT_SAMPLE_ROWS).await?;
+    let read = source.path.to_string_lossy().to_string();
+    let mut parsed = Box::pin(parse_import_file_with_options(&read, None, &source.options, IMPORT_SAMPLE_ROWS)).await?;
+    let first = parsed.clone();
     // An empty cell says nothing about the type of its column.
     for cell in parsed.rows.iter_mut().flatten() {
         if cell.as_str().is_some_and(|text| text.trim().is_empty()) {
@@ -183,7 +325,8 @@ pub async fn plan_import(
             })
             .collect()
     };
-    Ok(ImportPlan { path, target, db_type, table, table_exists: !existing.is_empty(), columns })
+    let table_exists = !existing.is_empty();
+    Ok((ImportPlan { path, source, settings, target, db_type, table, table_exists, columns }, first))
 }
 
 /// DBX proposes floating point for decimals. That changes values such as amounts, so an
@@ -199,6 +342,17 @@ fn exact_numeric_type(data_type: &str, db_type: DatabaseType) -> String {
 }
 
 pub async fn run_import(state: Arc<AppState>, plan: ImportPlan) -> Result<TableImportSummary, String> {
+    run_import_watched(state, plan, |_, _| {}, CancellationToken::new()).await
+}
+
+/// `progress` gets the rows that were written, and how many there are if that is known.
+/// Cancelling stops between two groups of rows. Those that were written stay.
+pub async fn run_import_watched(
+    state: Arc<AppState>,
+    plan: ImportPlan,
+    progress: impl Fn(u64, Option<u64>) + Send,
+    cancel: CancellationToken,
+) -> Result<TableImportSummary, String> {
     let mappings = plan.mappings();
     if mappings.is_empty() {
         return Err("Map at least one column.".into());
@@ -210,23 +364,34 @@ pub async fn run_import(state: Arc<AppState>, plan: ImportPlan) -> Result<TableI
         database: plan.target.database,
         schema: plan.target.schema,
         table: plan.table,
-        file_path: plan.path.to_string_lossy().to_string(),
+        file_path: plan.source.path.to_string_lossy().to_string(),
         source_ref: None,
         source_format: None,
-        parse_options: TableImportParseOptions::default(),
+        parse_options: plan.source.options.clone(),
         mappings,
-        mode: TableImportMode::Append,
+        mode: if plan.settings.replace { TableImportMode::Truncate } else { TableImportMode::Append },
         create_table: !plan.table_exists,
         batch_size: 500,
         date_time_format: None,
         prepared_source: None,
         retain_source: false,
-        conflict_policy: None,
+        conflict_policy: Some(plan.settings.conflict),
         skip_duplicate_rows: false,
-        continue_on_error: false,
+        continue_on_error: plan.settings.continue_on_error,
     };
-    Box::pin(import_table_file_core(&state, &req, &plan.db_type, &pool_key, |_| Box::pin(async { false }), |_| {}))
-        .await
+    let report = |event: TableImportProgress| {
+        let all = Some(event.total_rows as u64).filter(|_| event.total_rows_exact);
+        progress(event.rows_imported as u64, all);
+    };
+    Box::pin(import_table_file_core(
+        &state,
+        &req,
+        &plan.db_type,
+        &pool_key,
+        |_| Box::pin(std::future::ready(cancel.is_cancelled())),
+        report,
+    ))
+    .await
 }
 
 /// Runs every statement of a SQL file and says how many ran. It stops at the first error.
