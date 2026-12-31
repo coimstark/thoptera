@@ -138,7 +138,7 @@ fn formats(folder: &Path) {
         app.wait_for("4 of 4 rows were imported.");
         let back = shop.ask(&format!("{ROWS} {table}"));
         // A workbook has no empty text beside an empty cell.
-        let expected = if extension == "xlsx" { all.replace("2||say", "2|NULL|say") } else { all.clone() };
+        let expected = if extension == "xlsx" { all.replace("2,,say", "2,NULL,say") } else { all.clone() };
         expect(format, back, expected);
         app.press("main-w");
         app.wait_for("4 rows were exported.");

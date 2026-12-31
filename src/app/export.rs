@@ -290,6 +290,10 @@ struct Writing {
     pending: Vec<Vec<Value>>,
     digits: Vec<Digits>,
     rows: u64,
+    /// In bytes.
+    longest_line: usize,
+    /// Texts without a letter, which an Excel file cannot tell from `NULL`.
+    empty_texts: u64,
 }
 
 const INSERTED_AT_ONCE: usize = 100;
@@ -314,6 +318,8 @@ impl Writing {
             pending: Vec::new(),
             digits: Vec::new(),
             rows: 0,
+            longest_line: 0,
+            empty_texts: 0,
         })
     }
 
@@ -397,6 +403,7 @@ impl Writing {
                     push_field(&mut line, value, &self.options, delimiter);
                 }
                 line.push('\n');
+                self.longest_line = self.longest_line.max(line.len());
                 self.put(&line)?;
                 self.line = line;
                 Ok(())
@@ -422,6 +429,7 @@ impl Writing {
                 self.put(&format!("| {cells} |\n"))
             }
             FileFormat::Xlsx => {
+                self.empty_texts += row.iter().filter(|value| value.as_str() == Some("")).count() as u64;
                 let long = row.iter().position(|value| {
                     value
                         .as_str()
@@ -549,14 +557,18 @@ async fn write_parquet(
     csv: &Path,
     names: &[String],
     types: &[String],
+    longest_line: usize,
     cancel: &CancellationToken,
 ) -> Result<(PathBuf, Vec<String>), String> {
     let names = unique(names);
     let fields: Vec<_> = (0..names.len()).map(|ix| format!("'c{ix}': 'VARCHAR'")).collect();
+    // DuckDB would reserve sixteen times the longest line that it allows.
+    let longest = longest_line.max(1 << 21) + 1;
     let source = format!(
         "read_csv({}, auto_detect = false, header = false, delim = ',', quote = '\"', escape = '\"', nullstr = '', \
-         allow_quoted_nulls = false, max_line_size = 268435456, columns = {{{}}})",
+         allow_quoted_nulls = false, max_line_size = {longest}, buffer_size = {}, columns = {{{}}})",
         local_engine::file(csv),
+        longest * 4,
         fields.join(", ")
     );
     let column = |ix: usize, kind: &str| format!("CAST(c{ix} AS {kind})");
@@ -655,9 +667,10 @@ pub async fn export_rows(
     if writing.rows != count {
         return Err(format!("{} of {count} rows were written, so the file was not kept.", writing.rows));
     }
-    let mut note = None;
+    let mut note = (writing.empty_texts > 0)
+        .then(|| format!("{} empty texts are empty cells now: Excel does not tell them from NULL.", writing.empty_texts));
     if let Some(engine) = engine {
-        let (made, kept) = write_parquet(&engine, &written, &writing.names, &types, &cancel).await?;
+        let (made, kept) = write_parquet(&engine, &written, &writing.names, &types, writing.longest_line, &cancel).await?;
         std::fs::copy(&made, target.path()).map_err(failed)?;
         engine.stop().await;
         if !kept.is_empty() {

@@ -59,9 +59,14 @@ pub struct Workplace(PathBuf);
 impl Workplace {
     pub fn new() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!("thoptera-{}", uuid::Uuid::new_v4()));
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = {
+            let mut builder = std::fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = std::fs::DirBuilder::new();
         builder.create(&path).map_err(|error| format!("No working folder: {error}"))?;
         // Without the links in the path, which DuckDB compares after it resolved them.
         Ok(Self(path.canonicalize().unwrap_or(path)))
