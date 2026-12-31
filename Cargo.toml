@@ -66,6 +66,8 @@ chrono = { version = "0.4", features = ["serde"] }
 # Exact sums and comparisons of what the servers send. In the tree anyway.
 num-bigint = "0.4"
 quick-xml = "0.41"
+fake = "5.1"
+rand = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "6"
 iana-time-zone = "0.1"

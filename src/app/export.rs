@@ -667,10 +667,12 @@ pub async fn export_rows(
     if writing.rows != count {
         return Err(format!("{} of {count} rows were written, so the file was not kept.", writing.rows));
     }
-    let mut note = (writing.empty_texts > 0)
-        .then(|| format!("{} empty texts are empty cells now: Excel does not tell them from NULL.", writing.empty_texts));
+    let mut note = (writing.empty_texts > 0).then(|| {
+        format!("{} empty texts are empty cells now: Excel does not tell them from NULL.", writing.empty_texts)
+    });
     if let Some(engine) = engine {
-        let (made, kept) = write_parquet(&engine, &written, &writing.names, &types, writing.longest_line, &cancel).await?;
+        let (made, kept) =
+            write_parquet(&engine, &written, &writing.names, &types, writing.longest_line, &cancel).await?;
         std::fs::copy(&made, target.path()).map_err(failed)?;
         engine.stop().await;
         if !kept.is_empty() {

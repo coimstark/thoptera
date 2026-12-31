@@ -439,6 +439,8 @@ pub struct QueryViewCallbacks {
     pub on_run: crate::features::UiFn,
     pub on_run_all: crate::features::UiFn,
     pub on_explain: crate::features::UiFn,
+    /// Runs the statement for its plan, after asking.
+    pub on_measure: crate::features::UiFn,
     pub on_cancel: crate::features::UiFn,
     pub on_format: crate::features::UiFn,
     pub on_tx_begin: crate::features::UiFn,
@@ -816,7 +818,17 @@ pub fn render_query_workspace(
                             cx.notify();
                         });
                     });
-                d.child(div().flex().flex_shrink_0().child(switch))
+                let measure = callbacks.on_measure.clone();
+                let measures = matches!(state.db_type, DatabaseType::Postgres | DatabaseType::Mysql);
+                d.child(div().flex().flex_shrink_0().gap(px(8.0)).child(switch).when(measures, |d| {
+                    d.child(
+                        Button::new("q-plan-measure", "Run and Measure…")
+                            .outline()
+                            .small()
+                            .disabled(state.running)
+                            .on_click(move |_, window, cx| measure(window, cx)),
+                    )
+                }))
             })
             .child(
                 div().flex_1().min_h_0().child(match (&state.plan_table, &state.plan_text) {

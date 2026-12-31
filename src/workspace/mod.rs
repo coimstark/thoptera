@@ -830,6 +830,12 @@ impl ThopteraWorkspace {
                             });
                         }
                     }),
+                    on_measure: Rc::new({
+                        let (this, query) = (this.clone(), q_exp.clone());
+                        move |window, cx| {
+                            let _ = this.update(cx, |ws, cx| ws.measure_query_entity(query.clone(), window, cx));
+                        }
+                    }),
                     on_explain: Rc::new({
                         let this = this.clone();
                         move |window, cx| {

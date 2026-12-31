@@ -3,8 +3,10 @@
 
 pub mod compare;
 pub mod dependencies;
+pub mod dictionary;
 pub mod engine;
 pub mod export;
+pub mod generate;
 pub mod import;
 pub mod profile;
 pub mod search;
@@ -40,11 +42,21 @@ pub enum ToolKind {
     Import,
     Compare,
     Dependencies,
+    Dictionary,
+    Generate,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 6] =
-        [Self::Search, Self::Profile, Self::Export, Self::Import, Self::Compare, Self::Dependencies];
+    pub const ALL: [Self; 8] = [
+        Self::Search,
+        Self::Profile,
+        Self::Export,
+        Self::Import,
+        Self::Compare,
+        Self::Dependencies,
+        Self::Dictionary,
+        Self::Generate,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -54,6 +66,8 @@ impl ToolKind {
             Self::Import => "Import",
             Self::Compare => "Compare Rows",
             Self::Dependencies => "Dependencies",
+            Self::Dictionary => "Data Dictionary",
+            Self::Generate => "Generate Data",
         }
     }
 
@@ -65,6 +79,8 @@ impl ToolKind {
             Self::Import => NavIconKind::Import,
             Self::Compare => NavIconKind::GridView,
             Self::Dependencies => NavIconKind::Model,
+            Self::Dictionary => NavIconKind::Info,
+            Self::Generate => NavIconKind::AddRow,
         }
     }
 

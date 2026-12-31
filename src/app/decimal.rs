@@ -82,6 +82,11 @@ impl Decimal {
         Self { mantissa: (doubled + half) / (count * 2i32), scale }
     }
 
+    /// The number times 10^`decimals`, if that is whole and not too large.
+    pub fn scaled(&self, decimals: u32) -> Option<i64> {
+        (self.scale <= decimals).then(|| self.at_scale(decimals))?.try_into().ok()
+    }
+
     pub fn is_zero(&self) -> bool {
         self.mantissa.sign() == Sign::NoSign
     }

@@ -70,10 +70,12 @@ fn application_menus() -> Vec<Menu> {
         Menu::new("Tools").items([
             MenuItem::action("Find in Database…", OpenTool(ToolKind::Search)),
             MenuItem::action("Dependencies", OpenTool(ToolKind::Dependencies)),
+            MenuItem::action("Data Dictionary…", OpenTool(ToolKind::Dictionary)),
             MenuItem::action("Data Profile", OpenTool(ToolKind::Profile)),
             MenuItem::action("Compare Rows", OpenTool(ToolKind::Compare)),
             MenuItem::action("Export…", OpenTool(ToolKind::Export)),
             MenuItem::action("Import…", OpenTool(ToolKind::Import)),
+            MenuItem::action("Generate Data…", OpenTool(ToolKind::Generate)),
             MenuItem::separator(),
             MenuItem::action("Structure Synchronization", OpenSchemaDiff),
             MenuItem::action("Data Synchronization", OpenDataCompare),

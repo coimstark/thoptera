@@ -15,7 +15,9 @@ use crate::features::query::QueryTabState;
 use crate::features::query::completion::Goto;
 use crate::features::tools::compare::CompareView;
 use crate::features::tools::dependencies::DependenciesView;
+use crate::features::tools::dictionary::DictionaryView;
 use crate::features::tools::export::ExportView;
+use crate::features::tools::generate::GenerateView;
 use crate::features::tools::import::ImportView;
 use crate::features::tools::profile::ProfileView;
 use crate::features::tools::search::SearchView;
@@ -158,6 +160,12 @@ impl ThopteraWorkspace {
                     }
                     ToolKind::Dependencies => {
                         ToolTab::new(kind, &place, cx.new(|cx| DependenciesView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Dictionary => {
+                        ToolTab::new(kind, &place, cx.new(|cx| DictionaryView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Generate => {
+                        ToolTab::new(kind, &place, cx.new(|cx| GenerateView::new(place.clone(), window, cx)))
                     }
                     ToolKind::Profile => {
                         ToolTab::new(kind, &place, cx.new(|cx| ProfileView::new(place.clone(), window, cx)))

@@ -74,6 +74,8 @@ impl ThopteraWorkspace {
                         IconName::GitBranch,
                         Box::new(OpenTool(ToolKind::Dependencies)),
                     ),
+                    ("Generate Data", "Rows for Tests", IconName::Plus, Box::new(OpenTool(ToolKind::Generate))),
+                    ("Data Dictionary", "Document", IconName::Info, Box::new(OpenTool(ToolKind::Dictionary))),
                     ("Compare Rows", "Differences", IconName::Table, Box::new(OpenTool(ToolKind::Compare))),
                     ("Import", "File to a Table", IconName::Download, Box::new(OpenTool(ToolKind::Import))),
                     ("Check for Updates", "New Version", IconName::Download, Box::new(CheckForUpdates)),

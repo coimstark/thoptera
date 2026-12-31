@@ -1880,6 +1880,38 @@ impl ThopteraWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.plan_query(q_entity, false, window, cx);
+    }
+
+    /// Runs the statement and shows how long each step took. It runs, so this is asked first.
+    pub fn measure_query_entity(
+        &mut self,
+        q_entity: Entity<QueryTabState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = cx.weak_entity();
+        confirm(
+            window,
+            cx,
+            "Run and measure?",
+            "The server runs this statement completely to measure its steps, and its rows are thrown away. It takes as long as the statement does. Functions that it calls run too.",
+            "Run and Measure",
+            false,
+            move |window, cx| {
+                let query = q_entity.clone();
+                let _ = ws.update(cx, |ws, cx| ws.plan_query(query, true, window, cx));
+            },
+        );
+    }
+
+    fn plan_query(
+        &mut self,
+        q_entity: Entity<QueryTabState>,
+        measure: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(state) = cx.global::<AppServices>().app_state() else { return };
         let q = q_entity.read(cx);
         if q.running {
@@ -1914,6 +1946,17 @@ impl ThopteraWorkspace {
             toast(window, cx, Status::Warning, "No plan with parameters on this database", Some(detail.into()));
             return;
         }
+        let measured = measure.then(|| {
+            let sent = bound.as_ref().map_or(sql.as_str(), |(sql, _)| sql.as_str());
+            crate::app::query_ops::measuring_sql(sent, q.db_type, q.completion_catalog.borrow().mariadb)
+        });
+        let measured = match measured.transpose() {
+            Ok(measured) => measured,
+            Err(problem) => {
+                toast(window, cx, Status::Warning, "This cannot be measured", Some(problem.into()));
+                return;
+            }
+        };
         let conn_id_for_check = conn_id.clone();
         let seq = q_entity.update(cx, |st, cx| {
             let seq = st.begin_execution(conn_id.clone(), sql.clone());
@@ -1925,9 +1968,14 @@ impl ThopteraWorkspace {
         self.active_query_cancels.insert(q_entity.entity_id(), cancel.clone());
         let rt = cx.global::<DbRuntime>();
         let fut = rt.run(cancel, move |tok| async move {
-            match bound {
-                None => explain_sql(state, conn_id, database, schema, sql, tok).await,
-                Some((sql, values)) => {
+            match (bound, measured) {
+                (None, Some(sql)) => crate::app::execute_sql(state, conn_id, database, schema, sql, None, tok).await,
+                (Some((_, values)), Some(sql)) => {
+                    let plan = crate::app::execute_sql(state, conn_id, database, schema, sql, None, tok);
+                    dbx_drivers::bound::with_bound_values(values, plan).await
+                }
+                (None, None) => explain_sql(state, conn_id, database, schema, sql, tok).await,
+                (Some((sql, values)), None) => {
                     let plan = explain_sql(state, conn_id, database, schema, sql, tok);
                     dbx_drivers::bound::with_bound_values(values, plan).await
                 }

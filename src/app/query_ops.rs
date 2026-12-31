@@ -146,6 +146,26 @@ pub async fn explain_sql(
     Ok(plan_to_query_result(plan, started.elapsed().as_millis()))
 }
 
+/// The statement that runs `sql` and returns its plan with what was measured. Only for what reads.
+pub fn measuring_sql(sql: &str, db_type: DatabaseType, mariadb: bool) -> Result<String, String> {
+    use dbx_core::query_execution_sql::{ExplainSqlOptions, build_explain_sql};
+    let options =
+        ExplainSqlOptions { database_type: Some(db_type), format: None, analyze: Some(true), sql: sql.to_string() };
+    let built = build_explain_sql(options);
+    match (db_type, built.sql) {
+        (DatabaseType::Postgres, Some(sql)) => Ok(sql),
+        // The engine knows what is safe here, and builds only the estimate.
+        (DatabaseType::Mysql, Some(_)) => {
+            let sql = sql.trim().trim_end_matches(';').trim_end();
+            Ok(if mariadb { format!("ANALYZE FORMAT=JSON {sql}") } else { format!("EXPLAIN ANALYZE {sql}") })
+        }
+        (DatabaseType::Postgres | DatabaseType::Mysql, None) => {
+            Err("Only one statement that reads can be measured: it runs.".into())
+        }
+        _ => Err("Measured plans are available for PostgreSQL, MySQL and MariaDB.".into()),
+    }
+}
+
 /// Presents a DBX plan as a result table: structured rows keep their columns,
 /// documents and text plans become one line per row.
 fn plan_to_query_result(plan: PluginPlanResult, execution_time_ms: u128) -> db::QueryResult {

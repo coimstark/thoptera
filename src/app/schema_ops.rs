@@ -739,33 +739,19 @@ pub async fn export_database_docs(
     let content = match format {
         DocsExportFormat::Html => to_standalone_html(&snapshot, &annotations, "en")?,
         DocsExportFormat::Dbml => to_dbml(&snapshot).text,
-        DocsExportFormat::Markdown => render_markdown_snapshot(&snapshot),
+        DocsExportFormat::Markdown => {
+            let options = super::dictionary::DictionaryOptions {
+                format: super::dictionary::DictionaryFormat::Markdown,
+                tables: String::new(),
+                indexes: true,
+                definitions: true,
+                routines: false,
+            };
+            super::dictionary::render(&snapshot, &[], &options).0
+        }
     };
     tokio::fs::write(&output_path, content).await.map_err(|e| format!("Failed writing documentation: {e}"))?;
     Ok(table_count)
-}
-
-fn render_markdown_snapshot(snapshot: &dbx_core::docs::SchemaSnapshot) -> String {
-    let out = format!("# Database Documentation: {}\n\n", snapshot.project.database.as_deref().unwrap_or("database"));
-    let mut out = out;
-    for t in &snapshot.tables {
-        out.push_str(&format!("## `{}`\n\n", t.name));
-        out.push_str("| Column | Type | Nullable | PK | Default | Comment |\n");
-        out.push_str("|---|---|---|---|---|---|\n");
-        for col in &t.columns {
-            out.push_str(&format!(
-                "| `{}` | `{}` | {} | {} | {} | {} |\n",
-                col.name,
-                col.data_type,
-                if col.is_nullable { "YES" } else { "NO" },
-                if col.is_primary_key { "PK" } else { "" },
-                col.column_default.as_deref().unwrap_or(""),
-                col.comment.as_deref().unwrap_or("")
-            ));
-        }
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]
