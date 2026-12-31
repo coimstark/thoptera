@@ -281,7 +281,11 @@ impl gpui_kit::component::input::CodeActionProvider for Knowledge {
                 end: text.offset_to_position(fix.range.end),
             };
             let edit = TextEdit { range, new_text: fix.text.clone() };
-            Ok(CodeAction { title: fix.title.clone(), data: Some(serde_json::to_value(edit)?), ..CodeAction::default() })
+            Ok(CodeAction {
+                title: fix.title.clone(),
+                data: Some(serde_json::to_value(edit)?),
+                ..CodeAction::default()
+            })
         };
         Task::ready(touched.flat_map(|problem| &problem.fixes).map(action).collect())
     }
@@ -294,7 +298,8 @@ impl gpui_kit::component::input::CodeActionProvider for Knowledge {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        let edit = action.data.ok_or_else(|| anyhow::anyhow!("no edit")).and_then(|edit| Ok(serde_json::from_value(edit)?));
+        let edit =
+            action.data.ok_or_else(|| anyhow::anyhow!("no edit")).and_then(|edit| Ok(serde_json::from_value(edit)?));
         Task::ready(edit.map(|edit: TextEdit| {
             state.update(cx, |state, cx| state.apply_lsp_edits(&vec![edit], window, cx));
         }))

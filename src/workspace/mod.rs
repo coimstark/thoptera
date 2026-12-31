@@ -17,8 +17,8 @@ use uuid::Uuid;
 use crate::app::parameters::QueryParameters;
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
-    CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FindUsages, FocusNavigation, FormatSql, NewConnection,
-    NewQueryTab, NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette,
+    CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FindUsages, FocusNavigation, FormatSql,
+    NewConnection, NewQueryTab, NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette,
     OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff,
     OpenSettings, OpenTransfer, PrevTab, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
     ToggleInspector, ToggleSidebar, ToggleSplitPane,
@@ -50,13 +50,13 @@ use crate::features::objects::{
     collect_category_objects, render_objects_browser,
 };
 use crate::features::plugins::PluginsWorkbenchState;
+use crate::features::query::completion::Goto;
 use crate::features::query::{QueryTabState, QueryViewCallbacks, render_query_workspace};
 use crate::features::schema::{
     DataCompareCallbacks, DataCompareState, SchemaDiffCallbacks, SchemaDiffState, TableStructureCallbacks,
     TableStructureState, render_data_compare_view, render_schema_diff_view, render_table_structure_view,
 };
 use crate::features::settings::{SettingsCallbacks, SettingsSection, SettingsViewProps, render_settings_view};
-use crate::features::query::completion::Goto;
 use crate::features::tools::{OpenTool, ToolTab};
 use crate::features::transfer::TransferWorkbenchState;
 use crate::i18n::{Locale, tr};

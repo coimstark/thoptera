@@ -1226,7 +1226,9 @@ pub fn made(text: &str, db_type: DatabaseType) -> std::collections::HashSet<Stri
         if changes_structure(&text[range.clone()], db_type) {
             let words = tokens(&text[range.clone()], db_type);
             let words = words.iter().filter(|t| matches!(t.kind, Kind::Word | Kind::Quoted));
-            out.extend(words.map(|t| text[range.clone()][t.range.clone()].trim_matches(['"', '`', '[', ']']).to_lowercase()));
+            out.extend(
+                words.map(|t| text[range.clone()][t.range.clone()].trim_matches(['"', '`', '[', ']']).to_lowercase()),
+            );
         }
     }
     out
@@ -1240,4 +1242,67 @@ pub fn changes_structure(text: &str, db_type: DatabaseType) -> bool {
         let changes = ["CREATE", "ALTER", "DROP", "RENAME", "ATTACH", "DETACH"];
         std::mem::replace(&mut first, word == ";") && changes.iter().any(|change| word.eq_ignore_ascii_case(change))
     })
+}
+
+/// Something that a text names, as far as its place tells what it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Mention {
+    /// The schema, if it is written.
+    pub schema: Option<String>,
+    pub name: String,
+    /// It is called like a function, and does not stand where a table does.
+    pub called: bool,
+}
+
+/// The tables and routines that a view or a routine names. Text that is put together while it runs
+/// is not seen.
+pub fn mentions(text: &str, db_type: DatabaseType) -> Vec<Mention> {
+    let all = tokens(text, db_type);
+    let tokens: Vec<_> = all.iter().filter(|t| t.kind != Kind::Comment).collect();
+    let str = |ix: usize| tokens.get(ix).map_or("", |t| &text[t.range.clone()]);
+    let is_name = |ix: usize| match tokens.get(ix).map(|t| t.kind) {
+        Some(Kind::Quoted) => true,
+        Some(Kind::Word) => !is_reserved(str(ix)),
+        _ => false,
+    };
+    let plain = |ix: usize| {
+        let word = str(ix);
+        if tokens[ix].kind == Kind::Quoted { word.trim_matches(['"', '`', '[', ']']).to_string() } else { word.into() }
+    };
+    let (mut out, mut ix, mut tables) = (Vec::<Mention>::new(), 0, false);
+    while ix < tokens.len() {
+        if !is_name(ix) {
+            let word = str(ix).to_ascii_uppercase();
+            tables = match word.as_str() {
+                "FROM" | "JOIN" | "INTO" | "UPDATE" | "TABLE" | "USING" | "REFERENCES" => true,
+                "," | "AS" | "ONLY" | "LATERAL" => tables,
+                _ => false,
+            };
+            ix += 1;
+            continue;
+        }
+        let mut path = vec![plain(ix)];
+        while str(ix + 1) == "." && (is_name(ix + 2) || matches!(tokens.get(ix + 2).map(|t| t.kind), Some(Kind::Word)))
+        {
+            ix += 2;
+            path.push(plain(ix));
+        }
+        ix += 1;
+        let called = str(ix) == "(";
+        let words = ["CALL", "EXECUTE", "EXEC", "PERFORM"];
+        let start = ix.checked_sub(path.len() * 2);
+        let runs = start.is_some_and(|before| words.iter().any(|word| str(before).eq_ignore_ascii_case(word)));
+        if tables || called || runs {
+            let name = path.pop().unwrap_or_default();
+            let mention = Mention { schema: path.pop(), name, called: (called && !tables) || runs };
+            if !out.contains(&mention) {
+                out.push(mention);
+            }
+        }
+        // The name that a table gets here.
+        if tables && is_name(ix) {
+            ix += 1;
+        }
+    }
+    out
 }

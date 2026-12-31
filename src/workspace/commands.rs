@@ -68,6 +68,13 @@ impl ThopteraWorkspace {
                     ("Find in Database", "Search", IconName::Search, Box::new(OpenTool(ToolKind::Search))),
                     ("Data Profile", "Analyze Columns", IconName::ChartBar, Box::new(OpenTool(ToolKind::Profile))),
                     ("Export", "Rows to a File", IconName::Upload, Box::new(OpenTool(ToolKind::Export))),
+                    (
+                        "Dependencies",
+                        "Between Objects",
+                        IconName::GitBranch,
+                        Box::new(OpenTool(ToolKind::Dependencies)),
+                    ),
+                    ("Compare Rows", "Differences", IconName::Table, Box::new(OpenTool(ToolKind::Compare))),
                     ("Import", "File to a Table", IconName::Download, Box::new(OpenTool(ToolKind::Import))),
                     ("Check for Updates", "New Version", IconName::Download, Box::new(CheckForUpdates)),
                     ("About Thoptera", "", IconName::Info, Box::new(OpenAbout)),

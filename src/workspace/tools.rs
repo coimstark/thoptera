@@ -1,6 +1,7 @@
 //! Opens the tools of [`crate::features::tools`], and what they lead to.
 
-use gpui_kit::{Context, Window, prelude::*};
+use gpui_kit::component::table::TableState;
+use gpui_kit::{App, Context, Entity, Window, prelude::*};
 use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
@@ -9,8 +10,11 @@ use crate::app::catalog::{CatalogObject, Place, read_source};
 use crate::app::profile::relation_of_query;
 use crate::app::search::Hit;
 use crate::components::toast;
-use crate::features::data_grid::ReferencedRow;
+use crate::features::data_grid::{DataGridViewState, GridTableDelegate, ReferencedRow};
+use crate::features::query::QueryTabState;
 use crate::features::query::completion::Goto;
+use crate::features::tools::compare::CompareView;
+use crate::features::tools::dependencies::DependenciesView;
 use crate::features::tools::export::ExportView;
 use crate::features::tools::import::ImportView;
 use crate::features::tools::profile::ProfileView;
@@ -19,6 +23,40 @@ use crate::features::tools::{Source, ToolKind, ToolPlace, ToolTab};
 use crate::tasks::DbRuntime;
 
 use super::{DocumentTab, ThopteraWorkspace, WorkspaceSurface, succeeded};
+
+fn rows_of_table(grid: &DataGridViewState, cx: &App) -> Source {
+    let rows = grid.table_state.read(cx).delegate();
+    Source::Table {
+        name: grid.table.clone(),
+        filter: grid.effective_where_clause(cx),
+        key: rows.columns.iter().filter(|name| rows.primary_key_cols.contains(*name)).cloned().collect(),
+        block: rows.block_in_use(),
+        selected: rows.selected_block().is_some(),
+    }
+}
+
+/// `number` tells one of several results.
+fn rows_of_query(
+    query: &QueryTabState,
+    table: &Entity<TableState<GridTableDelegate>>,
+    number: Option<usize>,
+    cx: &App,
+) -> Source {
+    let rows = table.read(cx).delegate();
+    let sql = query.executed_sql.clone().filter(|sql| relation_of_query(sql, query.db_type).is_some());
+    let title = query.title.trim_end_matches(".sql").to_string();
+    let result = match number {
+        Some(number) => query.results.get(number - 1),
+        None => query.last_result.as_ref(),
+    };
+    Source::Query {
+        title: number.map_or(title.clone(), |number| format!("{title}, result {number}")),
+        sql,
+        block: rows.block_in_use(),
+        selected: rows.selected_block().is_some(),
+        cut: result.is_some_and(|result| result.truncated || result.has_more),
+    }
+}
 
 impl ThopteraWorkspace {
     /// The schema of the table or query in front, if it has one.
@@ -34,30 +72,43 @@ impl ThopteraWorkspace {
     /// The rows of the table or query result in front.
     fn front_rows(&self, cx: &Context<Self>) -> Source {
         match self.front_document() {
-            Some(DocumentTab::DataGrid(grid)) => {
-                let grid = grid.read(cx);
-                let rows = grid.table_state.read(cx).delegate();
-                Source::Table {
-                    name: grid.table.clone(),
-                    filter: grid.effective_where_clause(cx),
-                    block: rows.block_in_use(),
-                    selected: rows.selected_block().is_some(),
-                }
-            }
+            Some(DocumentTab::DataGrid(grid)) => rows_of_table(grid.read(cx), cx),
             Some(DocumentTab::Query(query)) => {
                 let query = query.read(cx);
-                let Some(table) = &query.result_table else { return Source::None };
-                let sql = query.executed_sql.clone().filter(|sql| relation_of_query(sql, query.db_type).is_some());
-                Source::Query {
-                    title: query.title.trim_end_matches(".sql").to_string(),
-                    sql,
-                    block: table.read(cx).delegate().block_in_use(),
-                    selected: table.read(cx).delegate().selected_block().is_some(),
-                    cut: query.last_result.as_ref().is_some_and(|result| result.truncated || result.has_more),
-                }
+                query.result_table.as_ref().map_or(Source::None, |table| rows_of_query(query, table, None, cx))
             }
             _ => Source::None,
         }
+    }
+
+    /// Every table and every query result that is open, with its connection.
+    pub fn open_rows(&self, cx: &Context<Self>) -> Vec<ToolPlace> {
+        let mut out = Vec::new();
+        for tab in &self.tabs {
+            let (id, database, schema, sources) = match tab {
+                DocumentTab::DataGrid(grid) => {
+                    let grid = grid.read(cx);
+                    let rows = vec![rows_of_table(grid, cx)];
+                    (Some(grid.connection_id.clone()), grid.database.clone(), grid.schema.clone(), rows)
+                }
+                DocumentTab::Query(query) => {
+                    let query = query.read(cx);
+                    let several = query.result_tables.iter().flatten().count() > 1;
+                    let tables = query.result_tables.iter().enumerate();
+                    let tables = tables.filter_map(|(ix, table)| Some((several.then_some(ix + 1), table.as_ref()?)));
+                    let rows = tables.map(|(number, table)| rows_of_query(query, table, number, cx)).collect();
+                    (query.connection_id.clone(), query.database.clone(), query.schema.clone(), rows)
+                }
+                _ => continue,
+            };
+            let config = id.and_then(|id| self.connections.iter().find(|cfg| cfg.id == id));
+            for source in sources {
+                let (database, schema) = (database.clone(), schema.clone());
+                let workspace = cx.weak_entity();
+                out.push(ToolPlace { config: config.cloned(), database, schema, source, workspace });
+            }
+        }
+        out
     }
 
     pub fn tool_place(&self, cx: &Context<Self>) -> ToolPlace {
@@ -66,7 +117,7 @@ impl ThopteraWorkspace {
             database: self.active_document_database(cx).unwrap_or_default(),
             schema: self.front_schema(cx),
             source: self.front_rows(cx),
-            workspace: cx.entity().downgrade(),
+            workspace: cx.weak_entity(),
         }
     }
 
@@ -99,6 +150,14 @@ impl ThopteraWorkspace {
                     }
                     ToolKind::Import => {
                         ToolTab::new(kind, &place, cx.new(|cx| ImportView::new(place.clone(), window, cx)))
+                    }
+                    ToolKind::Compare => {
+                        let others = self.open_rows(cx);
+                        let view = cx.new(|cx| CompareView::new(place.clone(), others, window, cx));
+                        ToolTab::new(kind, &place, view)
+                    }
+                    ToolKind::Dependencies => {
+                        ToolTab::new(kind, &place, cx.new(|cx| DependenciesView::new(place.clone(), window, cx)))
                     }
                     ToolKind::Profile => {
                         ToolTab::new(kind, &place, cx.new(|cx| ProfileView::new(place.clone(), window, cx)))

@@ -1,19 +1,19 @@
 pub mod background_backup;
 pub mod files;
 
+use gpui_kit::component::input::{GoToDefinition, ToggleCodeActions};
 use gpui_kit::{
     App, Bounds, Menu, MenuItem, Size, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, point, px, size,
 };
-use gpui_kit::component::input::{GoToDefinition, ToggleCodeActions};
 use prism_ui::prelude::ActivePrism as _;
 
 use crate::commands::{
-    CancelQuery, CheckForUpdates, CloseTab, ExplainQuery, FindUsages, FocusNavigation, FormatSql, NewConnection, NewQueryTab,
-    NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter,
-    OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings,
-    OpenTransfer, PrevTab, Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
-    ToggleInspector, ToggleSidebar, ToggleSplitPane,
+    CancelQuery, CheckForUpdates, CloseTab, ExplainQuery, FindUsages, FocusNavigation, FormatSql, NewConnection,
+    NewQueryTab, NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette,
+    OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff,
+    OpenSettings, OpenTransfer, PrevTab, Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply,
+    ToggleAssistant, ToggleInspector, ToggleSidebar, ToggleSplitPane,
 };
 use crate::features::tools::{OpenTool, ToolKind};
 
@@ -69,7 +69,9 @@ fn application_menus() -> Vec<Menu> {
         ]),
         Menu::new("Tools").items([
             MenuItem::action("Find in Database…", OpenTool(ToolKind::Search)),
+            MenuItem::action("Dependencies", OpenTool(ToolKind::Dependencies)),
             MenuItem::action("Data Profile", OpenTool(ToolKind::Profile)),
+            MenuItem::action("Compare Rows", OpenTool(ToolKind::Compare)),
             MenuItem::action("Export…", OpenTool(ToolKind::Export)),
             MenuItem::action("Import…", OpenTool(ToolKind::Import)),
             MenuItem::separator(),

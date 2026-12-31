@@ -5,8 +5,8 @@ use gpui_kit::{AnyElement, App, Entity, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 
 use super::SqlCompletionProvider;
-use super::problems::Severity;
 use super::context::{Expects, Statement, call_at};
+use super::problems::Severity;
 use super::words::help;
 use crate::features::query::QueryTabState;
 use crate::theme::NavicatPalette;

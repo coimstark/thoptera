@@ -1,6 +1,8 @@
 //! Tools that work on a whole database, each in a tab of its own. They share how they are opened,
 //! how they run in the background and how their pages look.
 
+pub mod compare;
+pub mod dependencies;
 pub mod engine;
 pub mod export;
 pub mod import;
@@ -23,6 +25,7 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppServices;
+use crate::app::export::Statement;
 use crate::components::{NavIcon, NavIconKind};
 use crate::features::data_grid::selection::Block;
 use crate::tasks::DbRuntime;
@@ -35,10 +38,13 @@ pub enum ToolKind {
     Profile,
     Export,
     Import,
+    Compare,
+    Dependencies,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 4] = [Self::Search, Self::Profile, Self::Export, Self::Import];
+    pub const ALL: [Self; 6] =
+        [Self::Search, Self::Profile, Self::Export, Self::Import, Self::Compare, Self::Dependencies];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -46,6 +52,8 @@ impl ToolKind {
             Self::Profile => "Data Profile",
             Self::Export => "Export",
             Self::Import => "Import",
+            Self::Compare => "Compare Rows",
+            Self::Dependencies => "Dependencies",
         }
     }
 
@@ -55,12 +63,14 @@ impl ToolKind {
             Self::Profile => NavIconKind::Monitor,
             Self::Export => NavIconKind::Export,
             Self::Import => NavIconKind::Import,
+            Self::Compare => NavIconKind::GridView,
+            Self::Dependencies => NavIconKind::Model,
         }
     }
 
     /// It works on the rows of one document, so that each of them can have its own tab.
     pub fn is_about_rows(self) -> bool {
-        matches!(self, Self::Profile | Self::Export)
+        matches!(self, Self::Profile | Self::Export | Self::Compare)
     }
 
     /// Whether it needs an open connection to begin with.
@@ -84,6 +94,47 @@ pub struct ToolPlace {
     pub workspace: WeakEntity<ThopteraWorkspace>,
 }
 
+impl ToolPlace {
+    pub fn block(&self) -> Option<&Block> {
+        match &self.source {
+            Source::Table { block, .. } | Source::Query { block, .. } => Some(block),
+            Source::None => None,
+        }
+    }
+
+    /// The statement that returns all rows of the source, or some of its columns.
+    pub fn statement(&self, columns: Option<&[String]>) -> Result<Statement, String> {
+        const ONE: &str = "Only one statement that reads can be read completely.";
+        let config = self.config.clone().ok_or("The connection is gone.")?;
+        let (database, schema) = (self.database.clone(), self.schema.clone());
+        let all = match &self.source {
+            Source::Table { name, filter, .. } => Statement::table(config, database, schema, name, filter),
+            Source::Query { sql: Some(sql), .. } if columns.is_some() => {
+                let from = crate::app::profile::relation_of_query(sql, config.db_type).ok_or(ONE)?;
+                Statement { config, database, schema, sql: format!("SELECT * FROM {from}") }
+            }
+            Source::Query { sql: Some(sql), .. } => {
+                let sql = sql.trim().trim_end_matches(';').to_string();
+                Statement { config, database, schema, sql }
+            }
+            _ => return Err(ONE.into()),
+        };
+        Ok(match columns {
+            Some(columns) => all.with_columns(columns),
+            None => all,
+        })
+    }
+
+    /// The source in words, with its connection.
+    pub fn label(&self) -> String {
+        let source = self.source.title().unwrap_or("nothing");
+        match &self.config {
+            Some(config) => format!("{source} · {}", config.name),
+            None => source.to_string(),
+        }
+    }
+}
+
 /// The rows a tool begins with: those of the document in front.
 #[derive(Clone, Default)]
 pub enum Source {
@@ -93,6 +144,8 @@ pub enum Source {
         name: String,
         /// The filter of the grid, without `WHERE`.
         filter: String,
+        /// The columns of the primary key.
+        key: Vec<String>,
         /// The rows that are loaded, or the selected ones.
         block: Block,
         /// Something is selected.

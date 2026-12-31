@@ -769,11 +769,7 @@ fn says_what_the_database_does_not_have() {
             "{db:?}"
         );
         assert_eq!(marked_on(db, "UPDATE ordrs SET id = 1 WHERE id = 2"), one("ordrs", "orders"), "{db:?}");
-        assert_eq!(
-            marked_on(db, "SELECT id FROM orders WHERE placed_on = NULL"),
-            one("= NULL", "IS NULL"),
-            "{db:?}"
-        );
+        assert_eq!(marked_on(db, "SELECT id FROM orders WHERE placed_on = NULL"), one("= NULL", "IS NULL"), "{db:?}");
         assert_eq!(
             marked_on(db, "SELECT id FROM orders WHERE placed_on <> NULL"),
             one("<> NULL", "IS NOT NULL"),
@@ -840,12 +836,24 @@ fn a_word_has_a_meaning() {
         let about = found.as_ref().map(|meaning| provider.about(meaning));
         (found, about.unwrap_or_default())
     };
-    for text in ["SELECT * FROM |orders", "SELECT * FROM ord|ers o", "SELECT * FROM shop.orders|", "SELECT |orders.id FROM orders"] {
+    for text in [
+        "SELECT * FROM |orders",
+        "SELECT * FROM ord|ers o",
+        "SELECT * FROM shop.orders|",
+        "SELECT |orders.id FROM orders",
+    ] {
         let (found, about) = meaning(Postgres, text);
-        assert!(matches!(&found, Some(Meaning::Object { schema, object }) if schema == "shop" && object.name == "orders"), "{text}: {found:?}");
+        assert!(
+            matches!(&found, Some(Meaning::Object { schema, object }) if schema == "shop" && object.name == "orders"),
+            "{text}: {found:?}"
+        );
         assert!(about.contains("Columns: id"), "{about}");
     }
-    for text in ["SELECT o.pla|ced_on FROM orders o", "SELECT id FROM orders WHERE |placed_on > 1", "UPDATE orders SET placed_on| = 1"] {
+    for text in [
+        "SELECT o.pla|ced_on FROM orders o",
+        "SELECT id FROM orders WHERE |placed_on > 1",
+        "UPDATE orders SET placed_on| = 1",
+    ] {
         let (found, about) = meaning(Mysql, text);
         assert!(
             matches!(&found, Some(Meaning::Column { table: Some((_, table)), column, .. }) if table == "orders" && column.kind == "date"),
@@ -864,4 +872,20 @@ fn a_word_has_a_meaning() {
     let (found, _) = meaning(Postgres, "SELECT order_price|(id) FROM orders");
     assert!(matches!(found, Some(Meaning::Object { object, .. }) if object.kind == "FUNCTION"));
     assert!(meaning(Postgres, "SELECT 'ord|ers'").0.is_none());
+}
+
+#[test]
+fn a_text_names_tables_and_routines() {
+    let named = |text| {
+        let one = |m: Mention| {
+            format!("{}{}{}", m.schema.map(|s| s + ".").unwrap_or_default(), m.name, if m.called { "()" } else { "" })
+        };
+        mentions(text, Postgres).into_iter().map(one).collect::<Vec<_>>()
+    };
+    let text = "SELECT o.id, total(o.id) FROM shop.orders o, items i JOIN \"Big Sale\" s ON s.id = o.id -- FROM nothing\n WHERE x IN (SELECT y FROM late)";
+    assert_eq!(named(text), ["total()", "shop.orders", "items", "Big Sale", "late"]);
+    assert_eq!(
+        named("BEGIN INSERT INTO log(a) VALUES (now()); CALL stock.refill; END"),
+        ["log", "now()", "stock.refill()"]
+    );
 }

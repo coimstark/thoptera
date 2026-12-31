@@ -180,6 +180,51 @@ pub async fn read_rows(
     if stopped || cancel.is_cancelled() { Err("Cancelled".into()) } else { Ok(rows) }
 }
 
+/// Rows that are kept in memory.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptRows {
+    pub columns: Vec<String>,
+    pub types: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
+struct Keeper(Mutex<KeptRows>, usize);
+
+impl RowReceiver for Keeper {
+    fn columns(&self, names: &[String], types: &[String]) -> Result<(), String> {
+        let mut kept = self.0.lock().expect("one reader");
+        (kept.columns, kept.types) = (names.to_vec(), types.to_vec());
+        Ok(())
+    }
+
+    fn row(&self, row: &[Value]) -> Result<(), String> {
+        let mut kept = self.0.lock().expect("one reader");
+        if kept.rows.len() == self.1 {
+            return Err(format!("There are more than {} rows. Use a filter, or a statement with fewer.", self.1));
+        }
+        kept.rows.push(row.to_vec());
+        Ok(())
+    }
+}
+
+/// Reads every row of a statement into memory. More than `most` is an error: a part would look like the whole.
+pub async fn keep_rows(
+    state: &Arc<AppState>,
+    statement: &Statement,
+    most: usize,
+    progress: impl Fn(u64) + Send + Sync,
+    cancel: CancellationToken,
+) -> Result<KeptRows, String> {
+    super::connect_connection(state.clone(), statement.config.clone()).await?;
+    let keeper = Keeper(Mutex::default(), most);
+    let read = read_rows(state, statement, &keeper, progress, cancel).await?;
+    let kept = keeper.0.into_inner().expect("one reader");
+    if kept.rows.len() as u64 != read {
+        return Err(format!("{} of {read} rows arrived.", kept.rows.len()));
+    }
+    Ok(kept)
+}
+
 /// Where a cell is, for a message.
 fn place(row: u64, column: &str) -> String {
     format!("row {row}, column {column}")

@@ -7,7 +7,7 @@ use prism_ui::prelude::*;
 
 use super::engine::EngineSetup;
 use super::{Job, Source, Tool, ToolKind, ToolPlace, field, line, page, switch};
-use crate::app::export::{ExportOptions, Exported, FileFormat, Rows, Statement, export_rows};
+use crate::app::export::{ExportOptions, Exported, FileFormat, Rows, export_rows};
 use crate::app::search::is_meant;
 use crate::features::data_grid::selection::Block;
 use crate::platform::files::choose_new_file;
@@ -82,27 +82,8 @@ impl ExportView {
             let rows = block.rows.iter().map(|row| places.iter().filter_map(|ix| row.get(*ix).cloned()).collect());
             return Ok(Rows::Here { columns: pick(&block.columns), types: pick(&block.types), rows: rows.collect() });
         }
-        let config = self.place.config.clone().ok_or("The connection is gone.")?;
-        let (database, schema) = (self.place.database.clone(), self.place.schema.clone());
-        let statement = match &self.place.source {
-            Source::Table { name, filter, .. } => {
-                let statement = Statement::table(config, database, schema, name, filter);
-                let names: Vec<_> = places.iter().map(|ix| block.columns[*ix].clone()).collect();
-                if some { statement.with_columns(&names) } else { statement }
-            }
-            Source::Query { sql: Some(sql), .. } if some => {
-                let from = crate::app::profile::relation_of_query(sql, config.db_type);
-                let from = from.ok_or("Only one statement that reads can be exported completely.")?;
-                let sql = format!("SELECT * FROM {from}");
-                let names: Vec<_> = places.iter().map(|ix| block.columns[*ix].clone()).collect();
-                Statement { config, database, schema, sql }.with_columns(&names)
-            }
-            Source::Query { sql: Some(sql), .. } => {
-                let sql = sql.trim().trim_end_matches(';').to_string();
-                Statement { config, database, schema, sql }
-            }
-            _ => return Err("Only one statement that reads can be exported completely.".into()),
-        };
+        let names: Vec<_> = places.iter().map(|ix| block.columns[*ix].clone()).collect();
+        let statement = self.place.statement(some.then_some(names.as_slice()))?;
         Ok(Rows::Statement(Box::new(statement)))
     }
 

@@ -45,6 +45,15 @@ pub struct Place {
     pub schema: String,
 }
 
+/// `place` with the schema that names without one belong to, if it has none.
+pub async fn home_place(state: &Arc<AppState>, cfg: &ConnectionConfig, place: Place) -> Result<Place, String> {
+    if !place.schema.is_empty() || matches!(cfg.db_type, DatabaseType::Sqlite | DatabaseType::Mysql) {
+        return Ok(place);
+    }
+    let home = list_places(state, &cfg.id, cfg.db_type, &place.database, "").await?;
+    Ok(Place { schema: home.schema, ..place })
+}
+
 /// The schema called `schema`, or every one that belongs to users when it is empty.
 pub async fn places_to_read(
     state: &Arc<AppState>,

@@ -29,8 +29,8 @@ mod words;
 
 use crate::app::{NamedColumn, NamedObject};
 use crate::persistence::Snippet;
-pub use context::changes_structure;
 use context::{Bare, Expects, Name, Place, Source, Statement};
+pub use context::{Mention, changes_structure, mentions};
 use dbx_core::db::ForeignKeyInfo;
 pub use guide::{Guide, render_guide};
 pub use load::{load, with_keys};

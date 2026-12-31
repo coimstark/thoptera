@@ -39,13 +39,46 @@ const MOST_STATEMENTS: usize = 50;
 
 /// Columns that a table has without listing them, and words that only look like columns.
 const HIDDEN: [&str; 24] = [
-    "ctid", "xmin", "xmax", "cmin", "cmax", "oid", "tableoid", "rowid", "_rowid_", "rownum", "level", "nextval",
-    "currval", "user", "sysdate", "systimestamp", "uid", "sessiontimezone", "dbtimezone", "connect_by_isleaf",
-    "connect_by_iscycle", "ora_rowscn", "default", "dual",
+    "ctid",
+    "xmin",
+    "xmax",
+    "cmin",
+    "cmax",
+    "oid",
+    "tableoid",
+    "rowid",
+    "_rowid_",
+    "rownum",
+    "level",
+    "nextval",
+    "currval",
+    "user",
+    "sysdate",
+    "systimestamp",
+    "uid",
+    "sessiontimezone",
+    "dbtimezone",
+    "connect_by_isleaf",
+    "connect_by_iscycle",
+    "ora_rowscn",
+    "default",
+    "dual",
 ];
 const HIDDEN_TABLES: [&str; 14] = [
-    "pg_", "sqlite_", "information_schema", "sys", "dba_", "all_", "user_", "v$", "gv$", "v_$", "dual", "nls_",
-    "duckdb_", "#",
+    "pg_",
+    "sqlite_",
+    "information_schema",
+    "sys",
+    "dba_",
+    "all_",
+    "user_",
+    "v$",
+    "gv$",
+    "v_$",
+    "dual",
+    "nls_",
+    "duckdb_",
+    "#",
 ];
 
 impl SqlCompletionProvider {
@@ -73,7 +106,9 @@ impl SqlCompletionProvider {
                 finding.fixes.iter_mut().for_each(|fix| fix.range = moved(&fix.range));
             }
         }
-        out.retain(|finding| finding.severity == Severity::Notice || !(finding.range.start..=finding.range.end).contains(&cursor));
+        out.retain(|finding| {
+            finding.severity == Severity::Notice || !(finding.range.start..=finding.range.end).contains(&cursor)
+        });
         out.sort_by_key(|finding| finding.range.start);
         out.dedup_by(|a, b| a.range == b.range);
         (out, needs.found)
@@ -101,7 +136,9 @@ impl SqlCompletionProvider {
         }
         let dialect = serde_json::to_value(self.db_type).ok();
         // Whether the engine's parser understands it: otherwise a word may not be what it seems.
-        let Ok(analysis) = analyze_sql_references(text, dialect.as_ref().and_then(|name| name.as_str())) else { return };
+        let Ok(analysis) = analyze_sql_references(text, dialect.as_ref().and_then(|name| name.as_str())) else {
+            return;
+        };
         if !needs.catalog.known {
             return;
         }
@@ -229,7 +266,8 @@ impl SqlCompletionProvider {
                 let of: Vec<Columns> = visible.iter().map(|source| needs.columns(statement, source, 0)).collect();
                 let owners: Vec<_> = visible.iter().zip(&of).filter(|(_, columns)| has(columns)).collect();
                 if owners.is_empty() {
-                    let sure = visible.iter().zip(&of).all(|(s, columns)| is_table(s, needs) && !columns.list.is_empty());
+                    let sure =
+                        visible.iter().zip(&of).all(|(s, columns)| is_table(s, needs) && !columns.list.is_empty());
                     if !sure {
                         return None;
                     }
