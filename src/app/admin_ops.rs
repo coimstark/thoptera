@@ -380,7 +380,7 @@ pub async fn run_import_watched(
         continue_on_error: plan.settings.continue_on_error,
     };
     let report = |event: TableImportProgress| {
-        let all = Some(event.total_rows as u64).filter(|_| event.total_rows_exact);
+        let all = event.total_rows_exact.then_some(event.total_rows as u64);
         progress(event.rows_imported as u64, all);
     };
     Box::pin(import_table_file_core(

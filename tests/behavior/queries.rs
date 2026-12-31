@@ -25,6 +25,8 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { name: "query::a_plan_is_shown", feature: "Explain", run: a_plan_is_shown },
     Scenario { name: "query::a_transaction_is_taken_back_and_kept", feature: "Manual transactions", run: transaction },
     Scenario { name: "query::a_schema_decides_which_table_is_meant", feature: "Object tree", run: schemas },
+    scenario("query::a_wrong_name_is_marked_and_mended", a_wrong_name_is_marked_and_mended),
+    scenario("query::a_name_leads_to_its_table_and_uses", a_name_leads_to_its_table_and_uses),
     scenario("completion::schemas_of_a_server_are_told_apart", completion_with_schemas),
 ];
 
@@ -47,6 +49,40 @@ fn a_mistake_is_shown_and_corrected(folder: &Path) {
     write(&mut app, "select name from products");
     app.press("main-enter");
     app.wait_for_at("Two-person tent", below);
+}
+
+fn a_wrong_name_is_marked_and_mended(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    write(&mut app, "select nam from products where price > 1");
+    app.wait_for("products has no column called nam.");
+    app.press("home");
+    for _ in 0..8 {
+        app.press("right");
+    }
+    app.press("alt-enter");
+    app.wait_for("Change to name");
+    app.press("enter");
+    app.until("the right name", |app| (app.sql() == "select name from products where price > 1").then_some(()));
+    app.wait_until_gone("products has no column called nam.");
+    app.press("main-enter");
+    app.wait_for_at("Two-person tent", below);
+    // What the shop does not have at all is said too, and a condition that is never true.
+    write(&mut app, "select * from produts;\nselect name from products where price = null");
+    app.wait_for("main has no table or view called produts.");
+    app.wait_for("and 1 more");
+}
+
+fn a_name_leads_to_its_table_and_uses(folder: &Path) {
+    let mut app = Shop::new(folder).query();
+    write(&mut app, "select name from products");
+    app.press("shift-f12");
+    app.wait_for_part("found");
+    app.wait_for("Find in Database");
+    app.click("Query 1.sql");
+    app.wait_for("select name from products");
+    app.press("f12");
+    // The table opens beside the query.
+    app.wait_for("Two-person tent");
 }
 
 fn only_the_statement_at_the_cursor_runs(folder: &Path) {

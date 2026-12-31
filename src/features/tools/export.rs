@@ -103,7 +103,7 @@ impl ExportView {
             }
             _ => return Err("Only one statement that reads can be exported completely.".into()),
         };
-        Ok(Rows::Statement(statement))
+        Ok(Rows::Statement(Box::new(statement)))
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,14 +1,20 @@
 //! Reads what the suggestions need, without holding up the typing.
 
-use gpui_kit::component::input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline};
+use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
+use gpui_kit::component::input::{
+    Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline, RopeExt as _,
+};
 use gpui_kit::{Context, Entity, Focusable as _, InteractiveElement, WeakEntity, Window};
 use tokio_util::sync::CancellationToken;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use dbx_core::db::ForeignKeyInfo;
+use dbx_core::query::ExecuteMultiResult;
 
-use super::{Fields, Guide, Need};
+use super::{Fields, Finding, Guide, Meaning, Need, Severity};
+use crate::app::parameters::parameter_names;
 use crate::app::{
     AppServices, NamedColumn, NamedObject, Places, list_completion_columns, list_completion_keys,
     list_completion_names, list_places,
@@ -124,8 +130,91 @@ impl QueryTabState {
             self.read_for_completion(need, window, cx);
         }
         self.present_completion(window, cx);
+        self.check_soon(window, cx);
         // The builder's list of tables shows which are views.
         cx.notify();
+    }
+
+    /// Looks for problems in the text once nobody has typed for a moment.
+    pub(in crate::features::query) fn check_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.checking = Some(cx.spawn_in(window, async move |tab, cx| {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let _ = tab.update_in(cx, |tab, window, cx| tab.check(window, cx));
+        }));
+    }
+
+    fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let (rope, cursor) = (editor.text().clone(), editor.cursor());
+        let text = rope.to_string();
+        let (mut findings, needs) = self.completion.findings(&text, cursor);
+        for need in needs {
+            self.read_for_completion(need, window, cx);
+        }
+        // It says something about the text that was sent, and about no other.
+        findings.extend(self.refused.as_ref().filter(|(sent, _)| *sent == text).map(|(_, finding)| finding.clone()));
+        if *self.completion.problems.borrow() == findings
+            && self.editor.read(cx).diagnostics().is_none_or(|shown| shown.len() == findings.len())
+        {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            let Some(shown) = editor.diagnostics_mut() else { return };
+            shown.reset(&rope);
+            for finding in &findings {
+                let place = rope.offset_to_position(finding.range.start)..rope.offset_to_position(finding.range.end);
+                let severity = match finding.severity {
+                    Severity::Error => DiagnosticSeverity::Error,
+                    Severity::Warning => DiagnosticSeverity::Warning,
+                    Severity::Notice => DiagnosticSeverity::Hint,
+                };
+                shown.push(Diagnostic::new(place, finding.message.clone()).with_severity(severity));
+            }
+            cx.notify();
+        });
+        self.completion.problems.replace(findings);
+        cx.notify();
+    }
+
+    /// Marks where the server found the mistake, if it said that.
+    pub(in crate::features::query) fn mark_refusal(
+        &mut self,
+        failed: &ExecuteMultiResult,
+        at: usize,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.editor.read(cx).value().to_string();
+        self.refused = (|| {
+            let position = failed.error.as_ref()?.error_position()?;
+            let sql = self.executed_sql.as_deref()?;
+            // With parameters another text was sent.
+            if !parameter_names(sql, self.db_type).is_empty() {
+                return None;
+            }
+            let statements = dbx_sql::sql::split_sql_statements(sql);
+            let statement = statements.get(failed.statement_index.unwrap_or(at))?;
+            let start = text.find(sql)? + sql.find(statement.as_str())?;
+            let start = start + statement.char_indices().nth(position.offset as usize)?.0;
+            let word = text[start..].find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(text.len() - start);
+            let end = start + word.max(text[start..].chars().next()?.len_utf8());
+            let range = start..end;
+            Some(Finding { range, message: message.into(), severity: Severity::Error, fixes: Vec::new() })
+        })()
+        .map(|finding| (text, finding));
+        self.check_soon(window, cx);
+    }
+
+    /// The name at the cursor, to search for.
+    pub fn name_at_cursor(&self, cx: &gpui_kit::App) -> Option<String> {
+        let editor = self.editor.read(cx);
+        let (range, meaning) = self.completion.meaning(editor.text(), editor.cursor()).0?;
+        Some(match meaning {
+            Meaning::Object { object, .. } => object.name,
+            Meaning::Column { column, .. } => column.name,
+            _ => editor.text().slice(range).to_string(),
+        })
     }
 
     /// Asks the last question again, if the user still waits where it was asked.

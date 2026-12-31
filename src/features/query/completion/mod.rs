@@ -22,6 +22,8 @@ mod context;
 mod guide;
 mod joins;
 mod load;
+mod meaning;
+mod problems;
 mod templates;
 mod words;
 
@@ -32,6 +34,8 @@ use context::{Bare, Expects, Name, Place, Source, Statement};
 use dbx_core::db::ForeignKeyInfo;
 pub use guide::{Guide, render_guide};
 pub use load::{load, with_keys};
+pub use meaning::{Goto, Knowledge, Meaning};
+pub use problems::{Finding, Severity};
 pub use templates::{Fields, Template, general as general_templates, parse as parse_template};
 pub use words::functions_of;
 use words::{NOT_IN_MARIADB, Words, help, is_reserved};
@@ -309,16 +313,7 @@ impl Suggestions<'_> {
             if fit(&object.name, &self.place.typed).is_none() {
                 continue;
             }
-            let mut about = format!("The {kind} **{}** in {}.", plain(&object.name), plain(schema));
-            if !object.comment.trim().is_empty() {
-                about.push_str(&format!("\n\n{}", plain(object.comment.trim())));
-            }
-            if let Some(columns) = catalog.columns.get(&(schema.to_string(), object.name.clone())) {
-                let names = columns.iter().take(12).map(|column| plain(&column.name)).collect::<Vec<_>>().join(", ");
-                let more = columns.len().saturating_sub(12);
-                let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-                about.push_str(&format!("\n\nColumns: {names}{more}"));
-            }
+            let about = about_object(schema, object, catalog);
             self.name(&object.name, detail, icon, rank, about);
             if let Some(added) = self.found.last_mut().filter(|_| self.linked.contains(&object.name)) {
                 added.order.2 = 1; // Behind the same table with its condition.
@@ -326,6 +321,41 @@ impl Suggestions<'_> {
         }
     }
 }
+
+fn about_object(schema: &str, object: &NamedObject, catalog: &Catalog) -> String {
+    let kind = object.kind.to_lowercase().replace("base table", "table").replace('_', " ");
+    let mut about = format!("The {kind} **{}** in {}.", plain(&object.name), plain(schema));
+    if !object.comment.trim().is_empty() {
+        about.push_str(&format!("\n\n{}", plain(object.comment.trim())));
+    }
+    if let Some(columns) = catalog.columns.get(&(schema.to_string(), object.name.clone())) {
+        let names = columns.iter().take(12).map(|column| plain(&column.name)).collect::<Vec<_>>().join(", ");
+        let more = columns.len().saturating_sub(12);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        about.push_str(&format!("\n\nColumns: {names}{more}"));
+    }
+    about
+}
+
+/// A function of the language with its parameters, its meaning and an example.
+fn about_function(name: &str, parameters: &str) -> String {
+    let (meaning, example) = help(name).unwrap_or_default();
+    let written = if WITHOUT_PARENTHESES.contains(&name) { String::new() } else { format!("({parameters})") };
+    // The first line is all that a narrow window shows.
+    let about = format!("**{}{}** {meaning}", plain(name), plain(&written));
+    with_example(about.trim_end(), example)
+}
+
+const WITHOUT_PARENTHESES: [&str; 8] = [
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "CURRENT_USER",
+    "SESSION_USER",
+    "LOCALTIME",
+    "LOCALTIMESTAMP",
+    "CURRENT_CATALOG",
+];
 
 /// The type of a column with what its keys say, and all of it as text.
 fn describe(column: &NamedColumn, of: &str, key: Option<&ForeignKeyInfo>) -> (String, String) {
@@ -415,6 +445,10 @@ pub struct SqlCompletionProvider {
     pub unasked: Cell<bool>,
     pub offers: RefCell<Vec<Offer>>,
     own: RefCell<Rc<Vec<Snippet>>>,
+    /// What is wrong with the text, for the quick fixes.
+    pub problems: RefCell<Vec<Finding>>,
+    /// Where the last question for a definition leads, if that is not in the text.
+    goes_to: RefCell<Option<Goto>>,
 }
 
 impl SqlCompletionProvider {
@@ -434,6 +468,8 @@ impl SqlCompletionProvider {
             unasked: Cell::default(),
             offers: RefCell::default(),
             own: RefCell::default(),
+            problems: RefCell::default(),
+            goes_to: RefCell::default(),
         }
     }
 
@@ -826,16 +862,6 @@ impl SqlCompletionProvider {
         if matches!(place.expects, Expects::Statement | Expects::Name) {
             return;
         }
-        const WITHOUT_PARENTHESES: [&str; 8] = [
-            "CURRENT_DATE",
-            "CURRENT_TIME",
-            "CURRENT_TIMESTAMP",
-            "CURRENT_USER",
-            "SESSION_USER",
-            "LOCALTIME",
-            "LOCALTIMESTAMP",
-            "CURRENT_CATALOG",
-        ];
         let mariadb = self.catalog.borrow().mariadb;
         for (name, parameters) in &self.words.functions {
             if mariadb && NOT_IN_MARIADB.contains(name) {
@@ -844,11 +870,7 @@ impl SqlCompletionProvider {
             let call = parameters.is_empty() && !WITHOUT_PARENTHESES.contains(name) && !statement.is_called(place);
             let insert = if call { format!("{name}()") } else { name.to_string() };
             let detail = format!("({parameters})");
-            let (meaning, example) = help(name).unwrap_or_default();
-            let written = if WITHOUT_PARENTHESES.contains(name) { String::new() } else { detail.clone() };
-            // The first line is all that a narrow window shows.
-            let about = format!("**{}{}** {meaning}", plain(name), plain(&written));
-            let about = with_example(about.trim_end(), example);
+            let about = about_function(name, parameters);
             let label = name.to_string();
             out.add(name, label, insert, detail, CompletionItemKind::FUNCTION, rank + 1, about);
             // After something complete stands a keyword, so a function has to wait.

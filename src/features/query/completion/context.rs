@@ -208,6 +208,10 @@ pub struct Source {
     group: usize,
     /// The word before it: `FROM`, `JOIN`, a comma…
     at: usize,
+    /// The last part of `path`, if it has one.
+    table: Option<usize>,
+    /// The word that gives it its name, if there is one.
+    called: Option<usize>,
 }
 
 impl Source {
@@ -269,6 +273,20 @@ impl<'a> Statement<'a> {
     /// The statement at `cursor` and the word there. `None` where nothing is to be suggested:
     /// in text, comments, numbers, parameters and new names.
     pub fn at(text: &'a str, cursor: usize, db_type: DatabaseType) -> Option<(Self, Place)> {
+        let (mut st, place) = Self::read(text, cursor, db_type)?;
+        // What is being typed is not a table yet.
+        st.find_sources(Some(&place.range));
+        Some((st, place))
+    }
+
+    /// The same for a statement that nobody is typing: the word at `cursor` counts like the others.
+    pub fn whole(text: &'a str, cursor: usize, db_type: DatabaseType) -> Option<(Self, Place)> {
+        let (mut st, place) = Self::read(text, cursor, db_type)?;
+        st.find_sources(None);
+        Some((st, place))
+    }
+
+    fn read(text: &'a str, cursor: usize, db_type: DatabaseType) -> Option<(Self, Place)> {
         let all = tokens_at(text, cursor, db_type);
         let inside = |t: &Token| t.range.start < cursor && (cursor < t.range.end || (t.open && cursor == t.range.end));
         if all.iter().any(|t| matches!(t.kind, Kind::Text | Kind::Comment) && inside(t)) {
@@ -281,7 +299,6 @@ impl<'a> Statement<'a> {
         let mut st = Self { text, tokens, parents: vec![None], sources: Vec::new(), named: Vec::new() };
         st.find_groups();
         let place = st.place(cursor)?;
-        st.find_sources(&place);
         Some((st, place))
     }
 
@@ -574,9 +591,8 @@ impl<'a> Statement<'a> {
         Some(expects)
     }
 
-    fn find_sources(&mut self, place: &Place) {
-        // What is being typed is not a table yet.
-        let skip = |ix: usize| self.tokens[ix].range == place.range;
+    fn find_sources(&mut self, typing: Option<&Range<usize>>) {
+        let skip = |ix: usize| Some(&self.tokens[ix].range) == typing;
         let (mut sources, mut named) = (Vec::new(), Vec::new());
         for ix in 0..self.tokens.len() {
             let token = &self.tokens[ix];
@@ -591,7 +607,7 @@ impl<'a> Statement<'a> {
             while self.any(at, &["ONLY", "LATERAL", "IF", "NOT", "EXISTS"]) {
                 at += 1;
             }
-            let (mut path, mut body, mut written) = (Vec::new(), None, String::new());
+            let (mut path, mut body, mut written, mut table) = (Vec::new(), None, String::new(), None);
             if self.str(at) == "(" {
                 // What stands in them comes later.
                 if self.groups_tables(at) {
@@ -604,6 +620,7 @@ impl<'a> Statement<'a> {
                 while self.is_name(at) && !skip(at) {
                     path.push(self.unquoted(at));
                     written = self.str(at).to_string();
+                    table = Some(at);
                     at += 1;
                     if self.str(at) != "." {
                         break;
@@ -628,7 +645,9 @@ impl<'a> Statement<'a> {
                 }
             }
             lateral &= body.is_some();
-            sources.push(Source { path, alias, written, body, columns, lateral, group: token.group, at: ix });
+            let called = named.then_some(at).or(table);
+            let group = token.group;
+            sources.push(Source { path, alias, written, body, columns, lateral, group, at: ix, table, called });
         }
         (self.sources, self.named) = (sources, named);
     }
@@ -664,6 +683,8 @@ impl<'a> Statement<'a> {
             lateral: false,
             group,
             at,
+            table: None,
+            called: Some(name),
         })
     }
 
@@ -1055,6 +1076,107 @@ impl<'a> Statement<'a> {
         mine.find(|ix| self.is(*ix, "BY")).is_some_and(|by| self.is(by - 1, "ORDER"))
     }
 
+    /// Where the name of a table stands, without its schema.
+    pub fn table_range(&self, source: &Source) -> Option<Range<usize>> {
+        Some(self.tokens[source.table?].range.clone())
+    }
+
+    /// Where a source gets the name that the statement uses for it.
+    pub fn called_range(&self, source: &Source) -> Option<Range<usize>> {
+        Some(self.tokens[source.called?].range.clone())
+    }
+
+    /// Whether the statement reads or changes this table, and does not make it.
+    pub fn uses(&self, source: &Source) -> bool {
+        let into = self.any(0, &["INSERT", "REPLACE", "MERGE"]);
+        self.any(0, &["SELECT", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE", "MERGE"])
+            && !self.is(source.at, "TABLE")
+            && (into || !self.is(source.at, "INTO"))
+    }
+
+    /// The sources that share the nearest `FROM` with the cursor.
+    pub fn beside(&self, place: &Place) -> Vec<&Source> {
+        let mut visible = self.visible(place);
+        let nearest = visible.first().map(|source| source.group);
+        visible.retain(|source| Some(source.group) == nearest);
+        visible
+    }
+
+    /// Whether the statement itself names something so, as with `AS`.
+    pub fn gives(&self, name: &str) -> bool {
+        (1..self.tokens.len()).any(|ix| {
+            let after = self.is(ix - 1, "AS")
+                || self.is_name(ix - 1)
+                || self.str(ix - 1) == ")"
+                || matches!(self.kind(ix - 1), Some(Kind::Number | Kind::Text));
+            after && self.is_name(ix) && super::same(&self.unquoted(ix), name)
+        })
+    }
+
+    pub fn has(&self, word: &str) -> bool {
+        (0..self.tokens.len()).any(|ix| self.is(ix, word))
+    }
+
+    /// Whether the cursor is in what `GROUP BY` or `ORDER BY` lists.
+    pub fn sorts_or_groups(&self, place: &Place) -> bool {
+        self.clause(place.start, place.group).eq_ignore_ascii_case("BY")
+    }
+
+    /// Whether a dot follows, so that the word only says where another belongs.
+    pub fn qualifies(&self, place: &Place) -> bool {
+        self.str(place.after) == "."
+    }
+
+    /// Comparisons with `NULL` in a condition, which are never true: where, and whether for being unequal.
+    pub fn null_comparisons(&self) -> Vec<(Range<usize>, bool)> {
+        let condition = |ix: usize| {
+            let clause = self.clause(ix, self.tokens[ix].group);
+            ["WHERE", "ON", "HAVING"].iter().any(|c| clause.eq_ignore_ascii_case(c))
+        };
+        let compared = |null: usize| {
+            let last = null.checked_sub(1)?;
+            let before = last.checked_sub(1).map_or("", |ix| self.str(ix));
+            let (first, unequal) = match (before, self.str(last)) {
+                ("!", "=") | ("<", ">") => (last - 1, true),
+                ("<" | ">" | ":", "=") => return None,
+                (_, "=") => (last, false),
+                _ => return None,
+            };
+            Some((self.tokens[first].range.start..self.tokens[null].range.end, unequal))
+        };
+        let nulls = (0..self.tokens.len()).filter(|ix| self.is(*ix, "NULL"));
+        nulls.filter(|ix| condition(*ix)).filter_map(compared).collect()
+    }
+
+    /// The first word of an `UPDATE` or `DELETE` that has no condition.
+    pub fn changes_all(&self) -> Option<Range<usize>> {
+        let limited = (0..self.tokens.len())
+            .any(|ix| self.tokens[ix].group == 0 && self.any(ix, &["WHERE", "LIMIT", "JOIN", "USING", "TOP"]));
+        (self.any(0, &["UPDATE", "DELETE"]) && self.target_or_from() && !limited).then(|| self.tokens[0].range.clone())
+    }
+
+    fn target_or_from(&self) -> bool {
+        self.sources.iter().any(|source| source.group == 0 && self.uses(source))
+    }
+
+    /// A parenthesis that nothing closes or opens, or text whose end is missing.
+    pub fn unbalanced(&self) -> Option<(Range<usize>, &'static str)> {
+        let mut open = Vec::new();
+        for token in &self.tokens {
+            if matches!(token.kind, Kind::Text | Kind::Quoted) && token.open {
+                return Some((token.range.clone(), "The closing quote is missing."));
+            }
+            match &self.text[token.range.clone()] {
+                "(" => open.push(token.range.clone()),
+                ")" if open.pop().is_none() => {
+                    return Some((token.range.clone(), "Nothing opens this parenthesis."));
+                }
+                _ => {}
+            }
+        }
+        open.pop().map(|range| (range, "Nothing closes this parenthesis."))
+    }
+
     /// Whether a parenthesis follows already.
     pub fn is_called(&self, place: &Place) -> bool {
         self.str(place.after) == "("
@@ -1079,6 +1201,35 @@ pub fn call_at(text: &str, cursor: usize, db_type: DatabaseType) -> Vec<(String,
     }
     // The innermost first: around it there can be plain parentheses.
     open.into_iter().rev().filter_map(|(name, at)| Some((name?, at))).collect()
+}
+
+/// Where each statement of `text` stands, without the semicolon.
+pub fn statements(text: &str, db_type: DatabaseType) -> Vec<Range<usize>> {
+    let (mut out, mut start) = (Vec::new(), None);
+    let mut end = 0;
+    for token in tokens(text, db_type).iter().filter(|t| t.kind != Kind::Comment) {
+        if &text[token.range.clone()] == ";" {
+            out.extend(start.take().map(|start| start..end));
+        } else {
+            start.get_or_insert(token.range.start);
+            end = token.range.end;
+        }
+    }
+    out.extend(start.map(|start| start..end));
+    out
+}
+
+/// The names in statements that make or change something, in lower case.
+pub fn made(text: &str, db_type: DatabaseType) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for range in statements(text, db_type) {
+        if changes_structure(&text[range.clone()], db_type) {
+            let words = tokens(&text[range.clone()], db_type);
+            let words = words.iter().filter(|t| matches!(t.kind, Kind::Word | Kind::Quoted));
+            out.extend(words.map(|t| text[range.clone()][t.range.clone()].trim_matches(['"', '`', '[', ']']).to_lowercase()));
+        }
+    }
+    out
 }
 
 /// Whether a text creates, changes or drops something, so that what is known may be wrong.

@@ -73,6 +73,15 @@ impl SearchView {
         }
     }
 
+    /// Searches at once for where `name` is used.
+    pub fn for_usages(place: ToolPlace, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new(place, window, cx);
+        view.parts = vec![Part::Names, Part::Columns, Part::Keys, Part::Definitions, Part::SavedQueries];
+        view.text.update(cx, |text, cx| text.set_value(name.to_string(), window, cx));
+        view.start(window, cx);
+        view
+    }
+
     fn go_to(&self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.place.workspace.update(cx, |ws, cx| ws.open_found(hit, window, cx));
     }

@@ -112,7 +112,7 @@ pub enum Rows {
     /// Those that are here.
     Here { columns: Vec<String>, types: Vec<String>, rows: Vec<Vec<Value>> },
     /// All that a statement returns.
-    Statement(Statement),
+    Statement(Box<Statement>),
 }
 
 /// A statement that reads, and where it runs.

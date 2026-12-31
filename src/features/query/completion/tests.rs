@@ -741,3 +741,127 @@ fn functions_of_another_server_are_left_out() {
     assert!(!functions_of(Tibero, false).contains(&"CEILING") && functions_of(Tibero, false).contains(&"CEIL"));
     assert!(!labels_on(Sqlite, "trun|").iter().any(|l| l == "TRUNCATE"));
 }
+
+/// What is said about a text, with what is marked, and the first fix.
+fn problems_on(db_type: DatabaseType, text: &str) -> Vec<(String, String, String)> {
+    let known = Rc::new(RefCell::new(catalog("shop")));
+    let provider = SqlCompletionProvider::new(db_type, known, |_, _, _| {});
+    let (findings, needs) = provider.findings(text, text.len() + 1);
+    assert_eq!(needs, [], "everything is known: {text}");
+    let fix = |f: &Finding| f.fixes.first().map(|fix| fix.text.clone()).unwrap_or_default();
+    findings.iter().map(|f| (text[f.range.clone()].to_string(), f.message.clone(), fix(f))).collect()
+}
+
+fn marked_on(db_type: DatabaseType, text: &str) -> Vec<(String, String)> {
+    problems_on(db_type, text).into_iter().map(|(marked, _, fix)| (marked, fix)).collect()
+}
+
+#[test]
+fn says_what_the_database_does_not_have() {
+    let one = |marked: &str, fix: &str| vec![(marked.to_string(), fix.to_string())];
+    for db in [Postgres, Mysql, Sqlite, SqlServer, DuckDb] {
+        assert_eq!(marked_on(db, "SELECT * FROM ordrs"), one("ordrs", "orders"), "{db:?}");
+        assert_eq!(marked_on(db, "SELECT placed_no FROM orders"), one("placed_no", "placed_on"), "{db:?}");
+        assert_eq!(marked_on(db, "SELECT o.prodct_id FROM orders o"), one("prodct_id", "product_id"), "{db:?}");
+        assert_eq!(
+            marked_on(db, "SELECT id FROM orders o JOIN products p ON p.id = o.product_id"),
+            one("id", "o.id"),
+            "{db:?}"
+        );
+        assert_eq!(marked_on(db, "UPDATE ordrs SET id = 1 WHERE id = 2"), one("ordrs", "orders"), "{db:?}");
+        assert_eq!(
+            marked_on(db, "SELECT id FROM orders WHERE placed_on = NULL"),
+            one("= NULL", "IS NULL"),
+            "{db:?}"
+        );
+        assert_eq!(
+            marked_on(db, "SELECT id FROM orders WHERE placed_on <> NULL"),
+            one("<> NULL", "IS NOT NULL"),
+            "{db:?}"
+        );
+    }
+    assert_eq!(marked_on(Postgres, "SELECT height FROM shelves"), one("shelves", "stock.shelves"));
+    assert_eq!(marked_on(Postgres, "SELECT 1;\nSELECT 'ä', pric FROM products"), one("pric", "price"));
+    assert_eq!(marked_on(Postgres, "SELECT x.id FROM orders o"), one("x", ""));
+    let found = problems_on(Postgres, "DELETE FROM orders");
+    assert_eq!(found[0].1, "Without WHERE this changes every row of the table.");
+}
+
+#[test]
+fn leaves_alone_what_is_right_or_not_certain() {
+    let fine = [
+        "SELECT o.id, p.price FROM orders o JOIN products p ON p.id = o.product_id WHERE o.placed_on IS NULL",
+        "SELECT id FROM orders JOIN products USING (id)",
+        "SELECT o.id, p.price FROM orders o JOIN products p ON p.id = o.product_id ORDER BY id",
+        "SELECT count(*) AS n FROM orders GROUP BY product_id HAVING count(*) > 1 ORDER BY n",
+        "WITH recent AS (SELECT id, placed_on AS day FROM orders) SELECT day, whatever FROM recent",
+        "SELECT x.anything FROM (SELECT count(*) FROM orders) x",
+        "SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM products p WHERE p.id = o.product_id AND price > 1)",
+        "SELECT ctid, id FROM orders",
+        "CREATE TABLE fresh (a int); SELECT a FROM fresh",
+        "INSERT INTO orders (id, product_id) VALUES (1, 2)",
+        "UPDATE orders SET placed_on = NULL WHERE id = 1",
+        "SELECT * FROM pg_stat_activity",
+        "SELECT * FROM elsewhere.things",
+        "SELECT * FROM generate_series(1, 3) g",
+        "SELECT id FROM orders WHERE id = :wanted",
+        "this is no statement at all",
+        "SELECT id, 'open (' FROM orders -- )",
+    ];
+    for text in fine {
+        assert_eq!(problems_on(Postgres, text), [], "{text}");
+    }
+    assert_eq!(problems_on(Mysql, "SELECT id FROM orders WHERE id = \"wat\""), []);
+    assert_eq!(problems_on(Tibero, "SELECT SYSDATE, ROWNUM FROM DUAL"), []);
+}
+
+#[test]
+fn grouping_is_checked_where_it_is_strict() {
+    let text = "SELECT product_id, placed_on, count(*) FROM orders GROUP BY product_id";
+    assert_eq!(marked_on(SqlServer, text), [("placed_on".to_string(), String::new())]);
+    assert_eq!(problems_on(Mysql, text), []);
+}
+
+#[test]
+fn does_not_judge_the_word_that_is_typed() {
+    let provider = SqlCompletionProvider::new(Postgres, Rc::new(RefCell::new(catalog("shop"))), |_, _, _| {});
+    assert_eq!(provider.findings("SELECT * FROM ord", 17).0, []);
+    assert_eq!(provider.findings("SELECT count(* FROM orders", 14).0, []);
+    assert_eq!(provider.findings("SELECT * FROM ord", 3).0.len(), 1);
+}
+
+#[test]
+fn a_word_has_a_meaning() {
+    let meaning = |db, marked: &str| {
+        let cursor = marked.find('|').expect("a cursor");
+        let text = Rope::from(marked.replacen('|', "", 1).as_str());
+        let provider = SqlCompletionProvider::new(db, Rc::new(RefCell::new(catalog("shop"))), |_, _, _| {});
+        let found = provider.meaning(&text, cursor).0.map(|(_, meaning)| meaning);
+        let about = found.as_ref().map(|meaning| provider.about(meaning));
+        (found, about.unwrap_or_default())
+    };
+    for text in ["SELECT * FROM |orders", "SELECT * FROM ord|ers o", "SELECT * FROM shop.orders|", "SELECT |orders.id FROM orders"] {
+        let (found, about) = meaning(Postgres, text);
+        assert!(matches!(&found, Some(Meaning::Object { schema, object }) if schema == "shop" && object.name == "orders"), "{text}: {found:?}");
+        assert!(about.contains("Columns: id"), "{about}");
+    }
+    for text in ["SELECT o.pla|ced_on FROM orders o", "SELECT id FROM orders WHERE |placed_on > 1", "UPDATE orders SET placed_on| = 1"] {
+        let (found, about) = meaning(Mysql, text);
+        assert!(
+            matches!(&found, Some(Meaning::Column { table: Some((_, table)), column, .. }) if table == "orders" && column.kind == "date"),
+            "{text}: {found:?}"
+        );
+        assert!(about.contains("date"), "{about}");
+    }
+    let (found, about) = meaning(Postgres, "SELECT |o.id FROM orders o");
+    assert!(matches!(found, Some(Meaning::Own { at, .. }) if at == (24..25)));
+    assert_eq!(about, "o stands for orders here.");
+    let (found, _) = meaning(Postgres, "WITH late AS (SELECT 1 AS n) SELECT n FROM la|te");
+    assert!(matches!(found, Some(Meaning::Own { at, .. }) if at == (5..9)));
+    let (found, about) = meaning(Postgres, "SELECT coal|esce(id, 1) FROM orders");
+    assert!(matches!(found, Some(Meaning::Function(_))), "{found:?}");
+    assert!(about.contains("COALESCE"), "{about}");
+    let (found, _) = meaning(Postgres, "SELECT order_price|(id) FROM orders");
+    assert!(matches!(found, Some(Meaning::Object { object, .. }) if object.kind == "FUNCTION"));
+    assert!(meaning(Postgres, "SELECT 'ord|ers'").0.is_none());
+}

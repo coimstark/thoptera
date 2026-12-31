@@ -5,6 +5,7 @@ use gpui_kit::{AnyElement, App, Entity, div, prelude::FluentBuilder as _, px};
 use prism_ui::prelude::*;
 
 use super::SqlCompletionProvider;
+use super::problems::Severity;
 use super::context::{Expects, Statement, call_at};
 use super::words::help;
 use crate::features::query::QueryTabState;
@@ -72,16 +73,25 @@ pub fn render_guide(query: &Entity<QueryTabState>, cx: &App) -> AnyElement {
     let quiet = |text: String| Text::caption(text).tone(Tone::Secondary).truncate();
     let shortcut = if cfg!(target_os = "macos") { "⌃Space" } else { "Ctrl+Space" };
     let line = div().flex().items_center().min_w_0().flex_1().gap(px(6.0));
-    let line = match &state.guide {
-        Guide::Nothing => line,
-        Guide::Empty => {
+    let problems = state.completion.problems.borrow();
+    let first = problems.iter().find(|problem| problem.severity != Severity::Notice).or(problems.first());
+    let line = match (&state.guide, first) {
+        (Guide::Nothing | Guide::Empty | Guide::Next(_), Some(problem)) => {
+            let fix = if cfg!(target_os = "macos") { "⌥↩ on it for a fix" } else { "Alt+Enter on it for a fix" };
+            let tone = if problem.severity == Severity::Error { Tone::Danger } else { Tone::Warning };
+            line.child(Text::caption(problem.message.clone()).tone(tone).truncate())
+                .when(problems.len() > 1, |d| d.child(quiet(format!("and {} more", problems.len() - 1))))
+                .when(!problem.fixes.is_empty(), |d| d.child(quiet(fix.into())))
+        }
+        (Guide::Nothing, None) => line,
+        (Guide::Empty, _) => {
             line.child(quiet("Write SELECT to read rows, or the name of a table for statements made for it".into()))
         }
-        Guide::Next(what) => line.child(quiet(format!("Next: {what}"))),
-        Guide::Field(at, of) => {
+        (Guide::Next(what), _) => line.child(quiet(format!("Next: {what}"))),
+        (Guide::Field(at, of), _) => {
             line.child(quiet(format!("Field {at} of {of}: write over it. Tab goes on, Shift+Tab goes back, Esc ends")))
         }
-        Guide::Call { name, parameters, current, meaning } => {
+        (Guide::Call { name, parameters, current, meaning }, _) => {
             let mut call = div().flex().flex_shrink_0().items_center().child(Text::caption(format!("{name}(")));
             for (ix, parameter) in parameters.iter().enumerate() {
                 let here = ix == *current;

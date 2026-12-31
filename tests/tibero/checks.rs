@@ -549,7 +549,7 @@ async fn files(site: Arc<Site>) {
     for format in [FileFormat::Csv, FileFormat::JsonLines, FileFormat::Xlsx] {
         let path = site.dir.join(format!("all.{}", format.extension()));
         let options = ExportOptions { format, null_text: "\\N".into(), ..Default::default() };
-        let rows = Rows::Statement(read(""));
+        let rows = Rows::Statement(Box::new(read("")));
         let done = export_rows(site.state.clone(), rows, options, path.clone(), |_| {}, CancellationToken::new()).await;
         assert_eq!(done.expect("export").rows, 5001);
         let settings = ImportSettings { replace: true, ..Default::default() };
@@ -560,7 +560,7 @@ async fn files(site: Arc<Site>) {
         assert_eq!(done.rows_imported, 5001);
         assert_eq!(sums(&target).await, expected, "{format:?}");
     }
-    let some = Rows::Statement(read("ID <= 2 -- the first").with_columns(&["NOTE".into(), "ID".into()]));
+    let some = Rows::Statement(Box::new(read("ID <= 2 -- the first").with_columns(&["NOTE".into(), "ID".into()])));
     let path = site.dir.join("some.csv");
     let done =
         export_rows(site.state.clone(), some, Default::default(), path.clone(), |_| {}, CancellationToken::new());

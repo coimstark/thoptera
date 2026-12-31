@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::app::parameters::QueryParameters;
 use crate::app::{AdminTab, default_ai_config, default_connection_config, ensure_real_services};
 use crate::commands::{
-    CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FocusNavigation, FormatSql, NewConnection,
+    CancelQuery, CheckForUpdates, CloseTab, DismissModal, ExplainQuery, FindUsages, FocusNavigation, FormatSql, NewConnection,
     NewQueryTab, NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette,
     OpenConnectionCenter, OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff,
     OpenSettings, OpenTransfer, PrevTab, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
@@ -56,6 +56,7 @@ use crate::features::schema::{
     TableStructureState, render_data_compare_view, render_schema_diff_view, render_table_structure_view,
 };
 use crate::features::settings::{SettingsCallbacks, SettingsSection, SettingsViewProps, render_settings_view};
+use crate::features::query::completion::Goto;
 use crate::features::tools::{OpenTool, ToolTab};
 use crate::features::transfer::TransferWorkbenchState;
 use crate::i18n::{Locale, tr};
@@ -1491,6 +1492,8 @@ impl Render for ThopteraWorkspace {
             .on_action(cx.listener(|ws, _: &OpenMonitoring, window, cx| {
                 ws.open_monitoring_tab(window, cx);
             }))
+            .on_action(cx.listener(|ws, goto: &Goto, window, cx| ws.go_to_definition(goto, window, cx)))
+            .on_action(cx.listener(|ws, _: &FindUsages, window, cx| ws.find_usages(window, cx)))
             .on_action(cx.listener(|ws, tool: &OpenTool, window, cx| ws.open_tool(tool.0, window, cx)))
             .on_action(cx.listener(|ws, _: &OpenTransfer, window, cx| {
                 ws.open_transfer_tab(window, cx);

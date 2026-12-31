@@ -2106,7 +2106,7 @@ async fn assert_files_go_out_and_in(
     dir: &Path,
 ) {
     let place = |table: &str, filter: &str| {
-        Rows::Statement(Statement::table(cfg.clone(), database.into(), schema.into(), table, filter))
+        Rows::Statement(Box::new(Statement::table(cfg.clone(), database.into(), schema.into(), table, filter)))
     };
     let export = async |rows: Rows, format: FileFormat, name: &str| {
         let options = ExportOptions { format, null_text: "\\N".into(), table: "gone_out".into(), ..Default::default() };
@@ -2183,7 +2183,7 @@ async fn assert_files_go_out_and_in(
 
     // Some rows and columns only, and a filter that ends in a comment.
     let Rows::Statement(some) = place("gone_out", "id <= 3 -- the first") else { unreachable!() };
-    let some = Rows::Statement(some.with_columns(&["note".into(), "id".into()]));
+    let some = Rows::Statement(Box::new(some.with_columns(&["note".into(), "id".into()])));
     let (rows, path) = export(some, FileFormat::Csv, "some").await.expect("some rows");
     let mut lines: Vec<_> = std::fs::read_to_string(path).expect("the file").lines().map(str::to_string).collect();
     lines.sort();

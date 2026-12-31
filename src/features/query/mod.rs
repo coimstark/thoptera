@@ -49,6 +49,9 @@ pub struct QueryTabState {
     pub completion_catalog: Rc<RefCell<completion::Catalog>>,
     /// Counts how often the catalog was started anew: what was read for an earlier one is dropped.
     completion_epoch: u64,
+    checking: Option<gpui_kit::Task<()>>,
+    /// The text whose statement the server refused, and where the mistake is.
+    refused: Option<(String, completion::Finding)>,
     /// The user closed the connection. Typing must not open it again, running does.
     pub closed: bool,
     /// The template that is being filled in.
@@ -118,6 +121,13 @@ impl QueryTabState {
         let editor = code_editor_state("sql", initial_sql.clone(), window, cx);
         editor.update(cx, |ed, cx| {
             ed.set_folding(false, window, cx);
+            let knows = Rc::new(completion::Knowledge(provider.clone()));
+            ed.lsp_mut().hover_provider = Some(knows.clone());
+            ed.lsp_mut().definition_provider = Some(knows.clone());
+            ed.lsp_mut().code_action_providers = vec![knows];
+            let shows = provider.clone();
+            ed.lsp_mut().show_document =
+                Some(Rc::new(move |params, window, cx| shows.show_document(params, window, cx)));
             ed.lsp_mut().completion_provider = Some(provider);
             ed.lsp_mut().set_completion_highlighter(Rc::new(|_, item| completion::matched(item)));
         });
@@ -127,6 +137,7 @@ impl QueryTabState {
             let before = tab.seen;
             tab.follow_editor(cx);
             if tab.seen != before {
+                tab.check_soon(window, cx);
                 let sql = editor.read(cx).value();
                 tab.parameters.update(cx, |form, cx| form.follow(&sql, window, cx));
             }
@@ -144,6 +155,8 @@ impl QueryTabState {
             completion,
             completion_catalog,
             completion_epoch: 0,
+            checking: None,
+            refused: None,
             closed: false,
             fields: None,
             guide,
@@ -269,6 +282,10 @@ impl QueryTabState {
     /// user is taken; what ran before it stays available.
     pub fn set_batch(&mut self, results: Vec<ExecuteMultiResult>, window: &mut Window, cx: &mut Context<Self>) {
         let failure = failed_statement(&results);
+        self.refused = None;
+        if let Some((at, message)) = &failure {
+            self.mark_refusal(&results[*at], *at, message, window, cx);
+        }
         let done = results.into_iter().filter(|r| !r.execution_error).map(|r| r.result).collect();
         self.set_results(done, window, cx);
         if let Some((at, message)) = failure {

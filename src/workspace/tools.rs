@@ -5,11 +5,12 @@ use prism_ui::prelude::*;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppServices;
-use crate::app::catalog::read_source;
+use crate::app::catalog::{CatalogObject, Place, read_source};
 use crate::app::profile::relation_of_query;
 use crate::app::search::Hit;
 use crate::components::toast;
 use crate::features::data_grid::ReferencedRow;
+use crate::features::query::completion::Goto;
 use crate::features::tools::export::ExportView;
 use crate::features::tools::import::ImportView;
 use crate::features::tools::profile::ProfileView;
@@ -108,6 +109,44 @@ impl ThopteraWorkspace {
         }
         self.active_surface = WorkspaceSurface::Workspace;
         self.objects_tab_active = false;
+        cx.notify();
+    }
+
+    /// Opens a table that a query names, or the text of a view, a function or another object.
+    pub fn go_to_definition(&mut self, goto: &Goto, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.tool_place(cx);
+        let Some(config) = at.config else { return };
+        let object = CatalogObject { name: goto.name.clone(), kind: goto.kind.to_uppercase(), ..Default::default() };
+        let hit = Hit {
+            connection_id: config.id,
+            connection: config.name,
+            place: Place { database: at.database, schema: goto.schema.clone() },
+            object,
+            found_in: "Definition",
+            detail: String::new(),
+            filter: None,
+            sql: None,
+        };
+        self.open_found(hit, window, cx);
+    }
+
+    /// Searches for the name at the cursor: in names, columns, definitions and saved queries.
+    pub fn find_usages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = match self.tabs.get(self.active_tab) {
+            Some(DocumentTab::Query(query)) => query.clone(),
+            _ => return,
+        };
+        let Some(name) = query.read(cx).name_at_cursor(cx) else {
+            toast(window, cx, Status::Info, "Place the cursor in the name of a table, a column or a function", None);
+            return;
+        };
+        let place = self.tool_place(cx);
+        if !place.config.as_ref().is_some_and(|cfg| self.connected_ids.contains(&cfg.id)) {
+            toast(window, cx, Status::Info, "Open a connection first", None);
+            return;
+        }
+        let view = cx.new(|cx| SearchView::for_usages(place.clone(), &name, window, cx));
+        self.show_tool(ToolTab::new(ToolKind::Search, &place, view));
         cx.notify();
     }
 

@@ -5,10 +5,11 @@ use gpui_kit::{
     App, Bounds, Menu, MenuItem, Size, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, point, px, size,
 };
+use gpui_kit::component::input::{GoToDefinition, ToggleCodeActions};
 use prism_ui::prelude::ActivePrism as _;
 
 use crate::commands::{
-    CancelQuery, CheckForUpdates, CloseTab, ExplainQuery, FocusNavigation, FormatSql, NewConnection, NewQueryTab,
+    CancelQuery, CheckForUpdates, CloseTab, ExplainQuery, FindUsages, FocusNavigation, FormatSql, NewConnection, NewQueryTab,
     NextTab, OpenAbout, OpenAdministration, OpenAssistant, OpenBackup, OpenCommandPalette, OpenConnectionCenter,
     OpenDataCompare, OpenErDiagram, OpenMonitoring, OpenPlugins, OpenQuickOpen, OpenSchemaDiff, OpenSettings,
     OpenTransfer, PrevTab, Quit, RefreshExplorer, RunAllStatements, RunQuery, SaveOrApply, ToggleAssistant,
@@ -59,6 +60,10 @@ fn application_menus() -> Vec<Menu> {
             MenuItem::action("Run All Statements", RunAllStatements),
             MenuItem::action("Explain Execution Plan", ExplainQuery),
             MenuItem::action("Format SQL", FormatSql),
+            MenuItem::separator(),
+            MenuItem::action("Go to Definition", GoToDefinition),
+            MenuItem::action("Find Usages", FindUsages),
+            MenuItem::action("Quick Fixes", ToggleCodeActions),
             MenuItem::separator(),
             MenuItem::action("Cancel Running Query", CancelQuery),
         ]),

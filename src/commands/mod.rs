@@ -1,4 +1,4 @@
-use gpui_kit::component::input::ShowCompletions;
+use gpui_kit::component::input::{GoToDefinition, ShowCompletions, ToggleCodeActions};
 use gpui_kit::{App, KeyBinding, actions};
 
 actions!(
@@ -17,6 +17,7 @@ actions!(
         ExplainQuery,
         FormatSql,
         CancelQuery,
+        FindUsages,
         DismissModal,
         SaveOrApply,
         FocusNavigation,
@@ -102,7 +103,14 @@ pub fn register_keybindings(cx: &mut App) {
 
     cx.bind_keys(bindings);
     // Also on macOS, where Command and Space belong to the system.
-    cx.bind_keys([KeyBinding::new("ctrl-space", ShowCompletions, Some("Input"))]);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-space", ShowCompletions, Some("Input")),
+        KeyBinding::new("f12", GoToDefinition, Some("Input")),
+        KeyBinding::new("shift-f12", FindUsages, Some("Input")),
+        KeyBinding::new("alt-enter", ToggleCodeActions, Some("Input")),
+        // The editor has its own use for the key that stops a query.
+        KeyBinding::new("secondary-.", CancelQuery, Some("Input")),
+    ]);
     // The editor itself knows only Control and Y there.
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("ctrl-shift-z", gpui_kit::component::input::Redo, Some("Input"))]);
